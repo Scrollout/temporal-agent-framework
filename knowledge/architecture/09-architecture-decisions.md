@@ -4,7 +4,7 @@ title: "9. Architecture Decisions"
 description: "arc42 section 9: important, expensive, large-scale, or risky architecture decisions with their rationales."
 tags: [arc42, architecture, arc42-section-09]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-08T14:56:29Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-08T16:19:38Z" }
 sources:
   - id: arc42-section-9
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/09_architecture_decisions.adoc
@@ -13,10 +13,18 @@ sources:
 
 Important, expensive, large-scale, or risky architecture decisions, including their rationales. A decision means selecting one alternative based on given criteria. Avoid redundancy: a decision can instead be documented locally, for example in the white box of one building block.[^arc42-section-9]
 
-Each decision is its own concept in the [decisions directory](decisions/index.md).
-
 ## Content
 
-_To be written._
+| Decision | Summary |
+| --- | --- |
+| [ADR-0001](decisions/adr-0001-temporal-durable-execution.md) | Temporal for durable execution. |
+| [ADR-0002](decisions/adr-0002-credentials-per-environment.md) | Claude credential source per environment. |
+| [ADR-0003](decisions/adr-0003-zero-knowledge-credential-delegation.md) | Agents never have access to the credential. |
+| [ADR-0004](decisions/adr-0004-container-and-microvm-isolation.md) | Container and microVM isolation, including Kata Containers. |
+| [ADR-0005](decisions/adr-0005-twelve-factor-configuration.md) | Twelve-Factor App and externalized configuration. |
+| [ADR-0006](decisions/adr-0006-modular-vertical-slices.md) | Modular vertical slices. |
+| [ADR-0007](decisions/adr-0007-spec-driven-development.md) | Spec-driven development with GitHub Spec Kit. |
+| [ADR-0008](decisions/adr-0008-okf-arc42-documentation.md) | Architecture documentation in OKF with the arc42 structure. |
 
 [^arc42-section-9]: arc42 template (EN), section 9: Architecture Decisions
+

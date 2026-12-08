@@ -4,17 +4,41 @@ title: "12. Glossary"
 description: "arc42 section 12: the most important domain and technical terms that stakeholders use when discussing the system."
 tags: [arc42, architecture, arc42-section-12]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-08T14:56:29Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-08T16:19:38Z" }
 sources:
   - id: arc42-section-12
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/12_glossary.adoc
     title: "arc42 template (EN), section 12: Glossary"
+  - id: constitution
+    resource: "repository file .specify/memory/constitution.md at commit 073a38a (outside the bundle)"
+    title: "Project constitution v3.0.0"
+    last_modified: "2026-12-08T16:17:54Z"
+  - id: constitution-extract
+    resource: "repository file specs/_backlog/constitution-extract.md at commit 073a38a (outside the bundle; not in force)"
+    title: "Extracted constitution detail (draft v2.1.0, not in force)"
+  - id: temporal
+    resource: "https://temporal.io/"
+    title: "Temporal"
 ---
 
 The most important domain and technical terms that stakeholders use when discussing the system. The glossary can also serve as the source for translations in multi-language teams.[^arc42-section-12]
 
 ## Content
 
-_To be written._
+| Term | Definition |
+| --- | --- |
+| Delegated credential | The Claude credential that the user gives to the framework. Agents use it but cannot read it.[^constitution] |
+| Handoff | Control of a conversation moves from one agent to a different agent.[^constitution-extract] |
+| Transfer | One or more agents receive a task and report their results back.[^constitution-extract] |
+| Subagent | A child agent that a parent agent starts, with a narrower tool set, budget, and context.[^constitution-extract] |
+| Durable execution | Execution that survives failures and resumes from its last durable step.[^constitution] |
+| Temporal | The durable-execution platform of the project.[^temporal] |
+| Isolation boundary | A container or a microVM in which agent actions run.[^constitution] |
+| Vertical slice | One bounded context that is buildable, testable, and deployable on its own.[^constitution] |
+| dev, test, prod | The three environments of the project.[^constitution] |
+| Constitution Check | The gate in each Spec Kit plan that checks compliance with the constitution.[^constitution] |
 
 [^arc42-section-12]: arc42 template (EN), section 12: Glossary
+[^constitution]: Project constitution v3.0.0
+[^constitution-extract]: Extracted constitution detail (draft v2.1.0, not in force)
+[^temporal]: Temporal
