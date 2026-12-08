@@ -73,7 +73,7 @@ workflow skeleton. No user story starts before this phase is complete.
 
 ### Credential path (Principle I — needed by every run)
 
-- [ ] T027 [P] Write broker contract tests (token issue and revoke; proxy rejects missing, expired, revoked, and over-limit tokens with no credential data in the body; audit record per request) in `services/credential-broker/tests/contract/broker_api.rs`
+- [X] T027 [P] Write broker contract tests (token issue and revoke; proxy rejects missing, expired, revoked, and over-limit tokens with no credential data in the body; audit record per request) in `services/credential-broker/tests/contract/broker_api.rs`
 - [ ] T028 [P] Write the mock model server (streams fixed text; returns rate-limit responses on demand; records received headers) in `tools/e2e/mock-model/`
 - [ ] T029 [P] Write the credential probe test: the runner in probe mode searches environment, files, process memory, and direct egress for a canary credential; then search output, logs, traces, and workflow history for it; any hit fails, in `services/credential-broker/tests/security/credential_probe.rs`
 - [ ] T030 Implement the run token API (hash only stored; expiry and request limit from configuration; idempotent revoke) using `services/credential-broker/queries/*.sql` in `services/credential-broker/internal/tokens/`

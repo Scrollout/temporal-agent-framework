@@ -99,7 +99,7 @@
 | --- | --- |
 | Run | `SELECT` all columns; `INSERT` (id, owner_id, prompt, state, created_at); `UPDATE` (state, failure_reason, ended_at, last_seq) only |
 | OutputChunk | `SELECT`, `INSERT`; no `UPDATE`, no `DELETE` |
-| RunToken | `INSERT`; `UPDATE` (revoked_at) only; no `SELECT` on `token_hash` — the token check is the `SECURITY DEFINER` function `consume_run_token(token_hash)`: it checks and counts in one step and returns valid/invalid; `request_count` never exceeds `request_limit` |
+| RunToken | `INSERT`; `UPDATE` (revoked_at) only; no `SELECT` on `token_hash` — the token check is the `SECURITY DEFINER` function `consume_run_token(token_hash)`: it checks and counts in one step and returns `(outcome, run_id)` with outcome `ok`, `rejected_limit` (valid token at its limit; `run_id` set) or `rejected_token` (unknown, expired, or revoked; `run_id` NULL), never the hash; `request_count` never exceeds `request_limit` |
 | CredentialUseRecord | `INSERT` only; no `UPDATE`, no `DELETE` (append-only audit) |
 
 ### Tests

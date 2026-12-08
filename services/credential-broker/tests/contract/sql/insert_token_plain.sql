@@ -1,0 +1,1 @@
+INSERT INTO run_tokens (token_hash, run_id, expires_at, revoked_at, request_limit, request_count) VALUES (sha256(convert_to($1::text, 'UTF8')), $2, now() + make_interval(secs => $3::int), CASE WHEN $4::bool THEN now() END, $5::int, $6::int)

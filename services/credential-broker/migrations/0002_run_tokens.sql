@@ -33,27 +33,49 @@ GRANT INSERT ON run_tokens TO credential_broker_runtime;
 GRANT UPDATE (revoked_at) ON run_tokens TO credential_broker_runtime;
 
 -- Token check and count in one atomic UPDATE (internal-contracts.md, section 3).
--- Returns true and adds 1 to request_count only if the token exists, is not expired, is not
--- revoked, and request_count is below request_limit. Otherwise returns false and changes nothing.
--- The row lock makes the limit strict under concurrent requests.
--- Returns a boolean only: never the hash or any other column.
+-- Always returns exactly one row (outcome, run_id):
+--   ('ok', run_id)             token exists, is not expired, is not revoked, and request_count is
+--                              below request_limit: request_count is increased by 1.
+--   ('rejected_limit', run_id) token is valid but request_count has reached request_limit: no change.
+--   ('rejected_token', NULL)   token is unknown, expired, or revoked: no change.
+-- The conditional UPDATE is the only counting step. Its row lock makes the limit strict under
+-- concurrent requests. Only if it updates nothing, a second read classifies the rejection.
+-- Never returns the hash or any other column.
 -- SECURITY DEFINER: runs as the table owner. search_path is pinned against hijacking.
-CREATE FUNCTION consume_run_token(token_hash bytea) RETURNS boolean
-    LANGUAGE sql
+CREATE FUNCTION consume_run_token(token_hash bytea) RETURNS TABLE (outcome text, run_id text)
+    LANGUAGE plpgsql
     VOLATILE
     SECURITY DEFINER
     SET search_path = pg_catalog, public
 AS $$
-    WITH consumed AS (
-        UPDATE public.run_tokens AS t
-        SET request_count = t.request_count + 1
-        WHERE t.token_hash = consume_run_token.token_hash
-          AND t.revoked_at IS NULL
-          AND t.expires_at > pg_catalog.now()
-          AND t.request_count < t.request_limit
-        RETURNING true
-    )
-    SELECT EXISTS (SELECT 1 FROM consumed)
+#variable_conflict use_column
+DECLARE
+    found_run_id text;
+BEGIN
+    UPDATE public.run_tokens AS t
+    SET request_count = t.request_count + 1
+    WHERE t.token_hash = consume_run_token.token_hash
+      AND t.revoked_at IS NULL
+      AND t.expires_at > pg_catalog.now()
+      AND t.request_count < t.request_limit
+    RETURNING t.run_id INTO found_run_id;
+    IF FOUND THEN
+        RETURN QUERY SELECT 'ok'::text, found_run_id;
+        RETURN;
+    END IF;
+
+    -- Not counted. At the limit (and otherwise valid)?
+    SELECT t.run_id INTO found_run_id
+    FROM public.run_tokens AS t
+    WHERE t.token_hash = consume_run_token.token_hash
+      AND t.revoked_at IS NULL
+      AND t.expires_at > pg_catalog.now();
+    IF FOUND THEN
+        RETURN QUERY SELECT 'rejected_limit'::text, found_run_id;
+    ELSE
+        RETURN QUERY SELECT 'rejected_token'::text, NULL::text;
+    END IF;
+END
 $$;
 
 ALTER FUNCTION consume_run_token(bytea) OWNER TO credential_broker_migrator;

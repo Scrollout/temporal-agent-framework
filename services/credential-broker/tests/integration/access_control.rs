@@ -7,8 +7,8 @@
 //! Checks, as role `credential_broker_runtime`:
 //! - the role is not superuser, has no BYPASSRLS and owns no table;
 //! - `SELECT token_hash` and `SELECT *` on `run_tokens` fail with SQLSTATE 42501;
-//! - the `SECURITY DEFINER` function `consume_run_token(bytea) RETURNS boolean` works for the
-//!   runtime role and returns only true (valid, and counted once) or false (nothing changes);
+//! - the `SECURITY DEFINER` function `consume_run_token(bytea) RETURNS TABLE (outcome text, run_id text)` works for the
+//!   runtime role and returns exactly one row `(outcome, run_id)`: ok (counted once), rejected_limit (run_id, no change) or rejected_token (NULL run_id, no change);
 //! - `run_tokens`: INSERT works; UPDATE of `revoked_at` works; UPDATE of any other column
 //!   (including `request_count`) and DELETE fail with 42501; `token_hash` must be 32 bytes;
 //! - `credential_use_records` is insert-only: INSERT works; SELECT, UPDATE, DELETE and TRUNCATE
@@ -17,7 +17,7 @@
 //! Assumptions for the migrations (T025), because data-model.md does not fix them:
 //! - tables `run_tokens` and `credential_use_records`; columns as in data-model.md
 //!   (`id` of the audit table is generated; `outcome` accepts the literal 'forwarded');
-//! - function `consume_run_token(token_hash bytea) RETURNS boolean`, executable by the runtime role;
+//! - function `consume_run_token(token_hash bytea) RETURNS TABLE (outcome text, run_id text)`, executable by the runtime role;
 //! - the runtime role has USAGE on the audit id sequence, so the INSERT works.
 //!
 //! Setup: each test creates a throwaway database on the server named by
@@ -223,12 +223,30 @@ async fn fixture(
     .expect("insert token fixture failed");
 }
 
-async fn consume(conn: &mut PgConnection, hash_hex: &str) -> bool {
+/// Result of `consume_run_token`: `(outcome, run_id)`. Exactly two columns, exactly one row.
+async fn consume(conn: &mut PgConnection, hash_hex: &str) -> (String, Option<String>) {
     let rows = run_sql(conn, CONSUME_RUN_TOKEN, &[&h(hash_hex)])
         .await
         .expect("consume_run_token failed for the runtime role");
-    assert_eq!(rows[0].len(), 1, "the check returns one value only");
-    rows[0].get::<bool, _>(0)
+    assert_eq!(rows.len(), 1, "the check returns exactly one row");
+    assert_eq!(rows[0].len(), 2, "the check returns (outcome, run_id) only");
+    (rows[0].get("outcome"), rows[0].get("run_id"))
+}
+
+/// `consume` and compare with the expected `(outcome, run_id)`.
+async fn assert_consume(
+    conn: &mut PgConnection,
+    hash_hex: &str,
+    outcome: &str,
+    run_id: Option<&str>,
+    what: &str,
+) {
+    let got = consume(conn, hash_hex).await;
+    assert_eq!(
+        got,
+        (outcome.to_string(), run_id.map(str::to_string)),
+        "{what}"
+    );
 }
 
 /// `request_count` of a token, read as admin.
@@ -306,22 +324,27 @@ async fn token_check_function_works_for_runtime_role() {
         1,
         "consume_run_token is not SECURITY DEFINER"
     );
-    assert!(consume(&mut conn, "aa01").await, "valid token");
+    assert_consume(&mut conn, "aa01", "ok", Some("run-valid"), "valid token").await;
     assert_eq!(
         used(&mut admin, "aa01").await,
         1,
         "valid token is counted once"
     );
-    for (hash, what) in [
-        ("aa02", "expired token"),
-        ("aa03", "revoked token"),
-        ("aa04", "token at limit"),
+    for (hash, outcome, run_id, what) in [
+        ("aa02", "rejected_token", None, "expired token"),
+        ("aa03", "rejected_token", None, "revoked token"),
+        (
+            "aa04",
+            "rejected_limit",
+            Some("run-limit"),
+            "token at limit",
+        ),
     ] {
         let before = used(&mut admin, hash).await;
-        assert!(!consume(&mut conn, hash).await, "{what}");
+        assert_consume(&mut conn, hash, outcome, run_id, what).await;
         assert_eq!(used(&mut admin, hash).await, before, "{what} was counted");
     }
-    assert!(!consume(&mut conn, "ffff").await, "unknown token");
+    assert_consume(&mut conn, "ffff", "rejected_token", None, "unknown token").await;
 
     conn.close().await.expect("close failed");
     admin.close().await.expect("close failed");
@@ -338,17 +361,21 @@ async fn run_tokens_allow_only_the_granted_writes() {
         .await
         .expect("insert token");
     assert_eq!(count(&mut admin, COUNT_TOKENS, &[]).await, 1);
-    assert!(consume(&mut conn, "bb01").await, "inserted token");
+    assert_consume(&mut conn, "bb01", "ok", Some("run-1"), "inserted token").await;
     assert_eq!(used(&mut admin, "bb01").await, 1);
 
     // Allowed: revoked_at.
     run_sql(&mut conn, UPDATE_TOKEN_ALLOWED, &[])
         .await
         .expect("allowed update");
-    assert!(
-        !consume(&mut conn, "bb01").await,
-        "revoked token is still valid"
-    );
+    assert_consume(
+        &mut conn,
+        "bb01",
+        "rejected_token",
+        None,
+        "revoked token is still valid",
+    )
+    .await;
 
     // Forbidden: every other column (request_count only changes through the function),
     // and DELETE (no grant).
@@ -422,9 +449,23 @@ async fn limit_is_strict() {
     let mut admin = db.admin_session().await;
     fixture(&mut admin, "cc01", "run-strict", 3600, false, 2, 0).await;
     let mut conn = db.runtime_session().await;
-    assert!(consume(&mut conn, "cc01").await, "first request");
-    assert!(consume(&mut conn, "cc01").await, "second request");
-    assert!(!consume(&mut conn, "cc01").await, "third request");
+    assert_consume(&mut conn, "cc01", "ok", Some("run-strict"), "first request").await;
+    assert_consume(
+        &mut conn,
+        "cc01",
+        "ok",
+        Some("run-strict"),
+        "second request",
+    )
+    .await;
+    assert_consume(
+        &mut conn,
+        "cc01",
+        "rejected_limit",
+        Some("run-strict"),
+        "third request",
+    )
+    .await;
     assert_eq!(used(&mut admin, "cc01").await, 2);
     conn.close().await.expect("close failed");
     admin.close().await.expect("close failed");
@@ -450,18 +491,23 @@ async fn limit_is_strict_under_concurrency() {
     let mut tasks = Vec::new();
     for mut conn in sessions {
         tasks.push(tokio::spawn(async move {
-            let ok = consume(&mut conn, "dd01").await;
+            let result = consume(&mut conn, "dd01").await;
             conn.close().await.expect("close failed");
-            ok
+            result
         }));
     }
-    let mut granted = 0;
+    let (mut granted, mut limited) = (0, 0);
     for task in tasks {
-        if task.await.expect("task failed") {
-            granted += 1;
+        match task.await.expect("task failed") {
+            (outcome, Some(run_id)) if outcome == "ok" && run_id == "run-parallel" => granted += 1,
+            (outcome, Some(run_id)) if outcome == "rejected_limit" && run_id == "run-parallel" => {
+                limited += 1
+            }
+            other => panic!("unexpected result: {other:?}"),
         }
     }
     assert_eq!(granted, 3, "exactly the limit is granted");
+    assert_eq!(limited, 7, "all other requests are rejected_limit");
     assert_eq!(used(&mut admin, "dd01").await, 3);
     admin.close().await.expect("close failed");
     db.drop_database().await;
