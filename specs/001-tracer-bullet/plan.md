@@ -1,0 +1,131 @@
+# Implementation Plan: Tracer Bullet — End-to-End Run
+
+**Branch**: `001-tracer-bullet` | **Date**: 2026-12-08 | **Spec**: [spec.md](spec.md)
+
+**Input**: Feature specification from `/specs/001-tracer-bullet/spec.md`
+
+## Summary
+
+Build the thinnest path through every framework layer: a user starts a run from a web UI or a
+CLI, the prompt goes through a public API to a Temporal workflow, the workflow runs an agent
+runner in a Kata microVM, the runner reaches the model only through a credential broker that
+holds the credential, and the answer streams back live. Users can list, follow, and stop runs.
+Rust services, a TypeSpec API contract, and TypeScript for the sandbox runner and the UI.
+Details: [research.md](research.md).
+
+## Technical Context
+
+**Language/Version**: Rust (stable, edition 2024) for services and CLI; TypeScript 7 on Node 24
+for the sandbox runner and the UI; TypeSpec 1.18 for the public API.
+
+**Primary Dependencies**: temporalio-sdk / temporalio-client 1.4.0, tokio 1.54, axum 0.8,
+sqlx 0.9, kube 5.3, reqwest 0.13, progenitor 0.17, tracing + OpenTelemetry;
+@anthropic-ai/claude-agent-sdk 0.3.x; Vite 8.
+
+**Storage**: PostgreSQL 16.6: databases `control_api` and `credential_broker`, each with its own
+role; Temporal databases separate.
+
+**Testing**: cargo test, Temporal SDK test environment and replay tests, vitest, contract tests
+with generated clients, CLI-driven end-to-end tests in `tools/e2e/`, mock model server by default.
+
+**Target Platform**: Linux containers on k3s v1.36 (k3d in dev); sandboxes on Kata
+(`kata-qemu-runtime-rs`).
+
+**Project Type**: distributed web service: three services, one sandbox runner, a web UI, a CLI.
+
+**Performance Goals**: set by evals and a rubric (research R13): time to first output, stop
+latency, runs per node.
+
+**Constraints**: idle services hold no per-run compute; per-run memory includes the microVM;
+budgets recorded in each `service.yaml`.
+
+**Scale/Scope**: single user; a configured maximum of running runs per environment; one node per
+environment (8 CPU, ~15 GiB).
+
+## Constitution Check
+
+*GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
+
+| Principle | Check | Pre | Post |
+| --- | --- | --- | --- |
+| I. Zero-knowledge credential | Only the broker holds the credential; sandbox has a run token; egress only to the broker; probe test (FR-013); audit records | Pass | Pass |
+| II. Durable execution | Run = Temporal workflow; idempotent activities keyed by run ID; heartbeat with `lastSeq`; replay tests | Pass | Pass |
+| III. Multi-agent composition | Not used in this feature (out of scope) | N/A | N/A |
+| IV. Isolation by default | One Kata pod per run; default-deny network, non-root, read-only root, no service account token | Pass | Pass (dev risk: R6) |
+| V. Real-time control | API first (TypeSpec); UI and CLI from generated clients; stop is a durable signal | Pass | Pass |
+| VI. Efficiency by budget | Eval harness and budgets per `service.yaml`; CI regression gate; pod deleted when run ends | Pass | Pass |
+| VII. Test-first, observable | Tests before code in tasks; mock model by default; OpenTelemetry with run ID correlation; no secrets in telemetry | Pass | Pass |
+| VIII. Externalized config | All values from environment; no host names, names, or limits in code; sqlx bind parameters; one image per environment; Kustomize overlays emit env vars only | Pass | Pass |
+| IX. Vertical slices | Three services with own databases and published contracts; no shared private code; `libs/` technical only | Pass | Pass (see Complexity Tracking) |
+| Constraints | Temporal, Claude, Kata; dev/test/prod; subscription token rejected in test and prod | Pass | Pass (dev risk: R4) |
+
+No unjustified violation. Two open risks are tracked in research: R4 (subscription token through
+a proxy) and R6 (Kata in k3d).
+
+## Project Structure
+
+### Documentation (this feature)
+
+```text
+specs/001-tracer-bullet/
+├── plan.md
+├── research.md
+├── data-model.md
+├── quickstart.md
+├── contracts/
+│   ├── control-api-v1.tsp
+│   └── internal-contracts.md
+└── tasks.md             # /speckit-tasks
+```
+
+### Source Code (repository root)
+
+```text
+Cargo.toml                         # Rust workspace
+services/
+├── control-api/                   # public API, run store, SSE, ingest
+│   ├── service.yaml
+│   ├── api/v1/main.tsp            # → OpenAPI 3
+│   ├── cmd/control-api/main.rs
+│   ├── internal/                  # domain/, http/, store/, temporal/
+│   ├── migrations/
+│   ├── tests/{contract,integration}/
+│   └── deploy/{base,overlays/{dev,test,prod}}/
+├── agent-runtime/                 # Temporal worker, sandbox adapter, runner image
+│   ├── service.yaml
+│   ├── api/v1/                    # workflow contract, runner process contract
+│   ├── cmd/worker/main.rs
+│   ├── internal/                  # workflows/, activities/, sandbox/
+│   ├── runner/                    # TypeScript agent runner (package.json, src/, tests/)
+│   ├── tests/{integration,replay}/
+│   └── deploy/{base,overlays/{dev,test,prod}}/
+└── credential-broker/             # model proxy, run tokens, audit
+    ├── service.yaml
+    ├── api/v1/
+    ├── cmd/credential-broker/main.rs
+    ├── internal/                  # proxy/, tokens/, audit/
+    ├── migrations/
+    ├── tests/{contract,integration,security}/
+    └── deploy/{base,overlays/{dev,test,prod}}/
+libs/
+└── telemetry/                     # Rust: tracing + OpenTelemetry setup, config loading
+apps/
+├── ui/                            # TypeScript + Vite, client generated from OpenAPI
+└── cli/                           # Rust, client generated by progenitor
+deploy/
+└── environments/{dev,test,prod}/  # Temporal, PostgreSQL, network policies, ArgoCD apps
+tools/
+├── e2e/                           # CLI-driven scenarios, mock model server
+└── evals/                         # budget measurements
+```
+
+**Structure Decision**: the layout of ADR-0009. Rust crates map `cmd/<binary>/main.rs` to
+`[[bin]]` targets and `internal/` to the crate library path, so the ADR-0009 directory names stay
+unchanged.
+
+## Complexity Tracking
+
+| Item | Why needed | Simpler alternative rejected because |
+| --- | --- | --- |
+| One PostgreSQL server per environment hosts the databases of control-api, credential-broker, and Temporal | Fits the CPU and memory goal on one 8-CPU node | One server per service triples the memory cost. Separate databases and roles keep data private per service; a service can move to its own server by a configuration change. |
+| Run output passes through control-api's database, not through Temporal | Keeps workflow history small and lets clients reconnect | Per-token signals grow history without bound. |

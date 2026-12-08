@@ -1,0 +1,69 @@
+# Internal Contracts: Tracer Bullet
+
+Each contract is versioned. It becomes `services/<service>/api/v1/` in the owning service.
+
+## 1. Temporal: run workflow (owner: agent-runtime)
+
+- **Task queue**: `<agent-runtime prefix>.runs` (prefix from configuration).
+- **Workflow type**: `agent-runtime.RunWorkflow`.
+- **Workflow ID**: `run-<run id>`.
+- **Input**: `{ runId, prompt }`.
+- **Signal** `stop`: no payload. Cancels the sandbox activity; the final state is `stopped`.
+- **Query** `state`: returns `{ state, failureReason? }`.
+- **Result**: `{ state, failureReason? }`.
+- **Activities** (all idempotent, keyed by `runId`):
+  - `issueRunToken(runId)` → `{ token }` — calls the broker; the token goes only into the pod
+    spec through a per-run Secret, never into workflow history (the activity returns a Secret
+    name, not the token).
+  - `executeInSandbox(runId, prompt, secretName)` — creates the pod (name `run-<runId>`),
+    follows its log stream, forwards events to control-api, heartbeats `lastSeq`. On retry it
+    reattaches to the same pod. On cancel it deletes the pod.
+  - `revokeRunToken(runId)` — always runs at the end, also after stop or failure.
+  - `reportState(runId, state, failureReason?)` — calls the control-api ingest endpoint.
+
+## 2. Ingest API (owner: control-api; caller: agent-runtime) — internal network only
+
+- `POST /internal/v1/runs/{id}/chunks` body `{ items: [{ seq, text }] }`
+  → `204`. Duplicate `seq` values are ignored. After a final state → `409`.
+- `POST /internal/v1/runs/{id}/state` body `{ state, failureReason? }` → `204`. A final state
+  is written once; later calls → `204` without change.
+- Authentication: a service credential from configuration.
+
+## 3. Broker API (owner: credential-broker)
+
+- **Token API** (caller: agent-runtime, internal):
+  - `POST /internal/v1/run-tokens` body `{ runId }` → `201 { token, expiresAt }`.
+  - `DELETE /internal/v1/run-tokens/{runId}` → `204` (idempotent).
+- **Model proxy** (caller: sandbox only, enforced by network policy):
+  - Any path under `/` is forwarded to the upstream base URL from configuration.
+  - The sandbox sends the run token as `x-api-key`. The broker checks it (exists, not expired,
+    not revoked, under the request limit), removes it, adds the real credential, forwards, and
+    writes a `CredentialUseRecord`.
+  - Invalid token → `401` with a body that contains no credential data.
+  - Responses (including streams) pass through unchanged.
+
+## 4. Sandbox runner (owner: agent-runtime) — process contract
+
+- **Input (environment)**: `RUN_ID`, `RUN_PROMPT_FILE` (path to a mounted file),
+  `ANTHROPIC_BASE_URL` (the broker), `ANTHROPIC_API_KEY` (the run token, not the credential),
+  model and limits from configuration.
+- **Output (stdout, JSON lines)**:
+  - `{"type":"chunk","seq":N,"text":"..."}`
+  - `{"type":"done"}`
+  - `{"type":"error","reason":"..."}` — readable, no secrets.
+- **Exit code**: `0` after `done`; non-zero after `error`.
+- **Tools**: none in this feature.
+
+## 5. CLI (owner: apps/cli)
+
+| Command | Action | Output |
+| --- | --- | --- |
+| `<cli> run "<prompt>"` | start, then follow until a final state | text; exit 0 on `completed` |
+| `<cli> list` | list runs, newest first | table |
+| `<cli> follow <id>` | stream output from the start | text |
+| `<cli> stop <id>` | stop | final state |
+| `<cli> get <id>` | state and output so far | text |
+
+- `--output json` on each command: JSON / JSON lines (FR-009).
+- The API base URL comes from configuration (environment or flag), never a default host name.
+- Exit codes: `0` completed, `2` stopped, `3` failed, `1` usage or connection error.

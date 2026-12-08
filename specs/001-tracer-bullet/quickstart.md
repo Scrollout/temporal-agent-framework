@@ -1,0 +1,48 @@
+# Quickstart: Tracer Bullet Validation
+
+**Feature**: [spec.md](spec.md) | **Contracts**: [contracts/](contracts/)
+
+This guide proves the feature end to end. Commands are added by the implementation tasks;
+names below match the contracts.
+
+## Prerequisites
+
+- dev: Docker, k3d, kubectl, Rust toolchain, Node 24.
+- test: kubectl access to `k3s-ci`; ArgoCD on `k3s-apps` registered for `k3s-ci`.
+- A credential for the environment, stored as a Kubernetes Secret for the broker only.
+
+## 1. Start the stack (dev)
+
+1. Create the k3d cluster and install the platform: Temporal v1.32.3 and PostgreSQL 16.6
+   (`deploy/environments/dev/`).
+2. Check Kata in k3d: run the Kata test pod. If it fails: use k3s in a local virtual machine
+   (research R6).
+3. Deploy the services with the dev overlays.
+
+## 2. Scenarios
+
+| # | Do | Expect | Spec |
+| --- | --- | --- | --- |
+| 1 | In the UI, enter a prompt and start | State `running`; text appears in parts; then `completed` | US1 |
+| 2 | Start with an empty prompt | Rejected with a message | US1-3, FR-002 |
+| 3 | Start a long answer, press Stop | No new text; text so far stays; state `stopped` | US2 |
+| 4 | Stop a completed run | State stays `completed`; message says it ended | US2-2 |
+| 5 | `cli run "<prompt>" --output json` | JSON lines; exit 0 | US3, FR-009 |
+| 6 | Start in the CLI, open it from the UI list | Same output and state | US3-2, FR-007a |
+| 7 | Start in the CLI, stop in the UI | Both show `stopped`; CLI exits 2 | US3-3 |
+| 8 | Restart the agent-runtime worker during a run | Run reaches a final state; no lost or repeated text | US4, FR-010 |
+| 9 | Reload the UI during a run | Text so far and live text continue | US4-2 |
+| 10 | Start runs up to the configured maximum, then one more | Last start rejected with a reason | FR-007b |
+| 11 | Run the credential probe test | Sandbox cannot read the credential; 0 hits in output, logs, traces, history | FR-012, FR-013 |
+| 12 | Revoke the credential, start a run | State `failed`; reason tells the user to renew it | Edge cases |
+
+## 3. Automated checks
+
+- `cargo test` and `vitest` in each component.
+- `tools/e2e/` runs scenarios 2–8 and 10–12 through the CLI against the mock model server.
+- `tools/evals/` measures the budgets (research R13).
+
+## 4. test environment
+
+- Push to the branch → CI builds once → ArgoCD syncs the test overlay to `k3s-ci` → `tools/e2e/`
+  runs the same scenarios. The same image digests are later promoted to prod (SC-007).
