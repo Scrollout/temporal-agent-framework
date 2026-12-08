@@ -59,6 +59,14 @@ jobs:
       - run: npm run lint
       - run: npm test
 
+  contracts:
+    name: internal-contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check published internal contracts match the spec
+        run: tools/check-contracts.sh
+
   typespec:
     runs-on: ubuntu-latest
     defaults:

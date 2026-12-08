@@ -1,0 +1,23 @@
+# control-api internal ingest API (v1)
+
+- **Owner**: control-api.
+- **Callers**: agent-runtime.
+- **Network**: internal network only. Not part of the public `openapi.yaml`.
+
+Related: [agent-runtime workflow](../../../agent-runtime/api/v1/README.md) (the `reportState` activity and chunk forwarding call this API).
+
+## 2. Ingest API
+
+- `POST /internal/v1/runs/{id}/chunks` body `{ items: [{ seq, text }] }`
+  → `204`. Duplicate `seq` values are ignored. After a final state → `409`.
+- `POST /internal/v1/runs/{id}/state` body `{ state, failureReason? }` → `204`. A final state
+  is written once; later calls → `204` without change.
+- Each request carries the header `X-Owner-Id` (the run's owner, from the workflow input);
+  control-api sets it as `app.owner_id` for row-level security.
+- Authentication: a service credential from configuration.
+
+## Source and change rule
+
+- **Source**: `specs/001-tracer-bullet/contracts/internal-contracts.md` §2.
+- **Change rule**: Changes to v1 MUST stay backward compatible. Breaking changes go to v2. Update the spec copy and this file in the same commit.
+- **Check**: `tools/check-contracts.sh`.

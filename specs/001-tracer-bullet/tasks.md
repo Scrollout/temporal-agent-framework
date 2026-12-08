@@ -60,7 +60,7 @@ workflow skeleton. No user story starts before this phase is complete.
 - [X] T017 Tag `libs/telemetry` as `telemetry-v0.1.0` and reference the tag (not a path) in the `Cargo.toml` of each service and of `apps/cli`; document the release step in `libs/telemetry/README.md`
 - [X] T018 Generate OpenAPI from `services/control-api/api/v1/main.tsp` into `services/control-api/api/v1/openapi.yaml`; add the generation step to CI
 - [X] T019 [P] Generate the Rust client with progenitor in `apps/cli/build.rs` and the TypeScript client in `apps/ui/src/api/gen/` from `services/control-api/api/v1/main.tsp` (TypeSpec http-client-js; research R7a); the Rust client from `services/control-api/api/v1/openapi.yaml`
-- [ ] T020 [P] Publish the internal contracts (workflow, ingest, broker, runner process) from `specs/001-tracer-bullet/contracts/internal-contracts.md` into `services/agent-runtime/api/v1/README.md`, `services/control-api/api/v1/internal.md`, `services/credential-broker/api/v1/README.md`
+- [X] T020 [P] Publish the internal contracts (workflow, ingest, broker, runner process) from `specs/001-tracer-bullet/contracts/internal-contracts.md` into `services/agent-runtime/api/v1/README.md`, `services/control-api/api/v1/internal.md`, `services/credential-broker/api/v1/README.md`
 - [ ] T021 [P] Implement the CI check that fails on SQL text in Rust source files in `tools/checks/no-sql-in-code.sh`
 
 ### Data stores (RLS and CLS)
