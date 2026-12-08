@@ -4,7 +4,7 @@ title: "ADR-0012: k3s hosting and environment mapping"
 description: "test runs on the k3s-ci cluster, prod on the k3s-apps cluster, dev on k3s in a dedicated WSL2 distro; ArgoCD deploys test and prod; agent sandboxes use Kata runtime classes."
 tags: [adr, k3s, kata-containers, environments, deployment]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-08T21:30:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-08T19:45:00Z" }
 sources:
   - id: owner-decisions
     resource: "decisions stated by the project owner in the Claude Code session of 2026-12-08, after the first documentation commit (not stored in the repository)"
@@ -28,6 +28,9 @@ sources:
   - id: kata-dev-test
     resource: "repository file specs/001-tracer-bullet/research.md, R6 result of task T009 (k3d runs 1-2, WSL2 distro run 3), 2026-12-08 (outside the bundle)"
     title: "Kata in dev: T009 results, 2026-12-08"
+  - id: argocd-registration
+    resource: "registration of k3s-ci in ArgoCD on k3s-apps with kubectl on 2026-12-08; steps in repository file deploy/environments/test/README.md (outside the bundle)"
+    title: "ArgoCD registration of k3s-ci, 2026-12-08"
 ---
 
 test runs on the k3s-ci cluster, prod on the k3s-apps cluster, dev on k3s in a dedicated WSL2 distro; ArgoCD deploys test and
@@ -82,7 +85,9 @@ The project owner confirmed this mapping.[^owner-decisions]
   Hyper-V virtual machine.
 * Each node has 8 CPU and about 15 GiB memory for Temporal, PostgreSQL, framework services, and
   agent microVMs.[^cluster-inspection] The budget evals set how many agents fit.
-* ArgoCD must register k3s-ci as a second cluster. This is not done yet.
+* ArgoCD on k3s-apps has k3s-ci registered as cluster `k3s-ci` through a declarative cluster
+  Secret and a `cluster-admin` service account on k3s-ci; k3s-apps reaches the k3s-ci API
+  server.[^argocd-registration]
 
 [^owner-decisions]: Owner decisions (session notes)
 [^cluster-inspection]: Cluster inspection, 2026-12-08
@@ -91,3 +96,4 @@ The project owner confirmed this mapping.[^owner-decisions]
 [^constitution]: Project constitution v3.0.0
 [^kata-install]: Kata install and test, 2026-12-08
 [^kata-dev-test]: Kata in dev: T009 results, 2026-12-08
+[^argocd-registration]: ArgoCD registration of k3s-ci, 2026-12-08
