@@ -77,8 +77,12 @@ spec:
         - name: init
           configMap: {name: postgres-init, defaultMode: 0555}
   volumeClaimTemplates:
-    - metadata: {name: data}
+    # apiVersion, kind, and volumeMode are API defaults. Write them out, so ArgoCD shows no drift.
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata: {name: data}
       spec:
         accessModes: [ReadWriteOnce]
+        volumeMode: Filesystem
         storageClassName: local-path
         resources: {requests: {storage: 5Gi}}
