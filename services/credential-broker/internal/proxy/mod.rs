@@ -1,0 +1,445 @@
+//! Model proxy (T031). Contract: `api/v1/README.md`, "Model proxy".
+//!
+//! Flow per request (any method, any path):
+//! 1. Read the run token from `x-api-key`. Hash it (SHA-256 of the full token) and call
+//!    `consume_run_token`. Check and count are one atomic step in the database.
+//! 2. Rejected → `401` with a fixed body, an audit record, and no upstream call.
+//! 3. Accepted → rebuild the request: upstream URL, headers without hop-by-hop headers, `host`,
+//!    `x-api-key` and `authorization`, then add the real credential (ADR-0002, R4). The request
+//!    body is streamed.
+//! 4. Stream the upstream response back unchanged (no buffering). Write the audit record once the
+//!    upstream status is known: `forwarded`, or `upstream_error` for status >= 500.
+//!
+//! Credential hygiene: the credential lives in `BrokerConfig` and in the outgoing header only. The
+//! header value is marked sensitive. Headers are never logged. Error bodies are fixed text.
+//! Telemetry carries the run id and the outcome only.
+//!
+//! Decisions:
+//! - Redirects are not followed: a redirect must not carry the credential to another host.
+//! - A connection error to the upstream gives `502` and an `upstream_error` record without status.
+//! - If the audit insert fails after the upstream answered, the failure is logged and the response
+//!   is still passed through (the call already happened).
+//! - If the token check itself fails (database error), the answer is `503`. The upstream is not
+//!   reached.
+
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::extract::{Request, State};
+use axum::http::header::{self, HeaderMap, HeaderName, HeaderValue};
+use axum::http::{Method, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use reqwest::Url;
+use sqlx::PgPool;
+
+use crate::tokens::hash_token;
+use crate::{BrokerConfig, CredentialKind};
+
+/// `run_id` of audit records for requests without a known token (`rejected_token`).
+const UNKNOWN_RUN_ID: &str = "unknown";
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Idle time between two reads of the upstream body. Streams are not cut by a total timeout.
+const READ_TIMEOUT: Duration = Duration::from_secs(300);
+
+const REJECTED_BODY: &str = r#"{"type":"error","error":{"type":"authentication_error","message":"Invalid or missing run token"}}"#;
+const BAD_GATEWAY_BODY: &str =
+    r#"{"type":"error","error":{"type":"api_error","message":"Upstream unavailable"}}"#;
+const BAD_REQUEST_BODY: &str = r#"{"type":"error","error":{"type":"invalid_request_error","message":"Invalid request target"}}"#;
+const UNAVAILABLE_BODY: &str =
+    r#"{"type":"error","error":{"type":"api_error","message":"Token check unavailable"}}"#;
+
+/// Headers that apply to one connection only (RFC 9110 7.6.1) and are not forwarded.
+const HOP_BY_HOP: [&str; 9] = [
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "proxy-connection",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+];
+
+/// State of the proxy fallback.
+#[derive(Clone)]
+pub(crate) struct ProxyState {
+    pool: PgPool,
+    client: reqwest::Client,
+    config: BrokerConfig,
+}
+
+impl ProxyState {
+    pub(crate) fn new(config: BrokerConfig, pool: PgPool) -> Self {
+        // No proxy from the environment, no redirects. Static options: building cannot fail.
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .read_timeout(READ_TIMEOUT)
+            .build()
+            .expect("static reqwest client options are valid");
+        Self {
+            pool,
+            client,
+            config,
+        }
+    }
+}
+
+fn json_response(status: StatusCode, body: &'static str) -> Response {
+    (status, [(header::CONTENT_TYPE, "application/json")], body).into_response()
+}
+
+/// Outcome of `consume_run_token`.
+enum Check {
+    Ok { run_id: String },
+    RejectedLimit { run_id: String },
+    RejectedToken,
+}
+
+async fn check_token(pool: &PgPool, token: &str) -> Result<Check, sqlx::Error> {
+    let hash = hash_token(token);
+    let row = sqlx::query_file!("queries/proxy/consume.sql", &hash[..])
+        .fetch_one(pool)
+        .await?;
+    Ok(match (row.outcome.as_str(), row.run_id) {
+        ("ok", Some(run_id)) => Check::Ok { run_id },
+        ("rejected_limit", Some(run_id)) => Check::RejectedLimit { run_id },
+        _ => Check::RejectedToken,
+    })
+}
+
+/// Appends one audit record. A failure is logged (run id and outcome only).
+async fn record(pool: &PgPool, run_id: &str, status: Option<u16>, outcome: &str) {
+    let result = sqlx::query_file!(
+        "queries/proxy/insert_use_record.sql",
+        run_id,
+        status.map(i32::from),
+        outcome
+    )
+    .execute(pool)
+    .await;
+    if result.is_err() {
+        tracing::error!(run_id, outcome, "writing the credential use record failed");
+    }
+}
+
+/// Fallback handler: the model proxy.
+pub(crate) async fn handle(State(state): State<ProxyState>, req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+
+    // 1. Token check.
+    let token = parts
+        .headers
+        .get("x-api-key")
+        .and_then(|v| v.to_str().ok())
+        .filter(|t| !t.is_empty());
+    let check = match token {
+        None => Check::RejectedToken,
+        Some(token) => match check_token(&state.pool, token).await {
+            Ok(check) => check,
+            Err(_) => {
+                tracing::error!("run token check failed");
+                return json_response(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE_BODY);
+            }
+        },
+    };
+    let run_id = match check {
+        Check::Ok { run_id } => run_id,
+        Check::RejectedLimit { run_id } => {
+            tracing::info!(%run_id, outcome = "rejected_limit", "proxy request rejected");
+            record(&state.pool, &run_id, None, "rejected_limit").await;
+            return json_response(StatusCode::UNAUTHORIZED, REJECTED_BODY);
+        }
+        Check::RejectedToken => {
+            tracing::info!(outcome = "rejected_token", "proxy request rejected");
+            record(&state.pool, UNKNOWN_RUN_ID, None, "rejected_token").await;
+            return json_response(StatusCode::UNAUTHORIZED, REJECTED_BODY);
+        }
+    };
+
+    // 2. Upstream request.
+    let Some(url) = upstream_url(&state.config.upstream_base_url, &parts.uri) else {
+        tracing::warn!(%run_id, "request target rejected");
+        return json_response(StatusCode::BAD_REQUEST, BAD_REQUEST_BODY);
+    };
+    let Some(headers) = upstream_headers(
+        &parts.headers,
+        &state.config.credential,
+        state.config.credential_kind,
+    ) else {
+        tracing::error!(%run_id, "the configured credential is not a valid header value");
+        record(&state.pool, &run_id, None, "upstream_error").await;
+        return json_response(StatusCode::BAD_GATEWAY, BAD_GATEWAY_BODY);
+    };
+    let mut request = state
+        .client
+        .request(parts.method.clone(), url)
+        .headers(headers);
+    if has_body(&parts.method, &parts.headers) {
+        request = request.body(reqwest::Body::wrap_stream(body.into_data_stream()));
+    }
+
+    // 3. Send. The response streams back; the record is written once the status is known.
+    let upstream = match request.send().await {
+        Ok(upstream) => upstream,
+        Err(_) => {
+            tracing::warn!(%run_id, outcome = "upstream_error", "upstream request failed");
+            record(&state.pool, &run_id, None, "upstream_error").await;
+            return json_response(StatusCode::BAD_GATEWAY, BAD_GATEWAY_BODY);
+        }
+    };
+    let status = upstream.status();
+    let outcome = if status.is_server_error() {
+        "upstream_error"
+    } else {
+        "forwarded"
+    };
+    tracing::info!(%run_id, outcome, upstream_status = status.as_u16(), "proxy request done");
+    record(&state.pool, &run_id, Some(status.as_u16()), outcome).await;
+
+    let headers = response_headers(upstream.headers());
+    let mut response = Response::new(Body::from_stream(upstream.bytes_stream()));
+    *response.status_mut() = status;
+    *response.headers_mut() = headers;
+    response
+}
+
+/// True if the request carries a body (`content-length` > 0 or `transfer-encoding`).
+fn has_body(_method: &Method, headers: &HeaderMap) -> bool {
+    if headers.contains_key(header::TRANSFER_ENCODING) {
+        return true;
+    }
+    headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok())
+        .is_some_and(|n| n > 0)
+}
+
+/// Joins the base URL with the request path and query. Returns `None` for an absolute-form
+/// target, a path with `.`/`..` segments (also percent-encoded), or a result that leaves the base
+/// origin or base path.
+fn upstream_url(base: &str, uri: &Uri) -> Option<Url> {
+    if uri.scheme().is_some() || uri.authority().is_some() {
+        return None;
+    }
+    let path = uri.path();
+    if !path.starts_with('/') || path.contains('\\') {
+        return None;
+    }
+    for segment in path.split('/') {
+        let lower = segment.to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "." | ".." | "%2e" | "%2e." | ".%2e" | "%2e%2e"
+        ) {
+            return None;
+        }
+    }
+    let base_url = Url::parse(base).ok()?;
+    let base_path = base_url.path().trim_end_matches('/').to_string();
+    let mut joined = base_url.clone();
+    joined.set_path(&format!("{base_path}{path}"));
+    joined.set_query(uri.query());
+    joined.set_fragment(None);
+    let same_origin = joined.scheme() == base_url.scheme()
+        && joined.host_str() == base_url.host_str()
+        && joined.port_or_known_default() == base_url.port_or_known_default();
+    let under_base = joined.path().starts_with(&base_path);
+    (same_origin && under_base).then_some(joined)
+}
+
+/// Names listed in `Connection` are hop-by-hop too.
+fn is_hop_by_hop(name: &HeaderName, connection_tokens: &[String]) -> bool {
+    HOP_BY_HOP.contains(&name.as_str()) || connection_tokens.iter().any(|t| t == name.as_str())
+}
+
+fn connection_tokens(headers: &HeaderMap) -> Vec<String> {
+    headers
+        .get_all(header::CONNECTION)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(|t| t.trim().to_ascii_lowercase())
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
+/// Request headers for the upstream: hop-by-hop headers, `host`, `x-api-key` and `authorization`
+/// removed; the credential added by kind. `None` if the credential is not a valid header value.
+fn upstream_headers(
+    incoming: &HeaderMap,
+    credential: &str,
+    kind: CredentialKind,
+) -> Option<HeaderMap> {
+    let tokens = connection_tokens(incoming);
+    let mut out = HeaderMap::new();
+    for (name, value) in incoming {
+        if is_hop_by_hop(name, &tokens)
+            || name == header::HOST
+            || name == "x-api-key"
+            || name == header::AUTHORIZATION
+        {
+            continue;
+        }
+        out.append(name.clone(), value.clone());
+    }
+    match kind {
+        CredentialKind::ApiKey => {
+            let mut value = HeaderValue::from_str(credential).ok()?;
+            value.set_sensitive(true);
+            out.insert("x-api-key", value);
+        }
+        CredentialKind::SubscriptionToken => {
+            let mut value = HeaderValue::from_str(&format!("Bearer {credential}")).ok()?;
+            value.set_sensitive(true);
+            out.insert(header::AUTHORIZATION, value);
+        }
+    }
+    Some(out)
+}
+
+/// Response headers for the client: hop-by-hop headers removed, the rest unchanged.
+fn response_headers(upstream: &HeaderMap) -> HeaderMap {
+    let tokens = connection_tokens(upstream);
+    let mut out = HeaderMap::new();
+    for (name, value) in upstream {
+        if !is_hop_by_hop(name, &tokens) {
+            out.append(name.clone(), value.clone());
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn uri(s: &str) -> Uri {
+        s.parse().expect("uri")
+    }
+
+    fn incoming() -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert("x-api-key", HeaderValue::from_static("rtk_token"));
+        h.insert("authorization", HeaderValue::from_static("Bearer sandbox"));
+        h.insert("host", HeaderValue::from_static("broker.local"));
+        h.insert(
+            "connection",
+            HeaderValue::from_static("keep-alive, x-private"),
+        );
+        h.insert("x-private", HeaderValue::from_static("1"));
+        h.insert("te", HeaderValue::from_static("trailers"));
+        h.insert("anthropic-version", HeaderValue::from_static("2023-06-01"));
+        h.insert("content-type", HeaderValue::from_static("application/json"));
+        h
+    }
+
+    #[test]
+    fn api_key_replaces_run_token() {
+        let h = upstream_headers(&incoming(), "sk-ant-api03-x", CredentialKind::ApiKey).expect("h");
+        assert_eq!(h["x-api-key"], "sk-ant-api03-x");
+        assert!(h["x-api-key"].is_sensitive());
+        assert!(!h.contains_key("authorization"));
+        assert!(!h.contains_key("host"));
+        assert!(!h.contains_key("connection"));
+        assert!(!h.contains_key("x-private"));
+        assert!(!h.contains_key("te"));
+        assert_eq!(h["anthropic-version"], "2023-06-01");
+        assert_eq!(h["content-type"], "application/json");
+    }
+
+    #[test]
+    fn subscription_token_uses_bearer() {
+        let h = upstream_headers(
+            &incoming(),
+            "sk-ant-oat01-x",
+            CredentialKind::SubscriptionToken,
+        )
+        .expect("h");
+        assert_eq!(h["authorization"], "Bearer sk-ant-oat01-x");
+        assert!(h["authorization"].is_sensitive());
+        assert!(!h.contains_key("x-api-key"));
+        assert_eq!(h["anthropic-version"], "2023-06-01");
+    }
+
+    #[test]
+    fn invalid_credential_value_is_refused() {
+        assert!(upstream_headers(&incoming(), "bad\nvalue", CredentialKind::ApiKey).is_none());
+    }
+
+    #[test]
+    fn response_drops_hop_by_hop_only() {
+        let mut h = HeaderMap::new();
+        h.insert("transfer-encoding", HeaderValue::from_static("chunked"));
+        h.insert("connection", HeaderValue::from_static("close"));
+        h.insert(
+            "content-type",
+            HeaderValue::from_static("text/event-stream"),
+        );
+        let out = response_headers(&h);
+        assert!(!out.contains_key("transfer-encoding"));
+        assert!(!out.contains_key("connection"));
+        assert_eq!(out["content-type"], "text/event-stream");
+    }
+
+    #[test]
+    fn url_keeps_path_and_query() {
+        let u =
+            upstream_url("http://127.0.0.1:9000", &uri("/v1/messages?beta=true&a=b")).expect("u");
+        assert_eq!(
+            u.as_str(),
+            "http://127.0.0.1:9000/v1/messages?beta=true&a=b"
+        );
+        let u = upstream_url("https://api.example.com/", &uri("/v1/x")).expect("u");
+        assert_eq!(u.as_str(), "https://api.example.com/v1/x");
+        let u = upstream_url("https://api.example.com/prefix/", &uri("/v1/x")).expect("u");
+        assert_eq!(u.as_str(), "https://api.example.com/prefix/v1/x");
+        let u = upstream_url("https://api.example.com", &uri("/")).expect("u");
+        assert_eq!(u.as_str(), "https://api.example.com/");
+    }
+
+    #[test]
+    fn url_refuses_traversal_and_absolute_targets() {
+        let base = "https://api.example.com/prefix";
+        for bad in [
+            "/v1/../admin",
+            "/../x",
+            "/v1/%2e%2e/x",
+            "/v1/%2E%2e/x",
+            "/v1/.%2E/x",
+            "/v1/./x",
+            "http://evil.example/v1",
+            "/v1\\x",
+        ] {
+            let parsed: Result<Uri, _> = bad.parse();
+            if let Ok(u) = parsed {
+                assert!(upstream_url(base, &u).is_none(), "{bad}");
+            }
+        }
+    }
+
+    #[test]
+    fn url_keeps_double_slash_inside_base() {
+        // "//evil.example" as a path must not become an authority.
+        let u = upstream_url("https://api.example.com", &uri("//evil.example/x"));
+        if let Some(u) = u {
+            assert_eq!(u.host_str(), Some("api.example.com"));
+        }
+    }
+
+    #[test]
+    fn body_detection() {
+        let mut h = HeaderMap::new();
+        assert!(!has_body(&Method::GET, &h));
+        h.insert("content-length", HeaderValue::from_static("0"));
+        assert!(!has_body(&Method::POST, &h));
+        h.insert("content-length", HeaderValue::from_static("5"));
+        assert!(has_body(&Method::POST, &h));
+        let mut t = HeaderMap::new();
+        t.insert("transfer-encoding", HeaderValue::from_static("chunked"));
+        assert!(has_body(&Method::POST, &t));
+    }
+}

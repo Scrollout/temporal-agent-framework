@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Appends one audit record (CredentialUseRecord). No credential, token or body is stored.\n-- $1 run_id, $2 upstream_status (NULL if none), $3 outcome.\nINSERT INTO credential_use_records (run_id, at, upstream_status, outcome)\nVALUES ($1, now(), $2, $3)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8df4d78d95eba56e1fce7a47cc89345ecf4fc0cdcbfd72c0846ea67f6f0a23a3"
+}

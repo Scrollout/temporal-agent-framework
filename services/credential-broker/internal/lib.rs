@@ -1,6 +1,6 @@
 //! credential-broker library.
 //!
-//! Token API (T030) is in place. The model proxy (T031) and startup (T032) are pending.
+//! Token API (T030) and model proxy (T031) are in place. Startup (T032) is pending.
 //! Contract: `api/v1/README.md`.
 //!
 //! Queries live in `queries/**/*.sql` and are checked at compile time (`sqlx::query_file!`).
@@ -8,12 +8,12 @@
 //! change to a query or a migration: apply the migrations to a scratch PostgreSQL, set
 //! `DATABASE_URL`, and run `cargo sqlx prepare` in this directory; commit `.sqlx/`.
 
+mod proxy;
 mod tokens;
 
 use std::time::Duration;
 
 use axum::Router;
-use axum::http::StatusCode;
 use axum::routing::{delete, post};
 
 /// How the delegated credential is sent upstream (data-model.md, "Delegated credential").
@@ -42,9 +42,11 @@ pub struct BrokerConfig {
 /// Builds the broker router: token API (`/internal/v1/run-tokens`) and model proxy (fallback).
 /// `pool` connects as `credential_broker_runtime`.
 ///
-/// The fallback answers `501` until the model proxy exists (T031). `501` is not `401`: no proxy
-/// test passes by accident.
+/// Every other method and path is the model proxy (fallback).
 pub fn app(config: BrokerConfig, pool: sqlx::PgPool) -> Router {
+    let proxy = Router::new()
+        .fallback(proxy::handle)
+        .with_state(proxy::ProxyState::new(config.clone(), pool.clone()));
     let state = tokens::TokenState {
         pool,
         token_ttl: config.token_ttl,
@@ -54,5 +56,5 @@ pub fn app(config: BrokerConfig, pool: sqlx::PgPool) -> Router {
         .route("/internal/v1/run-tokens", post(tokens::issue))
         .route("/internal/v1/run-tokens/{run_id}", delete(tokens::revoke))
         .with_state(state)
-        .fallback(|| async { StatusCode::NOT_IMPLEMENTED }) // T031 replaces this with the proxy
+        .fallback_service(proxy)
 }

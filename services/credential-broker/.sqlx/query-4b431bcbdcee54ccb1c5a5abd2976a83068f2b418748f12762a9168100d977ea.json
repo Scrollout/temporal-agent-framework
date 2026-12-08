@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Checks and counts a run token in one atomic step (function consume_run_token, migration 0002).\n-- Returns one row: outcome = ok | rejected_limit | rejected_token; run_id is NULL for rejected_token.\nSELECT outcome AS \"outcome!\", run_id FROM consume_run_token($1)\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "outcome!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "run_id",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "4b431bcbdcee54ccb1c5a5abd2976a83068f2b418748f12762a9168100d977ea"
+}
