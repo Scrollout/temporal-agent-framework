@@ -66,7 +66,7 @@ metadata:
 spec:
   project: default
   destination:
-    name: "__DEST_CLUSTER_NAME__"   # cluster name in ArgoCD, see README
+    server: https://kubernetes.default.svc   # ArgoCD runs in this cluster
     namespace: platform
   source:
     repoURL: __REPO_URL__
