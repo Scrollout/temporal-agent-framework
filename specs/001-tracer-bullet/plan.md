@@ -20,7 +20,7 @@ for the sandbox runner and the UI; TypeSpec 1.18 for the public API.
 
 **Primary Dependencies**: temporalio-sdk / temporalio-client 1.4.0, tokio 1.54, axum 0.8,
 sqlx 0.9, kube 5.3, reqwest 0.13, progenitor 0.17, tracing + OpenTelemetry;
-@anthropic-ai/claude-agent-sdk 0.3.x; Vite 8.
+runner: @anthropic-ai/sdk 1.18.0 (test, prod) and @anthropic-ai/claude-agent-sdk 0.3.x (dev), research R3; Vite 8.
 
 **Storage**: PostgreSQL 16.6: databases `control_api` and `credential_broker`, each with a
 migration role and a least-privilege runtime role; row-level security on `owner_id`; column

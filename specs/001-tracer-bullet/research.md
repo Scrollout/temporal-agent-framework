@@ -25,13 +25,31 @@ Versions were checked on 2026-12-08 against crates.io, npm, and GitHub releases.
 
 ## R3. Agent runner inside the sandbox
 
-- **Decision**: a small TypeScript program using `@anthropic-ai/claude-agent-sdk` (0.3.x) on
-  Node 24. It reads the prompt, streams the answer, and writes events as JSON lines to stdout.
-- **Rationale**: later features need the built-in tools, handoff, and subagents of the Agent SDK;
-  the tracer bullet uses the same runner so the code is kept, not replaced. For this feature the
-  runner enables no tools.
-- **Alternatives considered**: direct Messages API calls from Rust — rejected, because later
-  features would replace them, which defeats the tracer bullet.
+- **Decision**: a small TypeScript program on Node 24 with two backends behind one process
+  contract (env in, JSON lines out). Config `RUNNER_BACKEND` selects the backend; it has no
+  default.
+  - `messages_api` (test, prod): the Messages API via `@anthropic-ai/sdk` (pinned, `1.18.0`),
+    streaming, no tools, SDK retries 0 and the contract retry limit applied by the runner, run
+    token only as `x-api-key`.
+  - `agent_sdk` (dev): `@anthropic-ai/claude-agent-sdk` (pinned), no tools. It is the only backend
+    that works with the dev subscription token (T010 PASS; live check below).
+- **Rationale**:
+  - The runner must send only model requests with no tools and print only JSON lines (contract §4,
+    zero-knowledge probe). The Agent SDK starts Claude Code, which has built-in tools, sends extra
+    requests, reads user configuration, and can print non-JSON output; for test and prod the
+    Messages API meets the contract with less risk.
+  - Live check (2026-12-09, local broker, `claude-haiku-5-5`): with the subscription token, plain
+    Messages API calls get `429 rate_limit_error` (also with `anthropic-beta: oauth-2025-04-20`).
+    The token is accepted only for Claude Code traffic. The runner MUST NOT imitate Claude Code
+    (e.g. its system prompt) to pass this check; dev uses the real Agent SDK instead.
+  - Later features that need tools, handoff, and subagents can move test and prod to the Agent
+    SDK without changing the broker, the worker, or the UI.
+- **Alternatives considered**:
+  - Agent SDK in all environments — deferred to the feature that enables tools; it must pass the
+    same probe and request checks.
+  - Dev API key instead of the subscription token — R4 fallback; not chosen by the owner.
+  - Direct Messages API calls from Rust — rejected; the runner stays in TypeScript.
+- **Revision**: 2026-12-09, at T035/T095 (was: Agent SDK 0.3.x in all environments).
 
 ## R4. Credential delegation (zero knowledge)
 
@@ -43,7 +61,8 @@ Versions were checked on 2026-12-08 against crates.io, npm, and GitHub releases.
   egress only to the broker. The credential lives only in a Kubernetes Secret mounted into the
   broker.
 - **Credential types**: an API key (test, prod) is sent upstream as `x-api-key`. A subscription
-  token (dev) is sent as a bearer token. **Result (T010, 2026-12-08)**: PASS.
+  token (dev) is sent as a bearer token. **Result (T010, 2026-12-08)**: PASS with the Agent SDK
+  only; plain Messages API calls with the subscription token are refused (R3 live check).
   - Setup: spike proxy `tools/spikes/token-proxy/`, Agent SDK 0.3.337, model `claude-haiku-5-5`,
     one `query()` call with the dummy run token as `ANTHROPIC_API_KEY`. Reply: `pong`.
   - Broker headers for a subscription token: remove `x-api-key` and `authorization` from the

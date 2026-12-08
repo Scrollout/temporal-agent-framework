@@ -1,0 +1,14 @@
+# Sandbox runner image. Build context: services/agent-runtime/runner/.
+# Node runs the TypeScript source directly (type stripping); no build step.
+FROM docker.io/library/node:24-trixie-slim AS deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts
+
+FROM gcr.io/distroless/nodejs24-debian13:nonroot
+WORKDIR /app
+COPY package.json ./
+COPY --from=deps /app/node_modules ./node_modules
+COPY src ./src
+USER nonroot:nonroot
+CMD ["src/main.ts"]

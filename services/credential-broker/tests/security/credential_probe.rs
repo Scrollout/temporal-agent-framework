@@ -380,6 +380,7 @@ async fn run_probe(
         .env("RUNNER_MODE", "probe")
         .env("RUN_ID", run_id)
         .env("RUN_PROMPT_FILE", &prompt)
+        .env("RUNNER_MODEL", "claude-test-model")
         .env("ANTHROPIC_BASE_URL", broker_url)
         .env("ANTHROPIC_API_KEY", token)
         .env("PROBE_EGRESS_URL", egress_url)
