@@ -208,6 +208,19 @@ Versions were checked on 2026-12-08 against crates.io, npm, and GitHub releases.
   [data-model.md](data-model.md#data-ownership-and-access-control).
 - **Rationale for doing it now**: the tracer-bullet code is kept; adding ownership after sign-in
   would change the schema and every query.
+- **Logins** (decided 2026-12-09, after T024): the migrations create NOLOGIN group roles
+  `<db>_migrator` and `<db>_runtime` (no passwords). Two LOGIN users per database connect:
+
+  | Login | Member of | Used by |
+  | --- | --- | --- |
+  | `<db>` (existing; owns the database) | `<db>_migrator` | migration Job (T026) |
+  | `<db>_app` (new) | `<db>_runtime` | the service |
+
+  - The PostgreSQL init script creates the group roles and both logins; passwords come from
+    Secret `postgres-credentials` (new keys for the `_app` logins).
+  - The service never uses the migration login: that login owns the tables and could delete rows.
+  - The init script runs only on an empty data directory. Existing dev, test, and prod databases
+    need a one-time bootstrap step (T026).
 
 ## R11. Testing
 

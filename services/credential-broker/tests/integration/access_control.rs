@@ -257,7 +257,7 @@ async fn runtime_role_cannot_read_token_hash() {
         &mut conn,
         SELECT_TOKEN_STAR,
         &[],
-        "select * from run_tokens",
+        "select star on run_tokens",
     )
     .await;
     let rows = run_sql(&mut conn, TOKEN_HASH_PRIVILEGE, &[])
