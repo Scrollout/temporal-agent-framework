@@ -1,6 +1,7 @@
 # Directory Update Log
 
 ## 2026-12-08
+* **Update**: Recorded the T010 result (subscription token through a proxy works) and the owner's acceptance of the terms risk for dev in [ADR-0002](architecture/decisions/adr-0002-credentials-per-environment.md) and risk 1 in [11](architecture/11-risks-and-technical-debt.md).
 * **Update**: dev runs k3s in a dedicated WSL2 distro, not k3d (Kata in k3d failed in task T009), in [ADR-0012](architecture/decisions/adr-0012-k3s-hosting-and-environment-mapping.md); updated [7](architecture/07-deployment-view.md).
 * **Update**: Recorded the Kata install and test on both clusters in [ADR-0012](architecture/decisions/adr-0012-k3s-hosting-and-environment-mapping.md).
 * **Creation**: Added draft [ADR-0012](architecture/decisions/adr-0012-k3s-hosting-and-environment-mapping.md) (k3s hosting and environment mapping); updated [7](architecture/07-deployment-view.md).
