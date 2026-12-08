@@ -67,6 +67,19 @@ jobs:
       - name: Check published internal contracts match the spec
         run: tools/check-contracts.sh
 
+  no-sql-in-code:
+    name: no-sql-in-code
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the SQL-in-Rust check against fixtures
+        run: tools/checks/test-no-sql-in-code.sh
+      - name: Fail on SQL text in Rust source files
+        run: tools/checks/no-sql-in-code.sh
+      # shellcheck is preinstalled on ubuntu-latest. Scope: project scripts, not vendored .specify/.
+      - name: Lint shell scripts
+        run: shellcheck --version && shellcheck tools/check-contracts.sh tools/checks/*.sh deploy/environments/*/*.sh
+
   typespec:
     runs-on: ubuntu-latest
     defaults:

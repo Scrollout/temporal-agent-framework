@@ -7,6 +7,7 @@ cd "$(dirname "$0")/.."
 rc=0
 for e in test prod; do
   v=$(awk '/chart: temporal/{f=1;next} f&&/targetRevision:/{print $2;exit}' "$e/argocd-application.yaml")
-  [ "$v" = "$TEMPORAL_CHART_VERSION" ] && echo "$e: chart $v ok" || { echo "$e: chart $v != $TEMPORAL_CHART_VERSION"; rc=1; }
+  if [ "$v" = "$TEMPORAL_CHART_VERSION" ]; then echo "$e: chart $v ok"
+  else echo "$e: chart $v != $TEMPORAL_CHART_VERSION"; rc=1; fi
 done
 exit $rc

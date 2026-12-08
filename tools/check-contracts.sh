@@ -12,10 +12,12 @@ check() { # <published file> <identifier>...
   local id
   for id in "$@"; do
     grep -qF -- "$id" "$spec" || { echo "NOT IN SPEC: $id"; fail=1; }
-    grep -qF -- "$id" "$file" || { echo "NOT IN ${file#$root/}: $id"; fail=1; }
+    grep -qF -- "$id" "$file" || { echo "NOT IN ${file#"$root"/}: $id"; fail=1; }
   done
 }
 
+# Backticks below are literal Markdown, not command substitution.
+# shellcheck disable=SC2016
 check services/agent-runtime/api/v1/README.md \
   'agent-runtime.RunWorkflow' '.runs' 'run-<run id>' '{ runId, ownerId, prompt }' \
   'Signal** `stop`' 'Query** `state`' \
@@ -23,10 +25,12 @@ check services/agent-runtime/api/v1/README.md \
   'RUN_ID' 'RUN_PROMPT_FILE' 'ANTHROPIC_BASE_URL' 'ANTHROPIC_API_KEY' \
   '"type":"chunk"' '"type":"done"' '"type":"error"'
 
+# shellcheck disable=SC2016
 check services/control-api/api/v1/internal.md \
   'POST /internal/v1/runs/{id}/chunks' 'POST /internal/v1/runs/{id}/state' \
   '`204`' '`409`' 'X-Owner-Id' 'app.owner_id'
 
+# shellcheck disable=SC2016
 check services/credential-broker/api/v1/README.md \
   'POST /internal/v1/run-tokens' 'DELETE /internal/v1/run-tokens/{runId}' \
   '`201 { token, expiresAt }`' '`401`' 'rtk_<base64url>' '`rtk_`' 'x-api-key' \
