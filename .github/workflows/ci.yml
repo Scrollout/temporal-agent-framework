@@ -66,9 +66,10 @@ jobs:
       - run: npm run build
 
   image:
-    # One image per service, built from the service directory, tagged by digest.
-    # Needs a Containerfile per service (added with the deploy tasks).
-    name: image-${{ matrix.service }}
+    # One image per deployable, built once from its own directory, tagged by digest.
+    # The same digest is promoted from test to prod (SC-007).
+    # A matrix entry is skipped until its Containerfile exists (runner: T035, ui: T057).
+    name: image-${{ matrix.name }}
     needs: [rust, node]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
@@ -78,21 +79,39 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [control-api, agent-runtime, credential-broker]
+        include:
+          - { name: control-api, context: services/control-api }
+          - { name: agent-runtime, context: services/agent-runtime }
+          - { name: credential-broker, context: services/credential-broker }
+          - { name: agent-runner, context: services/agent-runtime/runner }
+          - { name: ui, context: apps/ui }
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - id: check
+        name: Check for Containerfile
+        run: |
+          if [ -f "${{ matrix.context }}/Containerfile" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No Containerfile in ${{ matrix.context }}; image skipped."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.check.outputs.present == 'true'
+        uses: docker/setup-buildx-action@v3
+      - if: steps.check.outputs.present == 'true'
+        uses: docker/login-action@v3
         with:
           registry: ${{ vars.IMAGE_REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - id: build
+        if: steps.check.outputs.present == 'true'
         uses: docker/build-push-action@v6
         with:
-          context: services/${{ matrix.service }}
-          file: services/${{ matrix.service }}/Containerfile
+          context: ${{ matrix.context }}
+          file: ${{ matrix.context }}/Containerfile
           push: true
-          tags: ${{ vars.IMAGE_REGISTRY }}/${{ vars.IMAGE_NAMESPACE }}/${{ matrix.service }}
+          tags: ${{ vars.IMAGE_REGISTRY }}/${{ vars.IMAGE_NAMESPACE }}/${{ matrix.name }}
       - name: Image reference by digest
-        run: echo "${{ vars.IMAGE_REGISTRY }}/${{ vars.IMAGE_NAMESPACE }}/${{ matrix.service }}@${{ steps.build.outputs.digest }}"
+        if: steps.check.outputs.present == 'true'
+        run: echo "${{ vars.IMAGE_REGISTRY }}/${{ vars.IMAGE_NAMESPACE }}/${{ matrix.name }}@${{ steps.build.outputs.digest }}"

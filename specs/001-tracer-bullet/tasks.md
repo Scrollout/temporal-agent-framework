@@ -257,3 +257,8 @@ T056, T057               # UI and its container, while T050–T055 proceed
 - [X] T090 [P] Make `npm test` pass with zero test files (e.g. `vitest run --passWithNoTests`) in `apps/ui/package.json` and `services/agent-runtime/runner/package.json`, so the `node` CI job in `.github/workflows/ci.yml` is not red per T008 (partial)
 - [X] T091 [P] Set the real `owner` in `services/control-api/service.yaml`, `services/agent-runtime/service.yaml`, and `services/credential-broker/service.yaml` (value from the user; now `TODO(owner)`) per T003 (partial)
 - [X] T092 Replace ESLint with Oxlint 1.97 + oxlint-tsgolint 7.0 (type-aware rules on typescript-go, TypeScript 7) in `apps/ui/.oxlintrc.json` and `services/agent-runtime/runner/.oxlintrc.json`; `npm run lint` runs `tsc --noEmit`, `oxlint --type-aware --deny-warnings`, and Prettier
+
+## Phase 9: Convergence
+
+- [X] T093 Write a multi-stage `Containerfile` (build with the pinned Rust toolchain; run as non-root on a minimal base) in `services/control-api/Containerfile`, `services/agent-runtime/Containerfile`, and `services/credential-broker/Containerfile`; the CI image job in `.github/workflows/ci.yml` builds these files and fails on each push to `main` without them per T008, plan: Project Structure (partial)
+- [X] T094 Add the runner image (`services/agent-runtime/runner/Containerfile`, T035) and the UI image (`apps/ui/Containerfile`, T057) to the image matrix in `.github/workflows/ci.yml`, so CI builds each image once and tags it by digest for promotion per T008, SC-007 (partial)

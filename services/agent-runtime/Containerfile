@@ -1,0 +1,11 @@
+# Image for the agent-runtime service. Build context: services/agent-runtime/.
+# Stage 1 builds with the pinned toolchain; stage 2 runs as non-root on a minimal base.
+FROM docker.io/library/rust:1.100.1-slim-trixie AS build
+WORKDIR /src
+COPY . .
+RUN cargo build --release --locked --bin worker
+
+FROM gcr.io/distroless/cc-debian13:nonroot
+COPY --from=build /src/target/release/worker /usr/local/bin/worker
+USER nonroot:nonroot
+ENTRYPOINT ["/usr/local/bin/worker"]

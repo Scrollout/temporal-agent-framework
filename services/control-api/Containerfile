@@ -1,0 +1,11 @@
+# Image for the control-api service. Build context: services/control-api/.
+# Stage 1 builds with the pinned toolchain; stage 2 runs as non-root on a minimal base.
+FROM docker.io/library/rust:1.100.1-slim-trixie AS build
+WORKDIR /src
+COPY . .
+RUN cargo build --release --locked --bin control-api
+
+FROM gcr.io/distroless/cc-debian13:nonroot
+COPY --from=build /src/target/release/control-api /usr/local/bin/control-api
+USER nonroot:nonroot
+ENTRYPOINT ["/usr/local/bin/control-api"]
