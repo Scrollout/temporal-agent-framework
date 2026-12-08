@@ -1,6 +1,6 @@
 //! credential-broker library.
 //!
-//! Token API (T030) and model proxy (T031) are in place. Startup (T032) is pending.
+//! Token API (T030), model proxy (T031) and startup configuration (T032, `config`) are in place.
 //! Contract: `api/v1/README.md`.
 //!
 //! Queries live in `queries/**/*.sql` and are checked at compile time (`sqlx::query_file!`).
@@ -8,6 +8,7 @@
 //! change to a query or a migration: apply the migrations to a scratch PostgreSQL, set
 //! `DATABASE_URL`, and run `cargo sqlx prepare` in this directory; commit `.sqlx/`.
 
+pub mod config;
 mod proxy;
 mod tokens;
 

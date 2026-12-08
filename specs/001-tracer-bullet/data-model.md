@@ -69,6 +69,12 @@
 - Held in a Kubernetes Secret mounted only into the broker.
 - Configuration gives its type: `api_key` or `subscription_token`. In test and prod, the broker
   rejects `subscription_token` at startup (constitution, ADR-0002).
+- Configuration (environment variables):
+  - `BROKER_CREDENTIAL_KIND`: `api_key` or `subscription_token`.
+  - `BROKER_CREDENTIAL_FILE`: path of the mounted Secret file; the value is never in an
+    environment variable.
+  - `BROKER_ALLOW_SUBSCRIPTION_TOKEN`: absent or `false` → `subscription_token` is rejected at
+    startup; only `true` allows it. Set `true` only in the dev overlay.
 
 ## Data ownership and access control
 
