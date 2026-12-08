@@ -35,6 +35,8 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
 - **Token API** (caller: agent-runtime, internal):
   - `POST /internal/v1/run-tokens` body `{ runId }` → `201 { token, expiresAt }`.
   - `DELETE /internal/v1/run-tokens/{runId}` → `204` (idempotent).
+  - Run tokens: `rtk_<base64url>` (prefix `rtk_`, then `A-Za-z0-9_-`, no padding), at least 32
+    characters in total; the broker mints them in this shape so telemetry can redact them.
 - **Model proxy** (caller: sandbox only, enforced by network policy):
   - Any path under `/` is forwarded to the upstream base URL from configuration.
   - The sandbox sends the run token as `x-api-key`. The broker checks it (exists, not expired,
