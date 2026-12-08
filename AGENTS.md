@@ -1,0 +1,58 @@
+# AGENTS.md
+
+Guidance for AI coding agents (Claude Code, Codex, Cursor, etc.) working in this repository.
+
+## Project overview
+
+_TODO: describe what this project is and its goals._
+
+## Setup
+
+_TODO: how to install dependencies and configure the environment._
+
+## Build, test, and run
+
+_TODO: list the commands, e.g._
+
+```bash
+# install
+# build
+# test
+# run
+```
+
+## Project structure
+
+_TODO: outline key directories and files._
+
+## Conventions
+
+- Follow the existing code style and patterns in the codebase.
+- Keep changes focused; avoid unrelated refactors.
+- Add or update tests alongside code changes.
+- Never commit secrets (`.env`, credentials, keys).
+
+## Spec-driven development (GitHub Spec Kit)
+
+This project uses [Spec Kit](https://github.com/github/spec-kit) with the `git` extension (feature branches per spec).
+
+- Project principles: `.specify/memory/constitution.md` — follow them.
+- Workflow: `/speckit-constitution` → `/speckit-specify` → (`/speckit-clarify`) → `/speckit-plan` → (`/speckit-checklist`) → `/speckit-tasks` → (`/speckit-analyze`) → `/speckit-implement`.
+- Git helpers: `/speckit-git-feature`, `/speckit-git-commit`, `/speckit-git-validate`, `/speckit-git-remote`, `/speckit-git-initialize`.
+- Feature specs, plans and tasks live under `specs/<feature>/`.
+
+## Knowledge base (Open Knowledge Format, OKF v0.3)
+
+Project knowledge lives in the OKF bundle at `knowledge/`, following the official spec:
+https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md
+(vendored skills pinned to commit `527e81a`; the older `GoogleCloudPlatform/open-knowledge-format` repo is deprecated).
+
+- To write, update, migrate, or verify knowledge: use the `okf-generate` skill (`.claude/skills/okf-generate/`). Follow its rules strictly — only sourced facts, `sources` + `[^id]` footnotes, honest `generated.by` (e.g. `claude-code/<model>`), never self-add `verified`, never invent computations.
+- To answer from the bundle: use the `okf-consume` skill and report trust tier, status, and freshness.
+- Every change must update the directory's `index.md` and the bundle `log.md`, then pass:
+  `python3 .claude/skills/okf-generate/scripts/validate.py knowledge`
+- Do not edit the vendored skills; update them by re-copying from the upstream repo.
+
+## Notes for agents
+
+- This file is the single source of truth for agent instructions. `CLAUDE.md` imports it — edit this file, not `CLAUDE.md`.
