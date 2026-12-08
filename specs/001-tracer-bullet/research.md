@@ -221,6 +221,9 @@ Versions were checked on 2026-12-08 against crates.io, npm, and GitHub releases.
   - The service never uses the migration login: that login owns the tables and could delete rows.
   - The init script runs only on an empty data directory. Existing dev, test, and prod databases
     need a one-time bootstrap step (T026).
+- **Token check** (decided 2026-12-09): `consume_run_token(token_hash bytea) → boolean` checks and
+  counts in one UPDATE (strict limit under concurrent requests). `token_hash` is SHA-256 (32
+  bytes). The runtime role cannot update `request_count`.
 
 ## R11. Testing
 

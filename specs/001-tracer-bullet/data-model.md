@@ -45,7 +45,7 @@
 
 | Field | Type | Rules |
 | --- | --- | --- |
-| token_hash | bytes | Hash of the run-scoped token; the token itself is not stored. |
+| token_hash | bytes | SHA-256 hash (32 bytes) of the run-scoped token; the token itself is not stored. |
 | run_id | string | One active token per run. |
 | expires_at | timestamp | Lifetime from configuration. |
 | revoked_at | timestamp, nullable | Set when the run ends. |
@@ -99,7 +99,7 @@
 | --- | --- |
 | Run | `SELECT` all columns; `INSERT` (id, owner_id, prompt, state, created_at); `UPDATE` (state, failure_reason, ended_at, last_seq) only |
 | OutputChunk | `SELECT`, `INSERT`; no `UPDATE`, no `DELETE` |
-| RunToken | `INSERT`; `UPDATE` (revoked_at, request_count) only; no `SELECT` on `token_hash` — the token check is a `SECURITY DEFINER` function that returns valid/invalid |
+| RunToken | `INSERT`; `UPDATE` (revoked_at) only; no `SELECT` on `token_hash` — the token check is the `SECURITY DEFINER` function `consume_run_token(token_hash)`: it checks and counts in one step and returns valid/invalid; `request_count` never exceeds `request_limit` |
 | CredentialUseRecord | `INSERT` only; no `UPDATE`, no `DELETE` (append-only audit) |
 
 ### Tests
