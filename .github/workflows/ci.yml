@@ -52,7 +52,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        component: [services/agent-runtime/runner, apps/ui]
+        component: [services/agent-runtime/runner, apps/ui, tools/e2e/mock-model]
     defaults:
       run:
         working-directory: ${{ matrix.component }}

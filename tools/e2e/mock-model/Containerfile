@@ -1,0 +1,8 @@
+# TEST-ONLY image. The mock model records credentials; never deploy it to prod.
+# Build context: tools/e2e/mock-model/. No runtime dependencies: Node runs the TypeScript source directly.
+FROM gcr.io/distroless/nodejs24-debian13:nonroot
+WORKDIR /app
+COPY package.json ./
+COPY src ./src
+USER nonroot:nonroot
+CMD ["src/main.ts"]
