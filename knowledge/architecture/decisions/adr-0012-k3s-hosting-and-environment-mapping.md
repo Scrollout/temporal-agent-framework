@@ -4,7 +4,7 @@ title: "ADR-0012: k3s hosting and environment mapping"
 description: "test runs on the k3s-ci cluster, prod on the k3s-apps cluster, dev on k3s in a dedicated WSL2 distro; ArgoCD deploys test and prod; agent sandboxes use Kata runtime classes."
 tags: [adr, k3s, kata-containers, environments, deployment]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-08T19:45:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-08T20:35:00Z" }
 sources:
   - id: owner-decisions
     resource: "decisions stated by the project owner in the Claude Code session of 2026-12-08, after the first documentation commit (not stored in the repository)"
@@ -31,6 +31,9 @@ sources:
   - id: argocd-registration
     resource: "registration of k3s-ci in ArgoCD on k3s-apps with kubectl on 2026-12-08; steps in repository file deploy/environments/test/README.md (outside the bundle)"
     title: "ArgoCD registration of k3s-ci, 2026-12-08"
+  - id: kernel-pin
+    resource: "kernel log (dmesg) and GRUB/apt changes on k3s-apps and k3s-ci over SSH on 2026-12-08; prod deploy of the platform"
+    title: "Kernel 7.0.0-42 AppArmor signal denial and kernel pin, 2026-12-08"
 ---
 
 test runs on the k3s-ci cluster, prod on the k3s-apps cluster, dev on k3s in a dedicated WSL2 distro; ArgoCD deploys test and
@@ -83,6 +86,11 @@ The project owner confirmed this mapping.[^owner-decisions]
   kernel 6.18.62 and was running 9 s after create.[^kata-dev-test] The project owner chose this
   for dev; the distro is started by hand before dev work.[^owner-decisions] Fallback: k3s in a
   Hyper-V virtual machine.
+* On kernel 7.0.0-42-generic, AppArmor profile `cri-containerd.apparmor.d` denied signals between
+  processes in the same container; PostgreSQL did not start on k3s-apps.[^kernel-pin] Both
+  nodes boot kernel 7.0.0-38-generic, and the packages `linux-generic`, `linux-image-generic`,
+  and `linux-headers-generic` are on hold. Remove the hold only after a newer kernel passes the
+  platform deploy on k3s-ci.[^kernel-pin]
 * Each node has 8 CPU and about 15 GiB memory for Temporal, PostgreSQL, framework services, and
   agent microVMs.[^cluster-inspection] The budget evals set how many agents fit.
 * ArgoCD on k3s-apps has k3s-ci registered as cluster `k3s-ci` through a declarative cluster
@@ -97,3 +105,4 @@ The project owner confirmed this mapping.[^owner-decisions]
 [^kata-install]: Kata install and test, 2026-12-08
 [^kata-dev-test]: Kata in dev: T009 results, 2026-12-08
 [^argocd-registration]: ArgoCD registration of k3s-ci, 2026-12-08
+[^kernel-pin]: Kernel 7.0.0-42 AppArmor signal denial and kernel pin, 2026-12-08
