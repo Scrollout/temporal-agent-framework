@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Stores the hash of a new run token. Expiry is now() + the configured lifetime ($3, seconds).\n-- Returns expires_at as UTC ISO 8601 text (API field `expiresAt`).\nINSERT INTO run_tokens (token_hash, run_id, expires_at, request_limit)\nVALUES ($1, $2, now() + make_interval(secs => $3::float8), $4)\nRETURNING to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS \"expires_at!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "expires_at!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Text",
+        "Float8",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "055281a1511c483b454a2bba00fe792e3b061a4e397d10cc9f29763fd079dbfe"
+}
