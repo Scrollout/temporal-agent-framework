@@ -7,6 +7,7 @@
 | Field | Type | Rules |
 | --- | --- | --- |
 | id | string (UUID v7) | Unique; time-ordered, so "newest first" is a sort by id. Also the workflow ID suffix. |
+| owner_id | string | Required. Set by the service from the request context; one fixed owner from configuration until sign-in exists. RLS key. |
 | prompt | text | Required; not empty after trimming (FR-002); maximum length from configuration. |
 | state | enum | `running`, `completed`, `stopped`, `failed` (FR-006). |
 | failure_reason | text, nullable | Set only when `failed`; readable; never contains the credential. |
@@ -33,6 +34,7 @@
 | Field | Type | Rules |
 | --- | --- | --- |
 | run_id | Run.id | Foreign key. |
+| owner_id | string | Same as the run's owner. RLS key. |
 | seq | integer | Starts at 1; strictly increasing per run; `(run_id, seq)` unique, so a replayed chunk is ignored (idempotent). |
 | text | text | Part of the answer. |
 | created_at | timestamp | |
@@ -67,3 +69,42 @@
 - Held in a Kubernetes Secret mounted only into the broker.
 - Configuration gives its type: `api_key` or `subscription_token`. In test and prod, the broker
   rejects `subscription_token` at startup (constitution, ADR-0002).
+
+## Data ownership and access control
+
+### Service level
+
+- Each service owns its database: `control_api` (Run, OutputChunk), `credential_broker`
+  (RunToken, CredentialUseRecord). No service has a role in another service's database.
+
+### Roles per database
+
+| Role | Rights |
+| --- | --- |
+| `<db>_migrator` | Owns the schema; used only by the migration Job. |
+| `<db>_runtime` | Used by the service. Least privilege (below). `NOBYPASSRLS`; not the table owner. |
+
+### Row-level security (RLS)
+
+- `Run` and `OutputChunk` have RLS enabled and forced.
+- Policy: a row is visible and writable only if `owner_id = current_setting('app.owner_id')`.
+- The service sets `app.owner_id` per transaction from the request context. Without it, the
+  session sees no rows.
+- The ingest path (agent-runtime → control-api) carries the run's owner from the workflow input
+  and sets it the same way.
+
+### Column-level security (CLS)
+
+| Table | `<db>_runtime` rights |
+| --- | --- |
+| Run | `SELECT` all columns; `INSERT` (id, owner_id, prompt, state, created_at); `UPDATE` (state, failure_reason, ended_at, last_seq) only |
+| OutputChunk | `SELECT`, `INSERT`; no `UPDATE`, no `DELETE` |
+| RunToken | `INSERT`; `UPDATE` (revoked_at, request_count) only; no `SELECT` on `token_hash` — the token check is a `SECURITY DEFINER` function that returns valid/invalid |
+| CredentialUseRecord | `INSERT` only; no `UPDATE`, no `DELETE` (append-only audit) |
+
+### Tests
+
+- A session with owner A sees 0 rows of owner B (Run, OutputChunk).
+- A session without `app.owner_id` sees 0 rows.
+- Forbidden column updates and audit updates or deletes fail.
+- The runtime role cannot read `token_hash`.

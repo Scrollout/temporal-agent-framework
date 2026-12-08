@@ -22,8 +22,9 @@ for the sandbox runner and the UI; TypeSpec 1.18 for the public API.
 sqlx 0.9, kube 5.3, reqwest 0.13, progenitor 0.17, tracing + OpenTelemetry;
 @anthropic-ai/claude-agent-sdk 0.3.x; Vite 8.
 
-**Storage**: PostgreSQL 16.6: databases `control_api` and `credential_broker`, each with its own
-role; Temporal databases separate.
+**Storage**: PostgreSQL 16.6: databases `control_api` and `credential_broker`, each with a
+migration role and a least-privilege runtime role; row-level security on `owner_id`; column
+grants; Temporal databases separate.
 
 **Testing**: cargo test, Temporal SDK test environment and replay tests, vitest, contract tests
 with generated clients, CLI-driven end-to-end tests in `tools/e2e/`, mock model server by default.
@@ -51,7 +52,7 @@ environment (8 CPU, ~15 GiB).
 | I. Zero-knowledge credential | Only the broker holds the credential; sandbox has a run token; egress only to the broker; probe test (FR-013); audit records | Pass | Pass |
 | II. Durable execution | Run = Temporal workflow; idempotent activities keyed by run ID; heartbeat with `lastSeq`; replay tests | Pass | Pass |
 | III. Multi-agent composition | Not used in this feature (out of scope) | N/A | N/A |
-| IV. Isolation by default | One Kata pod per run; default-deny network, non-root, read-only root, no service account token | Pass | Pass (dev risk: R6) |
+| IV. Isolation by default | One Kata pod per run; default-deny network, non-root, read-only root, no service account token; least-privilege database roles with RLS and CLS | Pass | Pass (dev risk: R6) |
 | V. Real-time control | API first (TypeSpec); UI and CLI from generated clients; stop is a durable signal | Pass | Pass |
 | VI. Efficiency by budget | Eval harness and budgets per `service.yaml`; CI regression gate; pod deleted when run ends | Pass | Pass |
 | VII. Test-first, observable | Tests before code in tasks; mock model by default; OpenTelemetry with run ID correlation; no secrets in telemetry | Pass | Pass |

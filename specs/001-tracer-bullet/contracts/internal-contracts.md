@@ -7,7 +7,7 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
 - **Task queue**: `<agent-runtime prefix>.runs` (prefix from configuration).
 - **Workflow type**: `agent-runtime.RunWorkflow`.
 - **Workflow ID**: `run-<run id>`.
-- **Input**: `{ runId, prompt }`.
+- **Input**: `{ runId, ownerId, prompt }`.
 - **Signal** `stop`: no payload. Cancels the sandbox activity; the final state is `stopped`.
 - **Query** `state`: returns `{ state, failureReason? }`.
 - **Result**: `{ state, failureReason? }`.
@@ -27,6 +27,8 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
   → `204`. Duplicate `seq` values are ignored. After a final state → `409`.
 - `POST /internal/v1/runs/{id}/state` body `{ state, failureReason? }` → `204`. A final state
   is written once; later calls → `204` without change.
+- Each request carries the header `X-Owner-Id` (the run's owner, from the workflow input);
+  control-api sets it as `app.owner_id` for row-level security.
 - Authentication: a service credential from configuration.
 
 ## 3. Broker API (owner: credential-broker)

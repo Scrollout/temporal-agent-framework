@@ -107,6 +107,13 @@ Versions were checked on 2026-12-08 against crates.io, npm, and GitHub releases.
   hosts all of them.
 - **Rationale**: no service can read another service's data (Principle IX). One server keeps the
   footprint small; see Complexity Tracking in the plan.
+- **Access control inside each database**: a migration role owns the schema; the runtime role has
+  least privilege. Row-level security on `owner_id` for runs and output (one fixed owner from
+  configuration until sign-in exists). Column-level `GRANT`s limit updates, make audit records
+  append-only, and hide `token_hash` behind a check function. Details:
+  [data-model.md](data-model.md#data-ownership-and-access-control).
+- **Rationale for doing it now**: the tracer-bullet code is kept; adding ownership after sign-in
+  would change the schema and every query.
 
 ## R11. Testing
 
