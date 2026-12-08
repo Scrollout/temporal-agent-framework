@@ -13,3 +13,4 @@ name = "worker"
 path = "cmd/worker/main.rs"
 
 [dependencies]
+telemetry = { git = "https://github.com/Scrollout/temporal-agent-framework.git", tag = "telemetry-v0.1.0" }

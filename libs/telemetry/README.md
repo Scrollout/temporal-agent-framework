@@ -39,3 +39,19 @@ Exporter: OTLP over HTTP/protobuf with the blocking reqwest client (no tonic, no
 
 Run tokens MUST have the shape `rtk_<base64url>`: prefix `rtk_`, then base64url characters (`A-Za-z0-9_-`, no padding).
 The broker mints tokens in this shape. The redactor masks any word that starts with `rtk_`.
+
+## Release
+
+Services and `apps/cli` use this library by git tag, never by path (ADR-0009).
+Tags are immutable. Never move or delete a released tag. To fix a release: publish a new version.
+
+1. Bump `version` in `libs/telemetry/Cargo.toml` (e.g. `0.1.0` → `0.2.0`).
+2. Run checks in `libs/telemetry`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
+3. Commit and merge to `main`.
+4. Tag the merge commit (annotated): `git tag -a telemetry-vX.Y.Z -m "telemetry vX.Y.Z"`.
+5. Push the tag only: `git push origin telemetry-vX.Y.Z`.
+6. In each consumer (`services/control-api`, `services/agent-runtime`, `services/credential-broker`, `apps/cli`):
+   set `tag = "telemetry-vX.Y.Z"` in `Cargo.toml`, run `cargo update -p telemetry`, commit `Cargo.toml` and `Cargo.lock`.
+
+The repository is private. Local builds need `net.git-fetch-with-cli = true` (set in the root `.cargo/config.toml`) and a git credential helper (e.g. `gh auth setup-git`).
+CI and image builds pass the workflow token (`github.token`) to git; images get it as the BuildKit secret `gh_token`.

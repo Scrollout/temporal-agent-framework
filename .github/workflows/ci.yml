@@ -1,5 +1,5 @@
 # CI skeleton. Each component builds on its own from its own directory (no root workspace).
-# No secrets are used. Registry and image names come from repository variables.
+# The workflow token (read-only) fetches the private telemetry git dependency. Registry and image names come from repository variables.
 name: ci
 
 on:
@@ -23,6 +23,10 @@ jobs:
         working-directory: ${{ matrix.component }}
     steps:
       - uses: actions/checkout@v4
+      - name: Allow cargo to fetch the private telemetry tag
+        run: |
+          git config --global url."https://x-access-token:${{ github.token }}@github.com/".insteadOf "https://github.com/"
+          echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
       - name: Install toolchain from rust-toolchain.toml
         run: rustup show
       - run: cargo fmt --check
@@ -111,6 +115,8 @@ jobs:
           context: ${{ matrix.context }}
           file: ${{ matrix.context }}/Containerfile
           push: true
+          secrets: |
+            gh_token=${{ github.token }}
           tags: ${{ vars.IMAGE_REGISTRY }}/${{ vars.IMAGE_NAMESPACE }}/${{ matrix.name }}
       - name: Image reference by digest
         if: steps.check.outputs.present == 'true'

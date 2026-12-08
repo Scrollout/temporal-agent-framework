@@ -57,7 +57,7 @@ workflow skeleton. No user story starts before this phase is complete.
 
 - [X] T015 [P] Write tests for configuration loading (a missing value fails startup; no default hosts or names) and telemetry redaction (secrets and credential-shaped values never emitted) in `libs/telemetry/tests/telemetry.rs`
 - [X] T016 [P] Implement configuration loading from environment variables (fail on missing values; no defaults for hosts or names) and tracing + OpenTelemetry setup with run ID correlation and secret redaction in `libs/telemetry/src/lib.rs`
-- [ ] T017 Tag `libs/telemetry` as `telemetry-v0.1.0` and reference the tag (not a path) in the `Cargo.toml` of each service and of `apps/cli`; document the release step in `libs/telemetry/README.md`
+- [X] T017 Tag `libs/telemetry` as `telemetry-v0.1.0` and reference the tag (not a path) in the `Cargo.toml` of each service and of `apps/cli`; document the release step in `libs/telemetry/README.md`
 - [ ] T018 Generate OpenAPI from `services/control-api/api/v1/main.tsp` into `services/control-api/api/v1/openapi.yaml`; add the generation step to CI
 - [ ] T019 [P] Generate the Rust client with progenitor in `apps/cli/build.rs` and the TypeScript client in `apps/ui/src/api/` from `services/control-api/api/v1/openapi.yaml`
 - [ ] T020 [P] Publish the internal contracts (workflow, ingest, broker, runner process) from `specs/001-tracer-bullet/contracts/internal-contracts.md` into `services/agent-runtime/api/v1/README.md`, `services/control-api/api/v1/internal.md`, `services/credential-broker/api/v1/README.md`
