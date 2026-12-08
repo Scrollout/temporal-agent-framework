@@ -26,6 +26,9 @@ sqlx 0.9, kube 5.3, reqwest 0.13, progenitor 0.17, tracing + OpenTelemetry;
 migration role and a least-privilege runtime role; row-level security on `owner_id`; column
 grants; Temporal databases separate.
 
+**Linting**: rustfmt and clippy; for TypeScript, Oxlint with type-aware rules (oxlint-tsgolint),
+Prettier, and strict `tsc` (research R9a).
+
 **Testing**: cargo test, Temporal SDK test environment and replay tests, vitest, contract tests
 with generated clients, CLI-driven end-to-end tests in `tools/e2e/`, Playwright 1.65 browser tests
 for UI scenarios in `apps/ui/tests/e2e/`, mock model server by default.

@@ -25,14 +25,14 @@ own.
 
 **Purpose**: Repository skeleton and toolchains
 
-- [ ] T001 Create one independent Cargo project per component (`services/control-api`, `services/agent-runtime`, `services/credential-broker`, `libs/telemetry`, `apps/cli`), each with its own `Cargo.toml` and `Cargo.lock`; `libs/telemetry` is consumed by version tag, never by path; pin the Rust toolchain in each `rust-toolchain.toml`
-- [ ] T002 [P] Create crate skeletons with `[[bin]]` at `cmd/<binary>/main.rs` and `[lib]` at `internal/lib.rs` in `services/control-api/Cargo.toml`, `services/agent-runtime/Cargo.toml`, `services/credential-broker/Cargo.toml`
-- [ ] T003 [P] Create `service.yaml` (owner, purpose, task queues, API versions, budgets placeholder, dependencies) in each of `services/control-api/`, `services/agent-runtime/`, `services/credential-broker/`
-- [ ] T004 [P] Initialize the TypeScript runner package (Node 24, TypeScript 7, `@anthropic-ai/claude-agent-sdk`, vitest) in `services/agent-runtime/runner/package.json`
-- [ ] T005 [P] Initialize the UI package (Vite 8, TypeScript 7, vitest, `@playwright/test` 1.65) in `apps/ui/package.json`
-- [ ] T006 [P] Initialize the TypeSpec package (`@typespec/compiler`, `@typespec/http`, `@typespec/openapi3` 1.18) in `services/control-api/api/v1/package.json`; copy `specs/001-tracer-bullet/contracts/control-api-v1.tsp` to `services/control-api/api/v1/main.tsp`
-- [ ] T007 [P] Configure rustfmt, clippy, eslint, and prettier in `rustfmt.toml`, `.clippy.toml`, `apps/ui/eslint.config.js`, `services/agent-runtime/runner/eslint.config.js`
-- [ ] T008 Create the CI pipeline skeleton (build, lint, test per component, each component built on its own from its own directory; one image per service, tagged by digest) in `.github/workflows/ci.yml`
+- [X] T001 Create one independent Cargo project per component (`services/control-api`, `services/agent-runtime`, `services/credential-broker`, `libs/telemetry`, `apps/cli`), each with its own `Cargo.toml` and `Cargo.lock`; `libs/telemetry` is consumed by version tag, never by path; pin the Rust toolchain in each `rust-toolchain.toml`
+- [X] T002 [P] Create crate skeletons with `[[bin]]` at `cmd/<binary>/main.rs` and `[lib]` at `internal/lib.rs` in `services/control-api/Cargo.toml`, `services/agent-runtime/Cargo.toml`, `services/credential-broker/Cargo.toml`
+- [X] T003 [P] Create `service.yaml` (owner, purpose, task queues, API versions, budgets placeholder, dependencies) in each of `services/control-api/`, `services/agent-runtime/`, `services/credential-broker/`
+- [X] T004 [P] Initialize the TypeScript runner package (Node 24, TypeScript 7, `@anthropic-ai/claude-agent-sdk`, vitest) in `services/agent-runtime/runner/package.json`
+- [X] T005 [P] Initialize the UI package (Vite 8, TypeScript 7, vitest, `@playwright/test` 1.65) in `apps/ui/package.json`
+- [X] T006 [P] Initialize the TypeSpec package (`@typespec/compiler`, `@typespec/http`, `@typespec/openapi3` 1.18) in `services/control-api/api/v1/package.json`; copy `specs/001-tracer-bullet/contracts/control-api-v1.tsp` to `services/control-api/api/v1/main.tsp`
+- [X] T007 [P] Configure rustfmt, clippy, Oxlint, and Prettier in `rustfmt.toml`, `.clippy.toml`, `apps/ui/.oxlintrc.json`, `services/agent-runtime/runner/.oxlintrc.json`
+- [X] T008 Create the CI pipeline skeleton (build, lint, test per component, each component built on its own from its own directory; one image per service, tagged by digest) in `.github/workflows/ci.yml`
 
 ---
 
@@ -249,3 +249,11 @@ T056, T057               # UI and its container, while T050–T055 proceed
 
 - US2 (stop) → US3 (CLI, list) → US4 (durability) → Polish (budgets, test deploy, docs).
 - Each story is a commit set that passes its own end-to-end script.
+
+## Phase 8: Convergence
+
+- [ ] T088 Generate and commit `Cargo.lock` in `services/control-api`, `services/agent-runtime`, `services/credential-broker`, `libs/telemetry`, and `apps/cli` once a Rust toolchain is available; run `cargo fmt --check`, `cargo clippy -- -D warnings`, and `cargo build` in each to confirm the skeletons compile per T001/T002 (partial)
+- [ ] T089 Pin an exact Rust version (e.g. `channel = "1.xx.y"`) in each `rust-toolchain.toml` instead of `stable` per T001 (partial)
+- [ ] T090 [P] Make `npm test` pass with zero test files (e.g. `vitest run --passWithNoTests`) in `apps/ui/package.json` and `services/agent-runtime/runner/package.json`, so the `node` CI job in `.github/workflows/ci.yml` is not red per T008 (partial)
+- [X] T091 [P] Set the real `owner` in `services/control-api/service.yaml`, `services/agent-runtime/service.yaml`, and `services/credential-broker/service.yaml` (value from the user; now `TODO(owner)`) per T003 (partial)
+- [X] T092 Replace ESLint with Oxlint 1.97 + oxlint-tsgolint 7.0 (type-aware rules on typescript-go, TypeScript 7) in `apps/ui/.oxlintrc.json` and `services/agent-runtime/runner/.oxlintrc.json`; `npm run lint` runs `tsc --noEmit`, `oxlint --type-aware --deny-warnings`, and Prettier

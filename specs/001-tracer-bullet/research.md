@@ -102,6 +102,17 @@ Versions were checked on 2026-12-08 against crates.io, npm, and GitHub releases.
   view with live output and a stop button. Served as static files from its own container.
 - **Rationale**: the thinnest UI that meets the spec. A framework can come later.
 
+## R9a. TypeScript linting
+
+- **Decision**: Oxlint 1.97 with oxlint-tsgolint 7.0 (`oxlint --type-aware`), Prettier, and strict
+  `tsc`. No ESLint.
+- **Rationale**: typescript-eslint 8.75 supports TypeScript below 6.1 only; it cannot support
+  TypeScript 7 until TypeScript 7 publishes an API (typescript-eslint issue #10940). tsgolint runs
+  type-aware rules on typescript-go, the TypeScript 7 compiler, and covers 61 of 63
+  typescript-eslint type-aware rules (e.g. `no-floating-promises`).
+- **Alternatives considered**: typescript-eslint with TypeScript 6 side by side — two compilers
+  and possible type drift; waiting — no date.
+
 ## R10. Storage
 
 - **Decision**: PostgreSQL 16.6 (ADR-0011). Each service that stores data has its own database and
