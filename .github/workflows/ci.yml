@@ -51,6 +51,11 @@ jobs:
           cache: npm
           cache-dependency-path: ${{ matrix.component }}/package-lock.json
       - run: npm ci
+      - name: Check the generated API client is up to date
+        if: matrix.component == 'apps/ui'
+        run: |
+          npm run gen:api
+          git diff --exit-code -- src/api/gen
       - run: npm run lint
       - run: npm test
 

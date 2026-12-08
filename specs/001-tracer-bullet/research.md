@@ -137,6 +137,32 @@ Versions were checked on 2026-12-08 against crates.io, npm, and GitHub releases.
 - **Rationale**: one contract, two generated clients, so UI and CLI parity is enforced at build
   time (FR-008).
 
+## R7a. UI API client
+
+- **Decision**: generate the UI client with `@typespec/http-client-js` 0.16.4 from the TypeSpec
+  contract (`@typespec/compiler` 1.18.1, `http` 1.18.0, `rest` 0.88.0). Runtime:
+  `@typespec/ts-http-runtime` 0.3.11 and `uri-template` 2.0.0. All pinned exactly. Output:
+  `apps/ui/src/api/gen/` (committed). Command: `npm run gen:api` in `apps/ui`. CI checks drift
+  with `git diff --exit-code -- src/api/gen`. `src/api/client.ts` is the facade.
+- **Rationale**: openapi-typescript is in maintenance mode and crashes on TypeScript 7 (no JS
+  compiler API). hey-api crashes on TypeScript 7. The emitter does not use the `typescript`
+  package. Trial: installs clean, deterministic output, `tsc` strict, oxlint and prettier pass.
+- **Mitigations**:
+  1. Format after generation: `prettier --write src/api/gen`.
+  2. Narrow oxlint override for `src/api/gen/**`: 6 rules off (5 `typescript/no-unsafe-*` and
+     `no-unnecessary-type-assertion`, plus `eslint/no-underscore-dangle`). Consumer code keeps all
+     checks; exported types contain no `any` (type test).
+  3. `maxRetries: 0` is forced in `createApiClient`. The runtime retries POST on 5xx by default;
+     that could double-submit `POST /v1/runs`.
+  4. Drop the emitted template `package.json` and `tsconfig.json`; pin the runtime to 0.3.11
+     (the emitter pins 0.2.1 in its own template).
+- **Trade-offs**: bundle +42 kB (+14 kB gzip) over openapi-fetch; emitter is 0.x preview; the
+  `uri-template` package has no release since 2022; `int64` becomes `bigint`; `utcDateTime`
+  becomes `Date`; declared 4xx return `T | Problem` (use `isProblem`); `events` is not streamed
+  (use `EventSource`); tests inject `httpClient` instead of mocking `fetch`.
+- **Revisit**: when the emitter reaches 1.0, or if a TypeScript 7 compatible generator with a
+  smaller output appears.
+
 ## R8. Service stack (Rust)
 
 - **Decision**: tokio 1.54, axum 0.8 (HTTP and SSE), sqlx 0.9 (PostgreSQL, bind parameters only,

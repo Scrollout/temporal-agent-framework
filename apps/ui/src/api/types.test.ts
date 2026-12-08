@@ -1,0 +1,18 @@
+import { expectTypeOf, it } from "vitest";
+import { type Problem, type Run, type RunsClient } from "./client.js";
+
+it("exposes no any", () => {
+  expectTypeOf<Awaited<ReturnType<RunsClient["start"]>>>().toEqualTypeOf<Run | Problem>();
+  expectTypeOf<Awaited<ReturnType<RunsClient["get"]>>>().toEqualTypeOf<Run | Problem>();
+  expectTypeOf<Run["createdAt"]>().toEqualTypeOf<Date>();
+  expectTypeOf<Awaited<ReturnType<RunsClient["events"]>>>().toEqualTypeOf<string>();
+});
+
+// Compile-time negative controls; never called.
+export function negatives(c: RunsClient, r: Run) {
+  // @ts-expect-error start needs a StartRun, not a number
+  void c.start(1);
+  // @ts-expect-error id is a string, not a number
+  const n: number = r.id;
+  return n;
+}

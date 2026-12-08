@@ -11,16 +11,25 @@
     "build": "tsc --noEmit && vite build",
     "lint": "tsc --noEmit && oxlint --type-aware --deny-warnings && prettier --check .",
     "test": "vitest run --passWithNoTests",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "gen:api": "node scripts/gen-api.ts"
   },
   "devDependencies": {
     "@playwright/test": "~1.65.0",
     "@types/node": "^24",
+    "@typespec/compiler": "1.18.1",
+    "@typespec/http": "1.18.0",
+    "@typespec/http-client-js": "0.16.4",
+    "@typespec/rest": "0.88.0",
     "oxlint": "1.97.0",
     "oxlint-tsgolint": "7.0.2009",
     "prettier": "^3",
     "typescript": "^7",
     "vite": "^8",
     "vitest": "^3"
+  },
+  "dependencies": {
+    "@typespec/ts-http-runtime": "0.3.11",
+    "uri-template": "2.0.0"
   }
 }

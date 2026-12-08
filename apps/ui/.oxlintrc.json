@@ -15,5 +15,18 @@
     "typescript/no-unsafe-return": "error",
     "typescript/restrict-template-expressions": "error"
   },
-  "ignorePatterns": ["node_modules/", "dist/", "coverage/", "playwright-report/", "test-results/"]
+  "ignorePatterns": ["node_modules/", "dist/", "coverage/", "playwright-report/", "test-results/"],
+  "overrides": [
+    {
+      "files": ["src/api/gen/**"],
+      "rules": {
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-return": "off",
+        "typescript/no-unsafe-type-assertion": "off",
+        "typescript/no-unnecessary-type-assertion": "off",
+        "eslint/no-underscore-dangle": "off"
+      }
+    }
+  ]
 }
