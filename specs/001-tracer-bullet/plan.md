@@ -55,7 +55,7 @@ environment (8 CPU, ~15 GiB).
 | V. Real-time control | API first (TypeSpec); UI and CLI from generated clients; stop is a durable signal | Pass | Pass |
 | VI. Efficiency by budget | Eval harness and budgets per `service.yaml`; CI regression gate; pod deleted when run ends | Pass | Pass |
 | VII. Test-first, observable | Tests before code in tasks; mock model by default; OpenTelemetry with run ID correlation; no secrets in telemetry | Pass | Pass |
-| VIII. Externalized config | All values from environment; no host names, names, or limits in code; sqlx bind parameters; one image per environment; Kustomize overlays emit env vars only | Pass | Pass |
+| VIII. Externalized config | All values from environment; no host names, names, or limits in code; queries in `.sql` files loaded with `query_file!`, bind parameters only, CI check for SQL in Rust code; one image per environment; Kustomize overlays emit env vars only | Pass | Pass |
 | IX. Vertical slices | Three services with own databases and published contracts; no shared private code; `libs/` technical only | Pass | Pass (see Complexity Tracking) |
 | Constraints | Temporal, Claude, Kata; dev/test/prod; subscription token rejected in test and prod | Pass | Pass (dev risk: R4) |
 
@@ -89,6 +89,7 @@ services/
 │   ├── cmd/control-api/main.rs
 │   ├── internal/                  # domain/, http/, store/, temporal/
 │   ├── migrations/
+│   ├── queries/                   # one .sql file per query
 │   ├── tests/{contract,integration}/
 │   └── deploy/{base,overlays/{dev,test,prod}}/
 ├── agent-runtime/                 # Temporal worker, sandbox adapter, runner image
@@ -105,6 +106,7 @@ services/
     ├── cmd/credential-broker/main.rs
     ├── internal/                  # proxy/, tokens/, audit/
     ├── migrations/
+    ├── queries/
     ├── tests/{contract,integration,security}/
     └── deploy/{base,overlays/{dev,test,prod}}/
 libs/
@@ -116,6 +118,7 @@ deploy/
 └── environments/{dev,test,prod}/  # Temporal, PostgreSQL, network policies, ArgoCD apps
 tools/
 ├── e2e/                           # CLI-driven scenarios, mock model server
+├── checks/                        # CI checks, e.g. no SQL text in Rust code
 └── evals/                         # budget measurements
 ```
 

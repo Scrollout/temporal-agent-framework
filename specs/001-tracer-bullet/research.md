@@ -87,6 +87,11 @@ Versions were checked on 2026-12-08 against crates.io, npm, and GitHub releases.
   `tracing` with OpenTelemetry export.
 - **Rationale**: common, maintained crates with async support; sqlx enforces bind parameters
   (CWE-89, Principle VIII).
+- **Queries outside the code**: each SQL query is a `.sql` file in `services/<service>/queries/`.
+  Rust code loads it with sqlx `query_file!`, which checks the SQL against the schema at build
+  time and enforces bind parameters. Rust source files contain no SQL text. The schema is in
+  `migrations/*.sql`. A CI check fails if SQL text appears in Rust source files (Principle VIII:
+  queries are not hardcoded).
 
 ## R9. UI
 
