@@ -8,7 +8,9 @@ nothing was applied there.
 - `kustomization.yaml`: PostgreSQL = `../base` + patches (storage, resources).
 - `temporal-values.yaml`: Temporal Helm values on top of `../base/temporal-values.yaml`.
 - `argocd-application.yaml`: ArgoCD Applications `postgres-test` (Kustomize path) and `temporal-test` (Helm chart 1.9.0 + values ref, sync retry). Two Applications: ArgoCD runs the chart's schema hook before all other resources of the same Application.
-- `apply-application.sh`: fills the placeholders and applies the Application.
+- `network/`: NetworkPolicies for `agents` and `agents-sandbox` (base: `../base/network`). Patches the Kubernetes API server address for agent-runtime egress.
+  Change it: edit the `value` in `network/kustomization.yaml` (check: `kubectl get endpoints kubernetes -n default`). `kubectl port-forward` bypasses NetworkPolicy.
+- `apply-application.sh`: fills the placeholders and applies the Applications. Application `network-test` applies `network/` with the platform.
 
 Pins: PostgreSQL in `../base/kustomization.yaml`; chart version in `argocd-application.yaml` and `../dev/versions.env`.
 Check: `../base/check-pins.sh`.
@@ -71,7 +73,7 @@ token Secret on k3s-ci.
    kubectl --context k3s-ci -n platform exec deploy/temporal-admintools -- temporal operator cluster health   # SERVING
    ```
 
-Rollback: delete the Application (`kubectl -n argocd delete application temporal-test postgres-test`). Data stays in the PVC.
+Rollback: delete the Application (`kubectl -n argocd delete application network-test temporal-test postgres-test`). Data stays in the PVC.
 
 ## Status **[verified 2026-12-08]**
 

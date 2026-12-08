@@ -1,0 +1,6 @@
+# dev network policies. The API server address keeps the placeholder 192.0.2.10/32 here:
+# ../install.sh replaces it with the live node address (WSL IP changes) when it applies this directory.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base/network

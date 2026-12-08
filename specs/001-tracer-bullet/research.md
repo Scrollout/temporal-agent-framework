@@ -96,6 +96,10 @@ Versions were checked on 2026-12-08 against crates.io, npm, and GitHub releases.
   broker.
 - **Rationale**: ADR-0004 (all agent work in microVMs), ADR-0012 (Kata installed and tested on
   both clusters), Principle IV (deny by default). k3s ships a network policy controller.
+- **Namespaces and labels (T013)**: `platform` (PostgreSQL, Temporal), `agents` (control-api, agent-runtime,
+  credential-broker, ui; label `app.kubernetes.io/name=<service>`, port 8080), `agents-sandbox` (run pods,
+  label `sandbox="true"`). Policies: `deploy/environments/base/network/network-policies.yaml`. The sandbox may reach
+  only the broker (8080) and CoreDNS.
 - **Result (T009, 2026-12-08)**: runs 1-2 FAIL (k3d); run 3 PASS (dedicated WSL2 distro).
   - Run 1, k3d on rootless Docker: FAIL. `/dev/kvm` mount → `permission denied`; without it k3s
     exits with `failed to find cpuset cgroup (v2)`.

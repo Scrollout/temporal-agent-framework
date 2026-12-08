@@ -20,4 +20,9 @@ kubectl -n "$NS" exec deploy/temporal-admintools -- \
   temporal operator namespace describe -n "$TEMPORAL_NAMESPACE" >/dev/null 2>&1 \
   || kubectl -n "$NS" exec deploy/temporal-admintools -- \
     temporal operator namespace create -n "$TEMPORAL_NAMESPACE" --retention "$TEMPORAL_RETENTION"
+# Network policies (agents, agents-sandbox). The API server address is the live node address.
+API_IP=$(kubectl -n default get endpoints kubernetes -o jsonpath='{.subsets[0].addresses[0].ip}')
+[ -n "$API_IP" ] || { echo "Cannot read the Kubernetes API server address" >&2; exit 1; }
+kubectl kustomize network | sed "s#192.0.2.10/32#${API_IP}/32#" | kubectl apply -f -
+
 echo "Platform ready in namespace $NS."

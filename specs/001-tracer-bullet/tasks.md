@@ -50,7 +50,7 @@ workflow skeleton. No user story starts before this phase is complete.
 
 - [X] T011 Write the dev platform for k3s in the WSL2 distro `k3s-dev` (Temporal v1.32.3 Helm values, PostgreSQL 16.6, kata-deploy 4.4.0) in `deploy/environments/dev/`
 - [X] T012 [P] Write the test and prod platform overlays (same pins, ArgoCD Applications for `k3s-ci` and `k3s-apps`) in `deploy/environments/test/` and `deploy/environments/prod/`
-- [ ] T013 [P] Write the default-deny network policies (sandbox egress only to credential-broker; internal APIs only from their callers) in `deploy/environments/base/network-policies.yaml`
+- [X] T013 [P] Write the default-deny network policies (sandbox egress only to credential-broker; internal APIs only from their callers) in `deploy/environments/base/network/network-policies.yaml`
 - [ ] T014 [P] Write access rules for `control-api` and `apps/ui` (FR-017): dev reachable only on the developer machine (`k3s-dev` distro on localhost); test and prod reachable only from the internal network (no public ingress; network policy by source range from configuration) in `deploy/environments/dev/access.yaml`, `deploy/environments/test/access.yaml`, `deploy/environments/prod/access.yaml`
 
 ### Shared libraries and contracts

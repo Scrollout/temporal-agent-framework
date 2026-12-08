@@ -1,0 +1,276 @@
+# Network policies for all environments (T013). Principle IV: deny by default.
+#
+# NAMESPACE AND LABEL SCHEME (later service tasks MUST follow it)
+#   platform         PostgreSQL (label app=postgres) and Temporal (Helm chart labels
+#                    app.kubernetes.io/name=temporal). Created by the platform install.
+#   agents           control-api, agent-runtime, credential-broker, ui. Pod label
+#                    app.kubernetes.io/name=<service>. Every service listens on TCP 8080
+#                    (control-api: public + /internal/v1 ingest; credential-broker: model
+#                    proxy + /internal/v1 token API; ui: static files).
+#   agents-sandbox   One pod per run (named run-<runId>). Pod label sandbox="true".
+#                    Created by agent-runtime. No service account token.
+#
+# APPLY (not part of the base kustomization: objects name their own namespaces, so
+# `kubectl -n <ns> apply -k` rejects them):
+#   kubectl apply -f deploy/environments/base/network-policies.yaml
+# Namespace `platform` MUST exist first. Overlays patch the two CIDR placeholders below.
+#
+# PLACEHOLDERS (replace per environment; never hardcode hosts in services)
+#   192.0.2.10/32          Kubernetes API server address. On k3s the API server runs on the node
+#                          (host network): use the node IP, e.g.
+#                          `kubectl get endpoints kubernetes -o jsonpath='{.subsets[0].addresses[0].ip}'`.
+#                          NetworkPolicy matches the endpoint IP, not the Service ClusterIP.
+#   10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16
+#                          Private ranges that credential-broker MUST NOT reach. Add the real
+#                          pod, service and node ranges if they differ.
+#
+# DNS DECISION: the sandbox may query CoreDNS only (UDP/TCP 53), so it resolves the broker
+# Service name. Residual risk: DNS queries can leak data. To close it: inject the broker
+# ClusterIP through pod hostAliases and delete the `sandbox-dns` rule.
+#
+# NOTES
+#   - kubectl port-forward bypasses NetworkPolicy (dev access to control-api/ui is not blocked).
+#   - Ingress for control-api and ui from the ingress controller (traefik in kube-system) is the
+#     hook for T014 (FR-017 access rules): see policy `edge-ingress`. T014 refines it.
+#   - Policies only enforce where the CNI enforces them (k3s: kube-router, yes).
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: agents
+  labels: {app.kubernetes.io/part-of: agent-framework}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: agents-sandbox
+  labels: {app.kubernetes.io/part-of: agent-framework}
+---
+# ===== platform =====
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: platform}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-dns, namespace: platform}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+---
+# Temporal services talk to each other: frontend 7233, history 7234, matching 7235, worker 7239,
+# membership 6933-6939. Web (8080) and admintools reach the frontend on 7233.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: temporal-internal, namespace: platform}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: temporal}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: temporal}}}]
+      ports: &temporal-ports
+        - {protocol: TCP, port: 7233}
+        - {protocol: TCP, port: 7234}
+        - {protocol: TCP, port: 7235}
+        - {protocol: TCP, port: 7239}
+        - {protocol: TCP, port: 6933}
+        - {protocol: TCP, port: 6934}
+        - {protocol: TCP, port: 6935}
+        - {protocol: TCP, port: 6939}
+  egress:
+    - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: temporal}}}]
+      ports: *temporal-ports
+    - to: [{podSelector: {matchLabels: {app: postgres}}}]
+      ports: [{protocol: TCP, port: 5432}]
+---
+# Frontend callers: control-api (starts workflows, queries) and agent-runtime (worker).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: temporal-frontend-from-apps, namespace: platform}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: frontend}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: agents}}
+          podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [control-api, agent-runtime]}
+      ports: [{protocol: TCP, port: 7233}]
+---
+# Temporal Web UI: only from the ingress controller (dev: port-forward bypasses this).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: temporal-web-from-ingress, namespace: platform}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: web}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+      ports: [{protocol: TCP, port: 8080}]
+---
+# PostgreSQL callers: Temporal, control-api, credential-broker.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: postgres-ingress, namespace: platform}
+spec:
+  podSelector: {matchLabels: {app: postgres}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: temporal}}}]
+      ports: [{protocol: TCP, port: 5432}]
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: agents}}
+          podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [control-api, credential-broker]}
+      ports: [{protocol: TCP, port: 5432}]
+---
+# ===== agents =====
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: agents}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-dns, namespace: agents}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+---
+# HOOK for T014 (FR-017): ingress controller to control-api and ui. Narrow or replace in T014.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: edge-ingress, namespace: agents}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/name, operator: In, values: [control-api, ui]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+      ports: [{protocol: TCP, port: 8080}]
+---
+# control-api: ingest API from agent-runtime; egress to PostgreSQL and Temporal frontend.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: control-api, namespace: agents}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: control-api}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: agent-runtime}}}]
+      ports: [{protocol: TCP, port: 8080}]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: platform}}
+          podSelector: {matchLabels: {app: postgres}}
+      ports: [{protocol: TCP, port: 5432}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: platform}}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: frontend}
+      ports: [{protocol: TCP, port: 7233}]
+---
+# agent-runtime: no ingress (Temporal worker polls out). Egress to Temporal, control-api ingest,
+# broker token API, and the Kubernetes API server (pods, secrets in agents-sandbox).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: agent-runtime, namespace: agents}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: agent-runtime}}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: platform}}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: frontend}
+      ports: [{protocol: TCP, port: 7233}]
+    - to:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [control-api, credential-broker]}
+      ports: [{protocol: TCP, port: 8080}]
+    - to: [{ipBlock: {cidr: 192.0.2.10/32}}]   # PLACEHOLDER: API server address (see header)
+      ports: [{protocol: TCP, port: 6443}]
+---
+# credential-broker: ingress from agent-runtime (token API) and sandboxes (model proxy).
+# Egress to PostgreSQL and the upstream API (443, public addresses only).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: credential-broker, namespace: agents}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: credential-broker}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: agent-runtime}}}]
+      ports: [{protocol: TCP, port: 8080}]
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: agents-sandbox}}
+          podSelector: {matchLabels: {sandbox: "true"}}
+      ports: [{protocol: TCP, port: 8080}]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: platform}}
+          podSelector: {matchLabels: {app: postgres}}
+      ports: [{protocol: TCP, port: 5432}]
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+      ports: [{protocol: TCP, port: 443}]
+---
+# ===== agents-sandbox =====
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: agents-sandbox}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Sandbox egress: credential-broker (8080) and CoreDNS only. Nothing else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: sandbox-egress, namespace: agents-sandbox}
+spec:
+  podSelector: {matchLabels: {sandbox: "true"}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: agents}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: credential-broker}}
+      ports: [{protocol: TCP, port: 8080}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: sandbox-dns, namespace: agents-sandbox}
+spec:
+  podSelector: {matchLabels: {sandbox: "true"}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]

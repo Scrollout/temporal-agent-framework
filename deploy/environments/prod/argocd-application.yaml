@@ -56,3 +56,24 @@ spec:
     retry:   # the schema Job fails until PostgreSQL is ready
       limit: 10
       backoff: {duration: 30s, factor: 2, maxDuration: 10m}
+---
+# NetworkPolicies for agents and agents-sandbox. The manifests create both namespaces.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: network-prod
+  namespace: argocd
+spec:
+  project: default
+  destination:
+    name: "__DEST_CLUSTER_NAME__"   # cluster name in ArgoCD, see README
+    namespace: platform
+  source:
+    repoURL: __REPO_URL__
+    targetRevision: __TARGET_REVISION__
+    path: deploy/environments/prod/network
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions:
+      - CreateNamespace=false
+      - ServerSideApply=true

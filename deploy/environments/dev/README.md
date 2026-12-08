@@ -92,7 +92,8 @@ Shared with test and prod, in `../base`: `postgres.yaml`, the PostgreSQL image p
 - Temporal: official Helm chart 1.9.0 (server 1.32.3), PostgreSQL for persistence and visibility, UI on.
   No Cassandra, OpenSearch, Prometheus or Grafana. `numHistoryShards` is 4 (dev only, fixed after install).
 - Passwords: `../base/create-postgres-secret.sh` (called by `install.sh`) generates Secret `postgres-credentials` on first run. Never in git.
-- App namespaces are not created here (later tasks).
+- Network policies: `network/` (uses `../base/network`) creates namespaces `agents` and `agents-sandbox` with default-deny policies. `install.sh` applies them after the platform and sets the API server address from `kubectl get endpoints kubernetes` (the WSL IP changes; nothing hardcoded). `uninstall.sh` removes them.
+  `kubectl port-forward` bypasses NetworkPolicy.
 
 Install (idempotent; run step 3 first):
 
