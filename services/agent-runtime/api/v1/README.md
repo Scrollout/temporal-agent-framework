@@ -28,7 +28,10 @@ Related: [ingest API](../../../control-api/api/v1/internal.md) (target of `repor
 
 - **Input (environment)**: `RUN_ID`, `RUN_PROMPT_FILE` (path to a mounted file),
   `ANTHROPIC_BASE_URL` (the broker), `ANTHROPIC_API_KEY` (the run token, not the credential),
-  model and limits from configuration.
+  `RUNNER_MODEL` (model name, required), limits from configuration. A missing variable gives an
+  `error` line that names it.
+- **Retries**: on `429` or `529`, at most 5 model requests in total and at most 40 s; then
+  `error`. On `401`, no retry; the `error` reason tells the user to renew the credential.
 - **Output (stdout, JSON lines)**:
   - `{"type":"chunk","seq":N,"text":"..."}`
   - `{"type":"done"}`

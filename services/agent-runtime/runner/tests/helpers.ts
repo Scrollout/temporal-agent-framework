@@ -1,0 +1,172 @@
+// Test helpers: mock model behind a recording proxy, and the runner as a child process.
+// The mock records only a body hash, so the proxy keeps the request bodies for assertions.
+import { spawn } from "node:child_process";
+import { request as httpRequest, createServer, type Server } from "node:http";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createMockServer } from "../../../../tools/e2e/mock-model/src/server.ts";
+
+export const MOCK_TEXT = "abcdefghij";
+export const RUN_TOKEN = "rt_test_token_0123456789";
+export const RUNNER_MAIN = join(import.meta.dirname, "..", "src", "main.ts");
+
+export interface Captured {
+  method: string;
+  path: string;
+  headers: Record<string, string | string[] | undefined>;
+  body: string;
+}
+
+export interface Stack {
+  baseUrl: string;
+  mockUrl: string;
+  captured: Captured[];
+  control: (method: string, path: string, body?: unknown) => Promise<void>;
+  close: () => Promise<void>;
+}
+
+function portOf(s: Server): number {
+  const a = s.address();
+  if (a === null || typeof a === "string") throw new Error("not listening");
+  return a.port;
+}
+
+function listen(s: Server): Promise<void> {
+  return new Promise((r) => s.listen(0, "127.0.0.1", r));
+}
+
+export async function startStack(): Promise<Stack> {
+  const mock = createMockServer({
+    host: "127.0.0.1",
+    port: 0,
+    text: MOCK_TEXT,
+    chunks: 5,
+    chunkDelayMs: 5,
+  });
+  await listen(mock);
+  const mockPort = portOf(mock);
+  const captured: Captured[] = [];
+  const proxy = createServer((req, res) => {
+    const parts: Buffer[] = [];
+    req.on("data", (c: Buffer) => parts.push(c));
+    req.on("end", () => {
+      const body = Buffer.concat(parts);
+      captured.push({
+        method: req.method ?? "",
+        path: req.url ?? "",
+        headers: req.headers,
+        body: body.toString("utf8"),
+      });
+      const up = httpRequest(
+        {
+          host: "127.0.0.1",
+          port: mockPort,
+          method: req.method,
+          path: req.url,
+          headers: req.headers,
+        },
+        (ur) => {
+          res.writeHead(ur.statusCode ?? 502, ur.headers);
+          ur.pipe(res);
+        },
+      );
+      up.on("error", () => res.writeHead(502).end());
+      up.end(body);
+    });
+  });
+  await listen(proxy);
+  const mockUrl = `http://127.0.0.1:${mockPort}`;
+  return {
+    baseUrl: `http://127.0.0.1:${portOf(proxy)}`,
+    mockUrl,
+    captured,
+    control: async (method, path, body) => {
+      await fetch(`${mockUrl}${path}`, {
+        method,
+        headers: { "content-type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    },
+    close: async () => {
+      proxy.closeAllConnections();
+      mock.closeAllConnections();
+      await Promise.all([new Promise((r) => proxy.close(r)), new Promise((r) => mock.close(r))]);
+    },
+  };
+}
+
+export function parseObject(text: string): Record<string, unknown> {
+  const v: unknown = JSON.parse(text);
+  if (typeof v !== "object" || v === null || Array.isArray(v)) {
+    throw new Error(`not a JSON object: ${text}`);
+  }
+  return Object.fromEntries(Object.entries(v));
+}
+
+export interface RunResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  lines: Record<string, unknown>[];
+}
+
+export function tempDir(): string {
+  return mkdtempSync(join(tmpdir(), "runner-test-"));
+}
+
+export function promptFile(dir: string, text: string): string {
+  const p = join(dir, "prompt.txt");
+  writeFileSync(p, text);
+  return p;
+}
+
+/** Runs `node src/main.ts` with only the given env (plus PATH). A missing main.ts fails the run. */
+export function runRunner(
+  env: Record<string, string>,
+  cwd: string,
+  timeoutMs = 30_000,
+): Promise<RunResult> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [RUNNER_MAIN], {
+      cwd,
+      env: { PATH: process.env["PATH"] ?? "", ...env },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (c: Buffer) => (stdout += c.toString("utf8")));
+    child.stderr.on("data", (c: Buffer) => (stderr += c.toString("utf8")));
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error(`runner did not exit within ${timeoutMs} ms`));
+    }, timeoutMs);
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      const lines = stdout
+        .split("\n")
+        .filter((l) => l !== "")
+        .map((l) => parseObject(l));
+      resolve({ code, stdout, stderr, lines });
+    });
+    child.on("error", (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+  });
+}
+
+/** The contract env for one run. */
+export function contractEnv(stack: Stack, promptPath: string): Record<string, string> {
+  return {
+    RUN_ID: "run-test-1",
+    RUN_PROMPT_FILE: promptPath,
+    ANTHROPIC_BASE_URL: stack.baseUrl,
+    ANTHROPIC_API_KEY: RUN_TOKEN,
+    RUNNER_MODEL: "claude-test-model",
+  };
+}
+
+export function messagesRequests(stack: Stack): Captured[] {
+  return stack.captured.filter((c) => c.method === "POST" && c.path.startsWith("/v1/messages"));
+}
