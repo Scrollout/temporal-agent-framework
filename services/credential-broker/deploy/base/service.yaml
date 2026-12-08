@@ -1,0 +1,14 @@
+# Callers: agent-runtime (token API) and sandboxes (model proxy). Allowed by NetworkPolicy credential-broker.
+apiVersion: v1
+kind: Service
+metadata:
+  name: credential-broker
+  labels:
+    app.kubernetes.io/name: credential-broker
+spec:
+  selector:
+    app.kubernetes.io/name: credential-broker
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

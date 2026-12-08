@@ -1,0 +1,23 @@
+# test overlay: environment values only (constitution VIII). Values marked INITIAL come from no spec; tune them here.
+# Upstream is the test-only mock model (tools/e2e/mock-model, port INITIAL). Not deployed by CI yet; NetworkPolicy allows no egress to it (see report).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: agents
+resources:
+  - ../../base
+configMapGenerator:
+  - name: credential-broker-config
+    behavior: merge
+    literals:
+      - BROKER_CREDENTIAL_KIND=api_key
+      - BROKER_UPSTREAM_BASE_URL=http://mock-model.agents.svc.cluster.local:8089
+      - BROKER_TOKEN_TTL_SECONDS=3600   # INITIAL
+      - BROKER_REQUEST_LIMIT=200   # INITIAL
+      # PLACEHOLDER: no OTLP collector is deployed yet. Set the real endpoint.
+      - TELEMETRY_OTLP_ENDPOINT=http://otel-collector.platform.svc.cluster.local:4318
+      - TELEMETRY_LOG_LEVEL=info
+# Image pin: CI or promotion replaces newName and digest (same digest as the migrate Job, same digest in every environment, SC-007).
+images:
+  - name: credential-broker
+    newName: registry.invalid/credential-broker   # PLACEHOLDER: ${IMAGE_REGISTRY}/credential-broker
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000   # PLACEHOLDER
