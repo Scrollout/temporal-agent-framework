@@ -7,16 +7,15 @@ names below match the contracts.
 
 ## Prerequisites
 
-- dev: Docker, k3d, kubectl, Rust toolchain, Node 24.
+- dev: WSL2 distro `k3s-dev` with k3s (`deploy/environments/dev/README.md`), kubectl, Rust toolchain, Node 24.
 - test: kubectl access to `k3s-ci`; ArgoCD on `k3s-apps` registered for `k3s-ci`.
 - A credential for the environment, stored as a Kubernetes Secret for the broker only.
 
 ## 1. Start the stack (dev)
 
-1. Create the k3d cluster and install the platform: Temporal v1.32.3 and PostgreSQL 16.6
+1. Start the `k3s-dev` distro and install the platform: Temporal v1.32.3 and PostgreSQL 16.6
    (`deploy/environments/dev/`).
-2. Check Kata in k3d: run the Kata test pod. If it fails: use k3s in a local virtual machine
-   (research R6).
+2. Check Kata: run the Kata test pod (research R6).
 3. Deploy the services with the dev overlays.
 
 ## 2. Scenarios

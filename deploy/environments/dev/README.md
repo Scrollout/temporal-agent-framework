@@ -1,0 +1,102 @@
+# Dev environment: k3s in a dedicated WSL2 distro, with Kata
+
+k3d does not work for Kata (see `specs/001-tracer-bullet/research.md`, R6): the k3d node has no systemd,
+and kata-deploy 4.4.0 needs it. Use k3s in its own WSL2 distro (systemd, nested virtualization).
+
+Status legend: **[verified]** = run end to end on the reference host (2026-12-08).
+
+## Prerequisites
+
+- Windows with WSL 3.0.5 or later, nested virtualization (`/dev/kvm` visible in WSL) **[verified]**.
+- `kubectl` and `helm` on the host (or in the distro).
+- A disk folder for the distro, e.g. `D:\WSL\k3s-dev` (`<disk-folder>`).
+
+## 1. Create the distro **[verified]**
+
+Run in PowerShell or from WSL (`wsl.exe`):
+
+```bash
+wsl.exe --install Ubuntu-26.04 --name k3s-dev --location '<disk-folder>' --no-launch
+```
+
+The disk is `<disk-folder>\ext4.vhdx`. Other distros are not changed.
+
+## 2. Enable systemd and set the hostname **[verified]**
+
+Ubuntu-26.04 has `[boot] systemd=true` by default. Check, then set the hostname:
+
+```bash
+wsl.exe -d k3s-dev -u root -- bash -lc 'cat /etc/wsl.conf; ps -p1 -o comm='
+wsl.exe -d k3s-dev -u root -- bash -lc 'printf "\n[network]\nhostname=k3s-dev\n" >> /etc/wsl.conf'
+wsl.exe --terminate k3s-dev
+```
+
+If `[boot] systemd=true` is missing: add it before the terminate.
+
+## 3. Keep the distro running **[verified]**
+
+WSL stops an idle distro, and k3s stops with it. Start this by hand before dev work and keep it
+open (no autostart):
+
+```bash
+wsl.exe -d k3s-dev -u root -- sleep infinity    # e.g. in a background terminal
+```
+
+## 4. Install k3s **[verified]**
+
+```bash
+wsl.exe -d k3s-dev -u root -- bash -lc 'curl -sfL https://get.k3s.io -o /root/k3s-install.sh && INSTALL_K3S_VERSION=v1.36.5+k3s1 sh /root/k3s-install.sh'
+```
+
+Same version as the CI and apps clusters. Node is Ready in about 20 s.
+
+## 5. Get the kubeconfig **[verified]**
+
+Do not write `~/.kube/config`. Use a separate file:
+
+```bash
+export KUBECONFIG=<scratch-dir>/kc-k3s-dev
+wsl.exe -d k3s-dev -u root -- cat /etc/rancher/k3s/k3s.yaml | tr -d '\0' > "$KUBECONFIG"
+kubectl get nodes     # server is https://127.0.0.1:6443 (WSL distros share localhost)
+```
+
+## 6. Install kata-deploy 4.4.0 **[verified]**
+
+```bash
+helm install kata-deploy oci://ghcr.io/kata-containers/kata-deploy-charts/kata-deploy --version 4.4.0 \
+  --namespace kata-system --create-namespace --set k8sDistribution=k3s --wait --timeout 8m
+kubectl get runtimeclass kata-qemu-runtime-rs
+```
+
+If the install hangs because the distro stopped (release `pending-install`): run step 3, then
+`helm uninstall kata-deploy -n kata-system`, `kubectl delete ns kata-system`, and install again.
+
+## 7. Verify **[verified]**
+
+```bash
+kubectl apply -f deploy/environments/dev/kata-check-pod.yaml
+kubectl wait --for=condition=Ready pod/kata-check --timeout=180s
+kubectl exec kata-check -- uname -r   # MUST differ from the WSL kernel
+kubectl delete pod kata-check
+```
+
+Reference result: pod Running 9 s after create; pod kernel `6.18.62`; WSL kernel `6.18.58.1-microsoft-standard-WSL2`.
+
+## Stop and remove
+
+```bash
+wsl.exe --terminate k3s-dev     # stop (disk kept)
+wsl.exe --unregister k3s-dev    # DELETE the distro and its disk
+```
+
+## Notes
+
+- The distro shares the WSL VM memory with other distros (15 GiB total on the reference host).
+  `.wslconfig` is not changed by this recipe.
+- k3d + Kata fails on rootless and rootful Docker (no systemd) **[tested, fails]**.
+
+## Fallback: Hyper-V (or KVM/libvirt) VM **[unverified]**
+
+If the WSL distro is not usable: create a VM with nested virtualization, then run steps 4 and 6 to 7
+inside it (`INSTALL_K3S_VERSION=v1.36.5+k3s1`, same kata-deploy command). Copy
+`/etc/rancher/k3s/k3s.yaml` to the host and replace the server address with the VM address.

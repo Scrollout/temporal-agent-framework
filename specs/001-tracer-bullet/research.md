@@ -72,8 +72,34 @@ Versions were checked on 2026-12-08 against crates.io, npm, and GitHub releases.
   broker.
 - **Rationale**: ADR-0004 (all agent work in microVMs), ADR-0012 (Kata installed and tested on
   both clusters), Principle IV (deny by default). k3s ships a network policy controller.
-- **Open risk**: Kata inside k3d (dev) is not verified. If it fails: dev runs k3s in a local
-  virtual machine (ADR-0012).
+- **Result (T009, 2026-12-08)**: runs 1-2 FAIL (k3d); run 3 PASS (dedicated WSL2 distro).
+  - Run 1, k3d on rootless Docker: FAIL. `/dev/kvm` mount → `permission denied`; without it k3s
+    exits with `failed to find cpuset cgroup (v2)`.
+  - Run 2, k3d on rootful Docker 29.10.1 (k3d v5.9.0, `rancher/k3s:v1.36.5-k3s1`, kata-deploy 4.4.0):
+    FAIL. Node has no `/etc/machine-id` and no systemd (`/run/systemd/private`). With both faked,
+    init container `load-kernel-modules` hangs. No runtime class installed. Cause: kata-deploy needs
+    a host with systemd. Clusters deleted.
+  - Run 3, WSL2 distro `k3s-dev`: **PASS**.
+    - Host: WSL 3.0.5.0, kernel 6.18.58.1-microsoft-standard-WSL2, 15 GiB RAM, `/dev/kvm` present.
+    - Create: `wsl.exe --install Ubuntu-26.04 --name k3s-dev --location 'D:\WSL\k3s-dev' --no-launch`.
+      Disk: `D:\WSL\k3s-dev\ext4.vhdx` (1.4 GB after install, 8.3 GB after kata). The `Ubuntu` distro is untouched.
+    - systemd was already enabled in the new distro (`/etc/wsl.conf` `[boot] systemd=true`; PID 1 =
+      systemd). Hostname set with `[network] hostname=k3s-dev`, then `wsl.exe --terminate k3s-dev`.
+    - k3s `v1.36.5+k3s1` via the official script (read first), `INSTALL_K3S_VERSION=v1.36.5+k3s1`,
+      default flags. Node Ready in 20 s. containerd 2.3.4-k3s1.36.
+    - kata-deploy 4.4.0 (`--set k8sDistribution=k3s`, helm v4.3.3 on the host, kubeconfig copied
+      from `/etc/rancher/k3s/k3s.yaml`). Install done in about 2 min. Runtime class
+      `kata-qemu-runtime-rs` present (also `kata-qemu`, `kata-clh`, `kata-dragonball`).
+    - Pod `kata-check` (`kata-qemu-runtime-rs`, busybox): Running 9 s after create (incl. image
+      pull). `kubectl exec kata-check -- uname -r` → `6.18.62`; WSL kernel `6.18.58.1-microsoft-standard-WSL2`
+      (differs: the pod runs in a microVM). Trivial command via `kubectl exec`: 0.16 s. Guest VM: 1 vCPU, ~2 GB RAM.
+    - Gotchas: (1) WSL stops an idle distro, which stops k3s. Keep a process running, e.g.
+      `wsl.exe -d k3s-dev -u root -- sleep infinity`. A `helm --wait` run while the distro was
+      stopped left the release in `pending-install`; fix: `helm uninstall`, delete namespace, reinstall.
+      (2) The distro shares the WSL VM memory (15 GiB total with `Ubuntu`); `.wslconfig` not changed.
+    - Pod deleted. Distro left running.
+  - Decision: dev = k3s in a dedicated WSL2 distro `k3s-dev` on `D:\WSL\k3s-dev`. k3d rejected
+    (no systemd). A Hyper-V VM is the fallback. Setup: `deploy/environments/dev/README.md`.
 
 ## R7. Public API contract
 
@@ -148,7 +174,7 @@ Versions were checked on 2026-12-08 against crates.io, npm, and GitHub releases.
 
 - **Decision**: Kustomize `deploy/base` and `deploy/overlays/{dev,test,prod}` per service;
   Temporal via the official Temporal Helm chart in the root `deploy/`; ArgoCD applications for
-  test (k3s-ci) and prod (k3s-apps); k3d for dev. Database migrations run as one-off Kubernetes
+  test (k3s-ci) and prod (k3s-apps); k3s in the WSL2 distro `k3s-dev` for dev (R6). Database migrations run as one-off Kubernetes
   Jobs (factor XII).
 
 ## R13. Budgets

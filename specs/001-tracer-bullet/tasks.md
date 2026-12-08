@@ -43,15 +43,15 @@ workflow skeleton. No user story starts before this phase is complete.
 
 ### Risk spikes (do first)
 
-- [ ] T009 Verify Kata in k3d: create a k3d cluster, install kata-deploy with `k8sDistribution: k3s`, run the `kata-qemu-runtime-rs` test pod; record the result in `specs/001-tracer-bullet/research.md` (R6); if it fails, write the local k3s VM setup in `deploy/environments/dev/README.md`
+- [X] T009 Verify Kata in k3d: create a k3d cluster, install kata-deploy with `k8sDistribution: k3s`, run the `kata-qemu-runtime-rs` test pod; record the result in `specs/001-tracer-bullet/research.md` (R6); if it fails, write the local k3s VM setup in `deploy/environments/dev/README.md`
 - [ ] T010 Verify the subscription token through a proxy (research R4): a minimal reverse proxy that swaps the header, one call from the Agent SDK; record the needed headers in `specs/001-tracer-bullet/research.md`; if it fails, record that dev uses an API key and flag ADR-0002 for update
 
 ### Platform
 
-- [ ] T011 Write the dev platform for k3d (Temporal v1.32.3 Helm values, PostgreSQL 16.6, kata-deploy) in `deploy/environments/dev/`
+- [ ] T011 Write the dev platform for k3s in the WSL2 distro `k3s-dev` (Temporal v1.32.3 Helm values, PostgreSQL 16.6, kata-deploy 4.4.0) in `deploy/environments/dev/`
 - [ ] T012 [P] Write the test and prod platform overlays (same pins, ArgoCD Applications for `k3s-ci` and `k3s-apps`) in `deploy/environments/test/` and `deploy/environments/prod/`
 - [ ] T013 [P] Write the default-deny network policies (sandbox egress only to credential-broker; internal APIs only from their callers) in `deploy/environments/base/network-policies.yaml`
-- [ ] T014 [P] Write access rules for `control-api` and `apps/ui` (FR-017): dev reachable only on the developer machine (k3d port mapping on localhost); test and prod reachable only from the internal network (no public ingress; network policy by source range from configuration) in `deploy/environments/dev/access.yaml`, `deploy/environments/test/access.yaml`, `deploy/environments/prod/access.yaml`
+- [ ] T014 [P] Write access rules for `control-api` and `apps/ui` (FR-017): dev reachable only on the developer machine (`k3s-dev` distro on localhost); test and prod reachable only from the internal network (no public ingress; network policy by source range from configuration) in `deploy/environments/dev/access.yaml`, `deploy/environments/test/access.yaml`, `deploy/environments/prod/access.yaml`
 
 ### Shared libraries and contracts
 
