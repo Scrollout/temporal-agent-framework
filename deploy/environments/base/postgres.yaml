@@ -46,9 +46,20 @@ spec:
     metadata:
       labels: {app: postgres}
     spec:
+      # Run as the image's postgres user (999). The entrypoint then skips gosu: on node kernel
+      # 7.0.0-42 gosu spun at 100% CPU and PostgreSQL never started (k3s-apps, 2026-12-08).
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: postgres
           image: postgres
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
           ports:
             - {name: pg, containerPort: 5432}
           env:
