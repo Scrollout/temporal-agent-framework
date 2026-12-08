@@ -1,0 +1,41 @@
+# test access rules for control-api and ui (T014, FR-017): internal network only.
+#
+# DESIGN
+#   - k3s-ci has no Traefik and no IngressClass. Services of type NodePort are the existing
+#     pattern there (headlamp 30080, registry 30500). So each service gets a NodePort edge
+#     Service: control-api on 30880, ui on 30881 (node 192.168.1.50).
+#   - externalTrafficPolicy Local keeps the client address, so the NetworkPolicy below sees it.
+#   - Source range: policy `edge-lan-ingress`. Edit `cidr` below to change the allowed network.
+#     Everything else stays denied (default-deny in base). No public ingress.
+#   - /internal/v1 is reachable only from agent-runtime and credential-broker (base policies).
+#   - No TLS: internal network only, tracer bullet.
+apiVersion: v1
+kind: Service
+metadata: {name: control-api-edge, namespace: agents}
+spec:
+  type: NodePort
+  externalTrafficPolicy: Local
+  selector: {app.kubernetes.io/name: control-api}
+  ports: [{name: http, port: 8080, targetPort: 8080, nodePort: 30880}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: ui-edge, namespace: agents}
+spec:
+  type: NodePort
+  externalTrafficPolicy: Local
+  selector: {app.kubernetes.io/name: ui}
+  ports: [{name: http, port: 8080, targetPort: 8080, nodePort: 30881}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: edge-lan-ingress, namespace: agents}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/name, operator: In, values: [control-api, ui]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - ipBlock: {cidr: 192.168.1.0/24}   # internal network (Hyper-V LAN)
+      ports: [{protocol: TCP, port: 8080}]

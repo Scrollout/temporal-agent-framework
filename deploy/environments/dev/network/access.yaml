@@ -1,0 +1,15 @@
+# dev access rules for control-api and ui (T014, FR-017): developer machine only.
+#
+# DESIGN
+#   - No Ingress, IngressRoute, NodePort or LoadBalancer for control-api and ui. Traefik in
+#     k3s-dev listens on the WSL address (80/443), so a route there would be reachable beyond
+#     the pods.
+#   - This patch empties the ingress rules of `edge-ingress`: even if someone adds an Ingress,
+#     Traefik cannot reach control-api or ui.
+#   - Access: kubectl port-forward bound to 127.0.0.1 (port-forward bypasses NetworkPolicy and
+#     is local only):
+#       kubectl -n agents port-forward --address 127.0.0.1 svc/control-api 8080:8080
+#       kubectl -n agents port-forward --address 127.0.0.1 svc/ui 8081:8080
+- op: replace
+  path: /spec/ingress
+  value: []

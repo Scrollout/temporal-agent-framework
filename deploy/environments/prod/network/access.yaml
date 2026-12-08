@@ -1,0 +1,38 @@
+# prod access rules for control-api and ui (T014, FR-017): internal network only.
+#
+# DESIGN
+#   - Route: Traefik (kube-system, LoadBalancer 80/443 on the node) sends /v1 to control-api and
+#     everything else to ui. /internal/v1 is NOT routed: only agent-runtime and credential-broker
+#     use it, inside the cluster.
+#   - Source range: Traefik middleware `lan-only` (ipAllowList). Edit `sourceRange` below to change
+#     the allowed network. No host rule and no public DNS name: no public ingress.
+#   - Pod level: policy `edge-ingress` (base) lets only Traefik reach control-api and ui on 8080.
+#     A NetworkPolicy cannot filter by client address here: the pod sees Traefik, not the client.
+#   - Open point: Service `traefik` has externalTrafficPolicy Cluster. If ServiceLB or kube-proxy
+#     rewrites the client address, ipAllowList sees a node or pod address. After the first deploy
+#     check from a LAN host (200) and from a host outside the LAN range (403).
+#   - No TLS: internal network only, tracer bullet. Add TLS with the sign-in feature.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata: {name: lan-only, namespace: agents}
+spec:
+  ipAllowList:
+    sourceRange:
+      - 192.168.1.0/24   # internal network (Hyper-V LAN)
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata: {name: edge, namespace: agents}
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: PathPrefix(`/v1`)
+      priority: 20
+      middlewares: [{name: lan-only}]
+      services: [{name: control-api, port: 8080}]
+    - kind: Rule
+      match: PathPrefix(`/`)
+      priority: 1
+      middlewares: [{name: lan-only}]
+      services: [{name: ui, port: 8080}]
