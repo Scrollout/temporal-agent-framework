@@ -1,6 +1,13 @@
 # Directory Update Log
 
 ## 2026-12-08
+* **Update**: Added risk 4 (visibility volume in prod) to [11](architecture/11-risks-and-technical-debt.md).
+* **Update**: Added OpenSearch as the planned visibility fallback to [ADR-0011](architecture/decisions/adr-0011-postgresql-and-pinned-versions.md).
+* **Creation**: Added draft [ADR-0011](architecture/decisions/adr-0011-postgresql-and-pinned-versions.md) (PostgreSQL and pinned versions for Temporal); updated [ADR-0010](architecture/decisions/adr-0010-local-temporal-in-containers.md) and risk 2 in [11](architecture/11-risks-and-technical-debt.md).
+* **Creation**: Added draft [ADR-0010](architecture/decisions/adr-0010-local-temporal-in-containers.md) (local full Temporal per developer in containers) and marked risk 2 in [11](architecture/11-risks-and-technical-debt.md) as mitigated.
+* **Update**: Recorded in [10](architecture/10-quality-requirements.md) that budget numbers come from evals scored against a rubric.
+* **Update**: Set the bundle description in [index](index.md). Added the technical context to [3](architecture/03-context-and-scope.md), budgets and quality scenarios to [10](architecture/10-quality-requirements.md), and risk priority to [11](architecture/11-risks-and-technical-debt.md). Recorded that all agent work runs in microVMs in [ADR-0004](architecture/decisions/adr-0004-container-and-microvm-isolation.md) and [4](architecture/04-solution-strategy.md).
+* **Creation**: Added draft [ADR-0009](architecture/decisions/adr-0009-repository-layout-and-naming.md) (repository layout and naming).
 * **Update**: Filled arc42 sections [1](architecture/01-introduction-and-goals.md), [2](architecture/02-architecture-constraints.md), [3](architecture/03-context-and-scope.md), [4](architecture/04-solution-strategy.md), [8](architecture/08-crosscutting-concepts.md), [9](architecture/09-architecture-decisions.md), [10](architecture/10-quality-requirements.md), [11](architecture/11-risks-and-technical-debt.md), and [12](architecture/12-glossary.md) from the project constitution v3.0.0 and the owner requirements.
 * **Creation**: Added eight draft [architecture decisions](architecture/decisions/index.md) (ADR-0001 to ADR-0008).
 * **Creation**: Scaffolded the arc42 structure in [architecture](architecture/index.md): 12 draft section concepts (from the arc42 EN template) and an empty [decisions](architecture/decisions/index.md) directory.

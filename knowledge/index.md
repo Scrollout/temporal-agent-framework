@@ -1,7 +1,7 @@
 ---
 okf_version: "0.3"
 title: Temporal project knowledge
-description: Curated knowledge about the Temporal project (architecture, decisions, data, and procedures). Use it to answer questions about how this project works and why.
+description: Architecture and decisions of the Temporal Agent Framework, a Claude agent framework on Temporal with zero-knowledge credential delegation. Use it for questions about its design, constraints, and decisions.
 ---
 
 # Architecture

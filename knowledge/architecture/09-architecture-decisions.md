@@ -4,7 +4,7 @@ title: "9. Architecture Decisions"
 description: "arc42 section 9: important, expensive, large-scale, or risky architecture decisions with their rationales."
 tags: [arc42, architecture, arc42-section-09]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-08T16:19:38Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-08T16:34:42Z" }
 sources:
   - id: arc42-section-9
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/09_architecture_decisions.adoc
@@ -25,6 +25,9 @@ Important, expensive, large-scale, or risky architecture decisions, including th
 | [ADR-0006](decisions/adr-0006-modular-vertical-slices.md) | Modular vertical slices. |
 | [ADR-0007](decisions/adr-0007-spec-driven-development.md) | Spec-driven development with GitHub Spec Kit. |
 | [ADR-0008](decisions/adr-0008-okf-arc42-documentation.md) | Architecture documentation in OKF with the arc42 structure. |
+| [ADR-0009](decisions/adr-0009-repository-layout-and-naming.md) | Repository layout and naming. |
+| [ADR-0010](decisions/adr-0010-local-temporal-in-containers.md) | Local full Temporal per developer in containers. |
+| [ADR-0011](decisions/adr-0011-postgresql-and-pinned-versions.md) | PostgreSQL backing services and pinned versions for Temporal. |
 
 [^arc42-section-9]: arc42 template (EN), section 9: Architecture Decisions
 
