@@ -1,0 +1,15 @@
+[package]
+name = "control-api"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "control_api"
+path = "internal/lib.rs"
+
+[[bin]]
+name = "control-api"
+path = "cmd/control-api/main.rs"
+
+[dependencies]

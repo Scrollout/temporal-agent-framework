@@ -1,0 +1,15 @@
+[package]
+name = "agent-runtime"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "agent_runtime"
+path = "internal/lib.rs"
+
+[[bin]]
+name = "worker"
+path = "cmd/worker/main.rs"
+
+[dependencies]

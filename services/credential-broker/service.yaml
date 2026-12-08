@@ -1,0 +1,14 @@
+owner: Scrollout
+purpose: Model proxy, run token issue and check, and audit records. Only holder of the model credential.
+task_queues: []
+api_versions:
+  - v1
+budgets:
+  # Placeholders. Values come from evals (T077); do not set by hand.
+  time_to_first_output_ms: null
+  stop_latency_ms: null
+  memory_mib: null
+  cpu_millicores: null
+dependencies:
+  - postgresql (database credential_broker)
+  - model provider (upstream, from configuration)

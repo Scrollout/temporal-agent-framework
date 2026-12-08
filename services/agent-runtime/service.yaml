@@ -1,0 +1,17 @@
+owner: Scrollout
+purpose: Temporal worker for the run workflow, sandbox adapter, and agent runner image.
+task_queues:
+  - "<prefix>.runs"   # prefix from configuration
+api_versions:
+  - v1   # workflow contract and runner process contract
+budgets:
+  # Placeholders. Values come from evals (T077); do not set by hand.
+  time_to_first_output_ms: null
+  stop_latency_ms: null
+  memory_mib: null
+  cpu_millicores: null
+dependencies:
+  - temporal
+  - kubernetes API (sandbox pods)
+  - control-api (output ingest)
+  - credential-broker (run tokens)

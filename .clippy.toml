@@ -1,0 +1,1 @@
+# Lint levels are set in CI: cargo clippy -- -D warnings

@@ -1,0 +1,15 @@
+owner: Scrollout
+purpose: Public API, run store, SSE output stream, and ingest of run output.
+task_queues: []   # control-api starts workflows; it runs no worker
+api_versions:
+  - v1   # api/v1/main.tsp
+budgets:
+  # Placeholders. Values come from evals (T077); do not set by hand.
+  time_to_first_output_ms: null
+  stop_latency_ms: null
+  memory_mib: null
+  cpu_millicores: null
+dependencies:
+  - temporal
+  - postgresql (database control_api)
+  - agent-runtime (via Temporal)

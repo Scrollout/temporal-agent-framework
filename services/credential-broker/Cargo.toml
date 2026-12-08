@@ -1,0 +1,15 @@
+[package]
+name = "credential-broker"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "credential_broker"
+path = "internal/lib.rs"
+
+[[bin]]
+name = "credential-broker"
+path = "cmd/credential-broker/main.rs"
+
+[dependencies]

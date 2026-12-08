@@ -1,0 +1,23 @@
+# Rust
+target/
+*.rs.bk
+# Node
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+# Generated
+services/control-api/api/v1/tsp-output/
+# Environment and secrets
+.env*
+*.key
+*.crt
+kubeconfig*
+secrets/
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+*.swp
+*.log
