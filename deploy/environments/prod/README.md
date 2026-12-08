@@ -55,3 +55,11 @@ Rollback: delete the Application (`kubectl -n argocd delete application temporal
 - Live deploy not done (clusters stopped).
 - Repository URL and `TARGET_REVISION`.
 - Run-time validation of the Application (multi-source + `ServerSideApply`) on the real ArgoCD version.
+
+## Status **[verified 2026-12-08]**
+
+- Live deploy on k3s-apps: `postgres-prod` and `temporal-prod` are Synced and Healthy;
+  `temporal operator cluster health` → SERVING; Temporal namespace `default` (168h).
+- `TARGET_REVISION` is `001-tracer-bullet` until the branch is merged; then set it to `main`.
+- Node kernel: boot 7.0.0-38-generic; kernel packages on hold. Kernel 7.0.0-42 broke signals inside
+  containers (AppArmor). See ADR-0012.
