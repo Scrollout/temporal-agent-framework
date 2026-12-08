@@ -25,14 +25,14 @@ own.
 
 **Purpose**: Repository skeleton and toolchains
 
-- [ ] T001 Create the Rust workspace in `Cargo.toml` with members `services/control-api`, `services/agent-runtime`, `services/credential-broker`, `libs/telemetry`, `apps/cli`; pin the Rust toolchain in `rust-toolchain.toml`
+- [ ] T001 Create one independent Cargo project per component (`services/control-api`, `services/agent-runtime`, `services/credential-broker`, `libs/telemetry`, `apps/cli`), each with its own `Cargo.toml` and `Cargo.lock`; `libs/telemetry` is consumed by version tag, never by path; pin the Rust toolchain in each `rust-toolchain.toml`
 - [ ] T002 [P] Create crate skeletons with `[[bin]]` at `cmd/<binary>/main.rs` and `[lib]` at `internal/lib.rs` in `services/control-api/Cargo.toml`, `services/agent-runtime/Cargo.toml`, `services/credential-broker/Cargo.toml`
 - [ ] T003 [P] Create `service.yaml` (owner, purpose, task queues, API versions, budgets placeholder, dependencies) in each of `services/control-api/`, `services/agent-runtime/`, `services/credential-broker/`
 - [ ] T004 [P] Initialize the TypeScript runner package (Node 24, TypeScript 7, `@anthropic-ai/claude-agent-sdk`, vitest) in `services/agent-runtime/runner/package.json`
-- [ ] T005 [P] Initialize the UI package (Vite 8, TypeScript 7, vitest) in `apps/ui/package.json`
+- [ ] T005 [P] Initialize the UI package (Vite 8, TypeScript 7, vitest, `@playwright/test` 1.65) in `apps/ui/package.json`
 - [ ] T006 [P] Initialize the TypeSpec package (`@typespec/compiler`, `@typespec/http`, `@typespec/openapi3` 1.18) in `services/control-api/api/v1/package.json`; copy `specs/001-tracer-bullet/contracts/control-api-v1.tsp` to `services/control-api/api/v1/main.tsp`
 - [ ] T007 [P] Configure rustfmt, clippy, eslint, and prettier in `rustfmt.toml`, `.clippy.toml`, `apps/ui/eslint.config.js`, `services/agent-runtime/runner/eslint.config.js`
-- [ ] T008 Create the CI pipeline skeleton (build, lint, test per component; one image per service, tagged by digest) in `.github/workflows/ci.yml`
+- [ ] T008 Create the CI pipeline skeleton (build, lint, test per component, each component built on its own from its own directory; one image per service, tagged by digest) in `.github/workflows/ci.yml`
 
 ---
 
@@ -51,45 +51,48 @@ workflow skeleton. No user story starts before this phase is complete.
 - [ ] T011 Write the dev platform for k3d (Temporal v1.32.3 Helm values, PostgreSQL 16.6, kata-deploy) in `deploy/environments/dev/`
 - [ ] T012 [P] Write the test and prod platform overlays (same pins, ArgoCD Applications for `k3s-ci` and `k3s-apps`) in `deploy/environments/test/` and `deploy/environments/prod/`
 - [ ] T013 [P] Write the default-deny network policies (sandbox egress only to credential-broker; internal APIs only from their callers) in `deploy/environments/base/network-policies.yaml`
+- [ ] T014 [P] Write access rules for `control-api` and `apps/ui` (FR-017): dev reachable only on the developer machine (k3d port mapping on localhost); test and prod reachable only from the internal network (no public ingress; network policy by source range from configuration) in `deploy/environments/dev/access.yaml`, `deploy/environments/test/access.yaml`, `deploy/environments/prod/access.yaml`
 
 ### Shared libraries and contracts
 
-- [ ] T014 [P] Implement configuration loading from environment variables (fail on missing values; no defaults for hosts or names) and tracing + OpenTelemetry setup with run ID correlation and secret redaction in `libs/telemetry/src/lib.rs`
-- [ ] T015 Generate OpenAPI from `services/control-api/api/v1/main.tsp` into `services/control-api/api/v1/openapi.yaml`; add the generation step to CI
-- [ ] T016 [P] Generate the Rust client with progenitor in `apps/cli/build.rs` and the TypeScript client in `apps/ui/src/api/` from `services/control-api/api/v1/openapi.yaml`
-- [ ] T017 [P] Publish the internal contracts (workflow, ingest, broker, runner process) from `specs/001-tracer-bullet/contracts/internal-contracts.md` into `services/agent-runtime/api/v1/README.md`, `services/control-api/api/v1/internal.md`, `services/credential-broker/api/v1/README.md`
-- [ ] T018 [P] Implement the CI check that fails on SQL text in Rust source files in `tools/checks/no-sql-in-code.sh`
+- [ ] T015 [P] Write tests for configuration loading (a missing value fails startup; no default hosts or names) and telemetry redaction (secrets and credential-shaped values never emitted) in `libs/telemetry/tests/telemetry.rs`
+- [ ] T016 [P] Implement configuration loading from environment variables (fail on missing values; no defaults for hosts or names) and tracing + OpenTelemetry setup with run ID correlation and secret redaction in `libs/telemetry/src/lib.rs`
+- [ ] T017 Tag `libs/telemetry` as `telemetry-v0.1.0` and reference the tag (not a path) in the `Cargo.toml` of each service and of `apps/cli`; document the release step in `libs/telemetry/README.md`
+- [ ] T018 Generate OpenAPI from `services/control-api/api/v1/main.tsp` into `services/control-api/api/v1/openapi.yaml`; add the generation step to CI
+- [ ] T019 [P] Generate the Rust client with progenitor in `apps/cli/build.rs` and the TypeScript client in `apps/ui/src/api/` from `services/control-api/api/v1/openapi.yaml`
+- [ ] T020 [P] Publish the internal contracts (workflow, ingest, broker, runner process) from `specs/001-tracer-bullet/contracts/internal-contracts.md` into `services/agent-runtime/api/v1/README.md`, `services/control-api/api/v1/internal.md`, `services/credential-broker/api/v1/README.md`
+- [ ] T021 [P] Implement the CI check that fails on SQL text in Rust source files in `tools/checks/no-sql-in-code.sh`
 
 ### Data stores (RLS and CLS)
 
-- [ ] T019 [P] Write the access tests for `control_api` (owner A cannot see owner B rows; no `app.owner_id` → 0 rows; forbidden column updates fail; no update/delete on chunks) in `services/control-api/tests/integration/access_control.rs` — cite data-model.md "Data ownership and access control"
-- [ ] T020 [P] Write the access tests for `credential_broker` (runtime role cannot read `token_hash`; audit is insert-only) in `services/credential-broker/tests/integration/access_control.rs` — cite data-model.md "Data ownership and access control"
-- [ ] T021 Write the `control_api` migrations: tables for Run (data-model.md Run.id, Run.owner_id, Run.prompt, Run.state, Run.failure_reason, Run.created_at, Run.ended_at, Run.last_seq) and OutputChunk (data-model.md OutputChunk.run_id, OutputChunk.owner_id, OutputChunk.seq, OutputChunk.text, OutputChunk.created_at), roles, RLS policies, and column grants in `services/control-api/migrations/`
-- [ ] T022 [P] Write the `credential_broker` migrations: RunToken (data-model.md RunToken.token_hash, RunToken.run_id, RunToken.expires_at, RunToken.revoked_at, RunToken.request_limit, RunToken.request_count), CredentialUseRecord (data-model.md CredentialUseRecord.id, CredentialUseRecord.run_id, CredentialUseRecord.at, CredentialUseRecord.upstream_status, CredentialUseRecord.outcome), roles, grants, and the `SECURITY DEFINER` token check function in `services/credential-broker/migrations/`
-- [ ] T023 [P] Write the migration Job manifests (factor XII) in `services/control-api/deploy/base/migrate-job.yaml` and `services/credential-broker/deploy/base/migrate-job.yaml`
+- [ ] T022 [P] Write the access tests for `control_api` (owner A cannot see owner B rows; no `app.owner_id` → 0 rows; forbidden column updates fail; no update/delete on chunks) in `services/control-api/tests/integration/access_control.rs` — cite data-model.md "Data ownership and access control"
+- [ ] T023 [P] Write the access tests for `credential_broker` (runtime role cannot read `token_hash`; audit is insert-only) in `services/credential-broker/tests/integration/access_control.rs` — cite data-model.md "Data ownership and access control"
+- [ ] T024 Write the `control_api` migrations: tables for Run (data-model.md Run.id, Run.owner_id, Run.prompt, Run.state, Run.failure_reason, Run.created_at, Run.ended_at, Run.last_seq) and OutputChunk (data-model.md OutputChunk.run_id, OutputChunk.owner_id, OutputChunk.seq, OutputChunk.text, OutputChunk.created_at), roles, RLS policies, and column grants in `services/control-api/migrations/`
+- [ ] T025 [P] Write the `credential_broker` migrations: RunToken (data-model.md RunToken.token_hash, RunToken.run_id, RunToken.expires_at, RunToken.revoked_at, RunToken.request_limit, RunToken.request_count), CredentialUseRecord (data-model.md CredentialUseRecord.id, CredentialUseRecord.run_id, CredentialUseRecord.at, CredentialUseRecord.upstream_status, CredentialUseRecord.outcome), roles, grants, and the `SECURITY DEFINER` token check function in `services/credential-broker/migrations/`
+- [ ] T026 [P] Write the migration Job manifests (factor XII) in `services/control-api/deploy/base/migrate-job.yaml` and `services/credential-broker/deploy/base/migrate-job.yaml`
 
 ### Credential path (Principle I — needed by every run)
 
-- [ ] T024 [P] Write broker contract tests (token issue and revoke; proxy rejects missing, expired, revoked, and over-limit tokens with no credential data in the body; audit record per request) in `services/credential-broker/tests/contract/broker_api.rs`
-- [ ] T025 [P] Write the mock model server (streams fixed text; records received headers) in `tools/e2e/mock-model/`
-- [ ] T026 Implement the run token API (hash only stored; expiry and request limit from configuration; idempotent revoke) using `services/credential-broker/queries/*.sql` in `services/credential-broker/internal/tokens/`
-- [ ] T027 Implement the model proxy (check token via the check function, swap in the credential by type `api_key` or `subscription_token`, stream responses through, write CredentialUseRecord) in `services/credential-broker/internal/proxy/`
-- [ ] T028 Implement startup rules (load the credential from the mounted Secret; reject `subscription_token` when configuration forbids it, per data-model.md "Delegated credential") in `services/credential-broker/cmd/credential-broker/main.rs`
-- [ ] T029 [P] Write the broker Kustomize base and overlays (Secret mount only in the broker) in `services/credential-broker/deploy/`
+- [ ] T027 [P] Write broker contract tests (token issue and revoke; proxy rejects missing, expired, revoked, and over-limit tokens with no credential data in the body; audit record per request) in `services/credential-broker/tests/contract/broker_api.rs`
+- [ ] T028 [P] Write the mock model server (streams fixed text; returns rate-limit responses on demand; records received headers) in `tools/e2e/mock-model/`
+- [ ] T029 [P] Write the credential probe test: the runner in probe mode searches environment, files, process memory, and direct egress for a canary credential; then search output, logs, traces, and workflow history for it; any hit fails, in `services/credential-broker/tests/security/credential_probe.rs`
+- [ ] T030 Implement the run token API (hash only stored; expiry and request limit from configuration; idempotent revoke) using `services/credential-broker/queries/*.sql` in `services/credential-broker/internal/tokens/`
+- [ ] T031 Implement the model proxy (check token via the check function, swap in the credential by type `api_key` or `subscription_token`, stream responses through, write CredentialUseRecord) in `services/credential-broker/internal/proxy/`
+- [ ] T032 Implement startup rules (load the credential from the mounted Secret; reject `subscription_token` when configuration forbids it, per data-model.md "Delegated credential") in `services/credential-broker/cmd/credential-broker/main.rs`
+- [ ] T033 [P] Write the broker Kustomize base and overlays (Secret mount only in the broker) in `services/credential-broker/deploy/`
 
 ### Agent runner and workflow skeleton
 
-- [ ] T030 [P] Write runner tests (reads the prompt file, emits `chunk`/`done`/`error` JSON lines, exit codes, no tools enabled) against the mock model in `services/agent-runtime/runner/tests/runner.test.ts`
-- [ ] T031 Implement the runner per the runner process contract in `services/agent-runtime/runner/src/main.ts`; add its container image build in `services/agent-runtime/runner/Containerfile`
-- [ ] T032 [P] Write workflow tests with the SDK test environment (happy path, provider failure → `failed`, token always revoked) in `services/agent-runtime/tests/integration/run_workflow.rs`
-- [ ] T033 Implement `RunWorkflow` (input `{ runId, ownerId, prompt }`; calls issueRunToken → executeInSandbox → revokeRunToken; query `state`) in `services/agent-runtime/internal/workflows/run.rs`
-- [ ] T034 Implement the activities `issueRunToken` (writes the per-run Secret, returns its name) and `revokeRunToken` in `services/agent-runtime/internal/activities/token.rs`
-- [ ] T035 Implement the sandbox adapter (pod `run-<runId>`, runtime class, limits, non-root, read-only root, no service account token, all from configuration) in `services/agent-runtime/internal/sandbox/pod.rs`
-- [ ] T036 Implement the worker entry point (task queue from configuration) in `services/agent-runtime/cmd/worker/main.rs`; add Kustomize base and overlays in `services/agent-runtime/deploy/`
-
-### Credential secrecy proof (FR-013)
-
-- [ ] T037 Write the credential probe test: the runner in probe mode searches environment, files, process memory, and direct egress for a canary credential; then search output, logs, traces, and workflow history for it; any hit fails, in `services/credential-broker/tests/security/credential_probe.rs`
+- [ ] T034 [P] Write runner tests (reads the prompt file, emits `chunk`/`done`/`error` JSON lines, exit codes, no tools enabled) against the mock model in `services/agent-runtime/runner/tests/runner.test.ts`
+- [ ] T035 Implement the runner per the runner process contract in `services/agent-runtime/runner/src/main.ts`; add its container image build in `services/agent-runtime/runner/Containerfile`
+- [ ] T036 [P] Write workflow tests with the SDK test environment (happy path, provider failure → `failed`, token always revoked) in `services/agent-runtime/tests/integration/run_workflow.rs`
+- [ ] T037 [P] Write the replay test harness for `RunWorkflow` (each story that changes the workflow adds its histories) in `services/agent-runtime/tests/replay/run_workflow_replay.rs`
+- [ ] T038 Implement `RunWorkflow` (input `{ runId, ownerId, prompt }`; calls issueRunToken → executeInSandbox → revokeRunToken; query `state`) in `services/agent-runtime/internal/workflows/run.rs`
+- [ ] T039 Implement the activities `issueRunToken` (writes the per-run Secret, returns its name) and `revokeRunToken` in `services/agent-runtime/internal/activities/token.rs`
+- [ ] T040 [P] Write the agent-runtime ServiceAccount, Role, and RoleBinding (create, get, delete pods and Secrets; read `pods/log`; sandbox namespace only) in `services/agent-runtime/deploy/base/rbac.yaml`
+- [ ] T041 [P] Write sandbox pod spec tests (pod name `run-<runId>`, runtime class and limits from configuration, non-root, read-only root, `automountServiceAccountToken: false`, egress label for the broker policy) and an RBAC check (`kubectl auth can-i`: the agent-runtime ServiceAccount can manage only pods, Secrets, and `pods/log` in the sandbox namespace) in `services/agent-runtime/tests/integration/sandbox_pod.rs`
+- [ ] T042 Implement the sandbox adapter (pod `run-<runId>`, runtime class, limits, non-root, read-only root, no service account token, all from configuration) in `services/agent-runtime/internal/sandbox/pod.rs`
+- [ ] T043 Implement the worker entry point (task queue from configuration) in `services/agent-runtime/cmd/worker/main.rs`; add Kustomize base and overlays in `services/agent-runtime/deploy/`
 
 **Checkpoint**: platform up, credential path proven, a run can execute in a sandbox from a test.
 
@@ -99,27 +102,28 @@ workflow skeleton. No user story starts before this phase is complete.
 
 **Goal**: start a run in the UI and watch the answer stream to `completed`.
 
-**Independent Test**: quickstart scenarios 1 and 2.
+**Independent Test**: quickstart scenarios 1, 2, 10, 11, and 12.
 
 ### Tests for User Story 1
 
-- [ ] T038 [P] [US1] Contract tests for `POST /v1/runs` (201; 400 for empty prompt per data-model.md Run.prompt; 429 above the maximum per FR-007b), `GET /v1/runs/{id}`, `GET /v1/runs/{id}/output`, and the SSE `events` stream in `services/control-api/tests/contract/runs_api.rs`
-- [ ] T039 [P] [US1] Contract tests for the ingest API (duplicate `seq` ignored per data-model.md OutputChunk.seq; 409 after a final state; final state written once per data-model.md Run.state, Run.ended_at) in `services/control-api/tests/contract/ingest_api.rs`
-- [ ] T040 [P] [US1] Activity test for `executeInSandbox` (forwards chunks in order, reports `completed`) in `services/agent-runtime/tests/integration/execute_in_sandbox.rs`
-- [ ] T041 [P] [US1] UI tests (start form rejects empty prompt; run view appends streamed chunks; shows final state) in `apps/ui/tests/run.test.ts`
+- [ ] T044 [P] [US1] Contract tests for `POST /v1/runs` (201; 400 for empty prompt per data-model.md Run.prompt; 429 above the maximum per FR-007b), `GET /v1/runs/{id}`, `GET /v1/runs/{id}/output`, and the SSE `events` stream in `services/control-api/tests/contract/runs_api.rs`
+- [ ] T045 [P] [US1] Contract tests for the ingest API (duplicate `seq` ignored per data-model.md OutputChunk.seq; 409 after a final state; final state written once per data-model.md Run.state, Run.ended_at) in `services/control-api/tests/contract/ingest_api.rs`
+- [ ] T046 [P] [US1] Activity test for `executeInSandbox` (forwards chunks in order, reports `completed`; on provider rate-limit waits and retries within configured limits, then completes or fails with a readable reason; if the sandbox cannot start, reports `failed` with a readable reason) in `services/agent-runtime/tests/integration/execute_in_sandbox.rs`
+- [ ] T047 [P] [US1] UI tests (start form rejects empty prompt; run view appends streamed chunks; shows final state) in `apps/ui/tests/run.test.ts`
+- [ ] T048 [P] [US1] Browser test (Playwright) for quickstart scenario 1: start a run in the UI, see text in parts, then `completed`, against the mock model, in `apps/ui/tests/e2e/start_stream.spec.ts`
 
 ### Implementation for User Story 1
 
-- [ ] T042 [P] [US1] Write the run and chunk queries (insert run, get run, count running, append chunks idempotently, read chunks after seq, set final state once) in `services/control-api/queries/runs/*.sql` and `services/control-api/queries/chunks/*.sql`
-- [ ] T043 [US1] Implement the run store with `query_file!`, setting `app.owner_id` per transaction (data-model.md Run.owner_id, OutputChunk.owner_id) in `services/control-api/internal/store/`
-- [ ] T044 [US1] Implement `POST /v1/runs` (validate data-model.md Run.prompt; enforce the configured maximum of running runs; create Run with id per data-model.md Run.id; start `RunWorkflow` with `ownerId`) in `services/control-api/internal/http/runs.rs`
-- [ ] T045 [US1] Implement `GET /v1/runs/{id}`, `GET /v1/runs/{id}/output`, and the SSE `events` endpoint (chunk and state events; ends after the final state; PostgreSQL LISTEN/NOTIFY for live fan-out) in `services/control-api/internal/http/runs_read.rs`
-- [ ] T046 [US1] Implement the ingest endpoints with service authentication and `X-Owner-Id` in `services/control-api/internal/http/ingest.rs`
-- [ ] T047 [US1] Implement `executeInSandbox` (create pod, follow the log stream, batch-forward chunks, heartbeat data-model.md Run.last_seq) and `reportState` in `services/agent-runtime/internal/activities/sandbox.rs`
-- [ ] T048 [US1] Implement the control-api entry point, Kustomize base and overlays in `services/control-api/cmd/control-api/main.rs` and `services/control-api/deploy/`
-- [ ] T049 [P] [US1] Implement the UI start form and run view (live stream via EventSource; readable failure reason per data-model.md Run.failure_reason) in `apps/ui/src/views/start.ts` and `apps/ui/src/views/run.ts`
-- [ ] T050 [P] [US1] Write the UI container (static files) and its Kustomize manifests in `apps/ui/Containerfile` and `apps/ui/deploy/`
-- [ ] T051 [US1] End-to-end scenarios 1, 2, and 10 against the mock model in `tools/e2e/us1_start_stream.sh`
+- [ ] T049 [P] [US1] Write the run and chunk queries (insert run, get run, count running, append chunks idempotently, read chunks after seq, set final state once) in `services/control-api/queries/runs/*.sql` and `services/control-api/queries/chunks/*.sql`
+- [ ] T050 [US1] Implement the run store with `query_file!`, setting `app.owner_id` per transaction (data-model.md Run.owner_id, OutputChunk.owner_id) in `services/control-api/internal/store/`
+- [ ] T051 [US1] Implement `POST /v1/runs` (validate data-model.md Run.prompt; enforce the configured maximum of running runs; create Run with id per data-model.md Run.id; start `RunWorkflow` with `ownerId`) in `services/control-api/internal/http/runs.rs`
+- [ ] T052 [US1] Implement `GET /v1/runs/{id}`, `GET /v1/runs/{id}/output`, and the SSE `events` endpoint (chunk and state events; ends after the final state; PostgreSQL LISTEN/NOTIFY for live fan-out) in `services/control-api/internal/http/runs_read.rs`
+- [ ] T053 [US1] Implement the ingest endpoints with service authentication and `X-Owner-Id` in `services/control-api/internal/http/ingest.rs`
+- [ ] T054 [US1] Implement `executeInSandbox` (create pod, follow the log stream, batch-forward chunks, heartbeat data-model.md Run.last_seq) and `reportState` in `services/agent-runtime/internal/activities/sandbox.rs`
+- [ ] T055 [US1] Implement the control-api entry point, Kustomize base and overlays in `services/control-api/cmd/control-api/main.rs` and `services/control-api/deploy/`
+- [ ] T056 [P] [US1] Implement the UI start form and run view (live stream via EventSource; readable failure reason per data-model.md Run.failure_reason) in `apps/ui/src/views/start.ts` and `apps/ui/src/views/run.ts`
+- [ ] T057 [P] [US1] Write the UI container (static files) and its Kustomize manifests in `apps/ui/Containerfile` and `apps/ui/deploy/`
+- [ ] T058 [US1] End-to-end scenarios 2, 10, 11, and 12, two concurrent runs that proceed independently, and a negative access check (API and UI unreachable from outside the allowed network, FR-017), against the mock model in `tools/e2e/us1_start_stream.sh`
 
 **Checkpoint**: MVP — a run starts in the UI and streams to completion.
 
@@ -133,16 +137,17 @@ workflow skeleton. No user story starts before this phase is complete.
 
 ### Tests for User Story 2
 
-- [ ] T052 [P] [US2] Contract tests for `POST /v1/runs/{id}/stop` (running → `stopped`; final run unchanged; idempotent) in `services/control-api/tests/contract/stop_api.rs`
-- [ ] T053 [P] [US2] Workflow test: `stop` signal cancels `executeInSandbox`, pod deleted, token revoked, final state `stopped`, no chunk accepted afterwards in `services/agent-runtime/tests/integration/stop.rs`
+- [ ] T059 [P] [US2] Contract tests for `POST /v1/runs/{id}/stop` (running → `stopped`; final run unchanged; idempotent) in `services/control-api/tests/contract/stop_api.rs`
+- [ ] T060 [P] [US2] Workflow test: `stop` signal cancels `executeInSandbox`, pod deleted, token revoked, final state `stopped`, no chunk accepted afterwards in `services/agent-runtime/tests/integration/stop.rs`; add the stop histories to the replay test (T037)
+- [ ] T061 [P] [US2] Browser test (Playwright) for quickstart scenario 3: start a long answer in the UI, press Stop; no new text, text so far stays, state `stopped`, in `apps/ui/tests/e2e/stop.spec.ts`
 
 ### Implementation for User Story 2
 
-- [ ] T054 [US2] Handle the `stop` signal in `RunWorkflow` (cancel the activity; report `stopped`) in `services/agent-runtime/internal/workflows/run.rs`
-- [ ] T055 [US2] Handle cancellation in `executeInSandbox` (delete the pod; stop forwarding) in `services/agent-runtime/internal/activities/sandbox.rs`
-- [ ] T056 [US2] Implement `POST /v1/runs/{id}/stop` (signal the workflow; return the current Run per data-model.md Run.state) in `services/control-api/internal/http/stop.rs`
-- [ ] T057 [P] [US2] Add the Stop button and the "already ended" message to `apps/ui/src/views/run.ts`
-- [ ] T058 [US2] End-to-end scenarios 3 and 4 in `tools/e2e/us2_stop.sh`
+- [ ] T062 [US2] Handle the `stop` signal in `RunWorkflow` (cancel the activity; report `stopped`) in `services/agent-runtime/internal/workflows/run.rs`
+- [ ] T063 [US2] Handle cancellation in `executeInSandbox` (delete the pod; stop forwarding) in `services/agent-runtime/internal/activities/sandbox.rs`
+- [ ] T064 [US2] Implement `POST /v1/runs/{id}/stop` (signal the workflow; return the current Run per data-model.md Run.state) in `services/control-api/internal/http/stop.rs`
+- [ ] T065 [P] [US2] Add the Stop button and the "already ended" message to `apps/ui/src/views/run.ts`
+- [ ] T066 [US2] End-to-end scenario 4, and stop of a streaming run from the CLI, in `tools/e2e/us2_stop.sh`
 
 **Checkpoint**: US1 and US2 work on their own.
 
@@ -156,15 +161,16 @@ workflow skeleton. No user story starts before this phase is complete.
 
 ### Tests for User Story 3
 
-- [ ] T059 [P] [US3] Contract tests for `GET /v1/runs` (newest first by data-model.md Run.id; cursor paging; only the session owner's runs) in `services/control-api/tests/contract/list_api.rs`
-- [ ] T060 [P] [US3] CLI tests (`run`, `list`, `follow`, `stop`, `get`; `--output json`; exit codes 0/1/2/3) in `apps/cli/tests/cli.rs`
+- [ ] T067 [P] [US3] Contract tests for `GET /v1/runs` (newest first by data-model.md Run.id; cursor paging; only the session owner's runs) in `services/control-api/tests/contract/list_api.rs`
+- [ ] T068 [P] [US3] CLI tests (`run`, `list`, `follow`, `stop`, `get`; `--output json`; exit codes 0/1/2/3) in `apps/cli/tests/cli.rs`
+- [ ] T069 [P] [US3] Browser tests (Playwright) for quickstart scenarios 6 and 7: start a run with the CLI, open it from the UI list (same output and state); start a run with the CLI, stop it in the UI (both show `stopped`, CLI exits 2), in `apps/ui/tests/e2e/cross_client.spec.ts`
 
 ### Implementation for User Story 3
 
-- [ ] T061 [US3] Write the list query in `services/control-api/queries/runs/list_newest.sql` and implement `GET /v1/runs` in `services/control-api/internal/http/runs_list.rs`
-- [ ] T062 [US3] Implement the CLI commands with the generated client (API base URL only from configuration) in `apps/cli/src/main.rs`
-- [ ] T063 [P] [US3] Add the run list view to `apps/ui/src/views/list.ts`
-- [ ] T064 [US3] End-to-end scenarios 5, 6, and 7 in `tools/e2e/us3_cli.sh`
+- [ ] T070 [US3] Write the list query in `services/control-api/queries/runs/list_newest.sql` and implement `GET /v1/runs` in `services/control-api/internal/http/runs_list.rs`
+- [ ] T071 [US3] Implement the CLI commands with the generated client (API base URL only from configuration) in `apps/cli/src/main.rs`
+- [ ] T072 [P] [US3] Add the run list view to `apps/ui/src/views/list.ts`
+- [ ] T073 [US3] End-to-end scenario 5 in `tools/e2e/us3_cli.sh`
 
 **Checkpoint**: UI and CLI parity proven.
 
@@ -178,16 +184,16 @@ workflow skeleton. No user story starts before this phase is complete.
 
 ### Tests for User Story 4
 
-- [ ] T065 [P] [US4] Integration test: restart the worker mid-run; the retried activity reattaches to pod `run-<runId>` from the heartbeat `lastSeq`; no lost or duplicate chunk in `services/agent-runtime/tests/integration/worker_restart.rs`
-- [ ] T066 [P] [US4] Replay test for `RunWorkflow` histories in `services/agent-runtime/tests/replay/run_workflow_replay.rs`
-- [ ] T067 [P] [US4] SSE reconnect test with `Last-Event-ID` in `services/control-api/tests/contract/events_reconnect.rs`
+- [ ] T074 [P] [US4] Integration test: restart the worker mid-run; the retried activity reattaches to pod `run-<runId>` from the heartbeat `lastSeq`; no lost or duplicate chunk in `services/agent-runtime/tests/integration/worker_restart.rs`
+- [ ] T075 [P] [US4] SSE reconnect test with `Last-Event-ID` in `services/control-api/tests/contract/events_reconnect.rs`
+- [ ] T076 [P] [US4] Browser test (Playwright) for quickstart scenario 9: reload the UI during a run; text so far and live text continue, in `apps/ui/tests/e2e/reconnect.spec.ts`
 
 ### Implementation for User Story 4
 
-- [ ] T068 [US4] Implement reattach-from-heartbeat in `services/agent-runtime/internal/activities/sandbox.rs`
-- [ ] T069 [US4] Implement `Last-Event-ID` resume in `services/control-api/internal/http/runs_read.rs`
-- [ ] T070 [P] [US4] Reconnect handling in `apps/ui/src/views/run.ts`
-- [ ] T071 [US4] End-to-end scenarios 8, 9, 11, and 12 in `tools/e2e/us4_durability.sh`
+- [ ] T077 [US4] Implement reattach-from-heartbeat in `services/agent-runtime/internal/activities/sandbox.rs`
+- [ ] T078 [US4] Implement `Last-Event-ID` resume in `services/control-api/internal/http/runs_read.rs`
+- [ ] T079 [P] [US4] Reconnect handling in `apps/ui/src/views/run.ts`
+- [ ] T080 [US4] End-to-end scenario 8 in `tools/e2e/us4_durability.sh`
 
 **Checkpoint**: all stories work on their own.
 
@@ -195,13 +201,13 @@ workflow skeleton. No user story starts before this phase is complete.
 
 ## Phase 7: Polish & Cross-Cutting Concerns
 
-- [ ] T072 [P] Build the eval harness (idle CPU and memory per service, memory per run with microVM, time to first output, stop latency) in `tools/evals/`
-- [ ] T073 Run the evals; apply the rubric; record budgets in each `service.yaml`; add the CI regression gate in `.github/workflows/ci.yml`
-- [ ] T074 [P] Verify telemetry: each log, metric, and trace carries the run ID and contains no secret; add the check to `tools/e2e/telemetry_check.sh`
-- [ ] T075 Deploy to test (`k3s-ci`) through ArgoCD with the same image digests; run all `tools/e2e/` scenarios there (SC-007)
-- [ ] T076 [P] Update the OKF bundle with `/okf-generate`: arc42 sections 5 (building blocks) and 6 (runtime: start, stream, stop, restart) from this plan, in `knowledge/architecture/`
-- [ ] T077 [P] Fill the AGENTS.md TODO sections (overview, setup, build/test/run, structure) in `AGENTS.md`
-- [ ] T078 Run `specs/001-tracer-bullet/quickstart.md` end to end in dev and record the result
+- [ ] T081 [P] Build the eval harness (idle CPU and memory per service, memory per run with microVM, time to first output, stop latency) in `tools/evals/`
+- [ ] T082 Run the evals; apply the rubric; record budgets in each `service.yaml`; add the CI regression gate in `.github/workflows/ci.yml`
+- [ ] T083 [P] Verify telemetry: each log, metric, and trace carries the run ID and contains no secret; add the check to `tools/e2e/telemetry_check.sh`
+- [ ] T084 Deploy to test (`k3s-ci`) through ArgoCD with the same image digests; run all `tools/e2e/` scenarios there (SC-007)
+- [ ] T085 [P] Update the OKF bundle with `/okf-generate`: arc42 sections 5 (building blocks) and 6 (runtime: start, stream, stop, restart) from this plan, in `knowledge/architecture/`
+- [ ] T086 [P] Fill the AGENTS.md TODO sections (overview, setup, build/test/run, structure) in `AGENTS.md`
+- [ ] T087 Run `specs/001-tracer-bullet/quickstart.md` end to end in dev and record the result
 
 ---
 
@@ -210,13 +216,13 @@ workflow skeleton. No user story starts before this phase is complete.
 ### Phase dependencies
 
 - Setup (Phase 1) → Foundational (Phase 2) → User stories (Phases 3–6) → Polish (Phase 7)
-- T009 and T010 run first in Phase 2; their results can change T011 and T028.
+- T009 and T010 run first in Phase 2; their results can change T011 and T032.
 
 ### User story dependencies
 
 - **US1 (P1)**: after Phase 2. No dependency on other stories.
-- **US2 (P2)**: after Phase 2; uses the run view of US1 for the button (T057 after T049).
-- **US3 (P3)**: after Phase 2; the UI list view (T063) after T049.
+- **US2 (P2)**: after Phase 2; uses the run view of US1 for the button (T065 after T056).
+- **US3 (P3)**: after Phase 2; the UI list view (T072) after T056.
 - **US4 (P4)**: after US1 (it hardens the US1 stream path).
 
 ### Within each story
@@ -226,9 +232,9 @@ workflow skeleton. No user story starts before this phase is complete.
 ## Parallel Example: User Story 1
 
 ```text
-T038, T039, T040, T041   # all tests together
-T042                     # queries
-T049, T050               # UI and its container, while T043–T048 proceed
+T044–T048                # all tests together
+T049                     # queries
+T056, T057               # UI and its container, while T050–T055 proceed
 ```
 
 ## Implementation Strategy
@@ -236,7 +242,7 @@ T049, T050               # UI and its container, while T043–T048 proceed
 ### MVP first
 
 1. Phase 1 and Phase 2 (risk spikes first).
-2. Phase 3 (US1). **Stop and validate** with quickstart scenarios 1, 2, 10.
+2. Phase 3 (US1). **Stop and validate** with quickstart scenarios 1, 2, 10, 11, and 12.
 3. Demo in dev.
 
 ### Incremental delivery

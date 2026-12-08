@@ -58,6 +58,9 @@ Versions were checked on 2026-12-08 against crates.io, npm, and GitHub releases.
   The workflow history holds only state changes, not tokens, which keeps history small.
   The activity heartbeats its last forwarded sequence number; after a worker restart, the retried
   activity reattaches to the same pod and continues from that number (FR-010).
+- **Live fan-out**: when chunks are stored, control-api sends a PostgreSQL `NOTIFY` on a per-run
+  channel; each open SSE connection listens and reads the new chunks through its RLS-scoped
+  session. The notification carries no data.
 - **Alternatives considered**: per-token signals to the workflow — rejected (history growth);
   WebSockets — rejected (SSE is simpler and one-way is enough).
 
@@ -123,6 +126,7 @@ Versions were checked on 2026-12-08 against crates.io, npm, and GitHub releases.
   - TypeScript: vitest.
   - Contract tests: generated clients against the running service.
   - End-to-end: scripted CLI scenarios in `tools/e2e/`.
+  - UI end-to-end: Playwright (`@playwright/test` 1.65) browser tests in `apps/ui/tests/e2e/`.
   - Model calls go to a mock model server by default (Principle VII); a live-model test runs only
     when enabled in configuration.
   - Credential test (FR-013): a canary credential in the broker; a probe mode in the runner tries

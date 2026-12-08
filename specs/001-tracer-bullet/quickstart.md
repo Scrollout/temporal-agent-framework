@@ -39,7 +39,10 @@ names below match the contracts.
 ## 3. Automated checks
 
 - `cargo test` and `vitest` in each component.
-- `tools/e2e/` runs scenarios 2–8 and 10–12 through the CLI against the mock model server.
+- `tools/e2e/` runs scenarios 2, 4, 5, 8, and 10–12 through the CLI against the mock model
+  server.
+- Playwright browser tests in `apps/ui/tests/e2e/` run scenarios 1, 3, 6, 7, and 9 against the
+  mock model server; scenarios 6 and 7 also drive the CLI.
 - `tools/evals/` measures the budgets (research R13).
 
 ## 4. test environment
