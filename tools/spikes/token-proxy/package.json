@@ -1,0 +1,7 @@
+{
+  "name": "token-proxy-spike",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test proxy.test.ts", "proxy": "node proxy.ts", "client": "node client.ts" },
+  "dependencies": { "@anthropic-ai/claude-agent-sdk": "~0.3.0" }
+}

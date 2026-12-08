@@ -44,7 +44,7 @@ workflow skeleton. No user story starts before this phase is complete.
 ### Risk spikes (do first)
 
 - [X] T009 Verify Kata in k3d: create a k3d cluster, install kata-deploy with `k8sDistribution: k3s`, run the `kata-qemu-runtime-rs` test pod; record the result in `specs/001-tracer-bullet/research.md` (R6); if it fails, write the local k3s VM setup in `deploy/environments/dev/README.md`
-- [ ] T010 Verify the subscription token through a proxy (research R4): a minimal reverse proxy that swaps the header, one call from the Agent SDK; record the needed headers in `specs/001-tracer-bullet/research.md`; if it fails, record that dev uses an API key and flag ADR-0002 for update
+- [X] T010 Verify the subscription token through a proxy (research R4): a minimal reverse proxy that swaps the header, one call from the Agent SDK; record the needed headers in `specs/001-tracer-bullet/research.md`; if it fails, record that dev uses an API key and flag ADR-0002 for update
 
 ### Platform
 

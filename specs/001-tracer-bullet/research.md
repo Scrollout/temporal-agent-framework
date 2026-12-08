@@ -43,9 +43,33 @@ Versions were checked on 2026-12-08 against crates.io, npm, and GitHub releases.
   egress only to the broker. The credential lives only in a Kubernetes Secret mounted into the
   broker.
 - **Credential types**: an API key (test, prod) is sent upstream as `x-api-key`. A subscription
-  token (dev) is sent as a bearer token. **Open risk**: the exact headers that the provider needs
-  for a subscription token through a proxy are not verified; a contract test in dev proves it
-  (task in Phase 2). If it fails: dev uses an API key, and ADR-0002 needs an update.
+  token (dev) is sent as a bearer token. **Result (T010, 2026-12-08)**: PASS.
+  - Setup: spike proxy `tools/spikes/token-proxy/`, Agent SDK 0.3.337, model `claude-haiku-5-5`,
+    one `query()` call with the dummy run token as `ANTHROPIC_API_KEY`. Reply: `pong`.
+  - Broker headers for a subscription token: remove `x-api-key` and `authorization` from the
+    sandbox request; add `Authorization: Bearer <token>`; forward the other headers unchanged
+    (the SDK sends `anthropic-version` and `anthropic-beta`). Adding `anthropic-beta:
+    oauth-2025-04-20` is not needed: the call passed with and without it.
+  - Broker headers for an API key: `x-api-key: <key>` (not tested live in T010).
+  - Streaming: `POST /v1/messages?beta=true` → 200; the response streams through unchanged.
+  - Secrets: the proxy log holds header names only; a search for the token in the log: 0 hits.
+  - Owner decision: use the subscription token in dev despite the terms finding below (risk 1).
+    Fallback: dev API key.
+- **Terms finding (risk 1)**: dev use of a subscription token through a broker is a policy risk.
+  - "Developers building products or services ... including those using the Agent SDK, should use API
+    key authentication ... Anthropic does not permit third-party developers ... to route requests
+    through Free, Pro, Max, or Ultra plan credentials on behalf of their users. ... developers may not
+    collect, store, or intermediate Claude.ai credentials or session tokens."
+    https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use
+  - "Advertised usage limits for Pro, Max, and Ultra plans assume ordinary, individual usage of Claude
+    Code and the Agent SDK." Same page, "Acceptable use".
+  - "Unless previously approved, Anthropic does not allow third party developers to offer claude.ai
+    login or rate limits for their products, including agents built on the Claude Agent SDK."
+    https://code.claude.com/docs/en/agent-sdk/overview
+  - Reading: one developer using their own token for their own dev runs is the lowest-risk case.
+    A broker that stores and forwards the token is "intermediating" a credential. Automated, multi-run
+    use may exceed "ordinary, individual usage". Not cleared. Confirm with Anthropic sales before
+    relying on it. Fallback: dev uses an API key (ADR-0002 would then need an update).
 - **Alternatives considered**: credential injected into the sandbox — violates Principle I.
 
 ## R5. Streaming output to clients
