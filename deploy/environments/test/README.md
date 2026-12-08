@@ -73,12 +73,15 @@ token Secret on k3s-ci.
 
 Rollback: delete the Application (`kubectl -n argocd delete application temporal-test postgres-test`). Data stays in the PVC.
 
+## Status **[verified 2026-12-08]**
+
+- Live deploy on k3s-ci: `postgres-test` and `temporal-test` are Synced and Healthy;
+  `temporal operator cluster health` → SERVING; Temporal namespace `default` (72h); about 306 MiB.
+- `TARGET_REVISION` is `001-tracer-bullet` until the branch is merged; then set it to `main`.
+
 ## Open items
 
-- Live deploy not done (clusters stopped).
-- k3s-ci registration in ArgoCD (above) not done.
-- Repository URL and `TARGET_REVISION`.
-- Run-time validation of the Application (multi-source + `ServerSideApply`) on the real ArgoCD version.
+- prod deploy on k3s-apps (same steps with `prod/`).
 
 ## Repository access for ArgoCD **[verified 2026-12-08]**
 
