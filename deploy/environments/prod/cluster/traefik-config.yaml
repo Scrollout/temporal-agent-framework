@@ -1,0 +1,14 @@
+# k3s Traefik settings for k3s-apps (prod). Apply once per cluster:
+#   kubectl --context k3s-apps apply -f deploy/environments/prod/cluster/traefik-config.yaml
+# externalTrafficPolicy Local keeps the client address. The ipAllowList middleware `lan-only`
+# (network/access.yaml) needs it: with Cluster, Traefik saw an internal address and blocked the LAN.
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    service:
+      spec:
+        externalTrafficPolicy: Local

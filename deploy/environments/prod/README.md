@@ -65,3 +65,10 @@ Rollback: delete the Application (`kubectl -n argocd delete application network-
 - `TARGET_REVISION` is `001-tracer-bullet` until the branch is merged; then set it to `main`.
 - Node kernel: boot 7.0.0-38-generic; kernel packages on hold. Kernel 7.0.0-42 broke signals inside
   containers (AppArmor). See ADR-0012.
+
+## Traefik client address **[verified 2026-12-08]**
+
+Apply once: `kubectl --context k3s-apps apply -f deploy/environments/prod/cluster/traefik-config.yaml`.
+It sets `externalTrafficPolicy: Local` on the k3s Traefik Service, so the `lan-only` allowlist sees
+the client address. Check with a stand-in `ui`: LAN host → 200; a source outside 192.168.1.0/24
+(e.g. a pod) → 403.
