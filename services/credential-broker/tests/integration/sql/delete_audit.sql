@@ -1,0 +1,1 @@
+DELETE FROM credential_use_records
