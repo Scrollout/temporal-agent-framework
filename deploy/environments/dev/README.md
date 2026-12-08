@@ -82,6 +82,42 @@ kubectl delete pod kata-check
 
 Reference result: pod Running 9 s after create; pod kernel `6.18.62`; WSL kernel `6.18.58.1-microsoft-standard-WSL2`.
 
+## Platform: PostgreSQL 16.6 + Temporal 1.32.3 **[verified]**
+
+Files: `versions.env` (all pins), `postgres.yaml`, `temporal-values.yaml`, `install.sh`, `uninstall.sh`.
+
+- PostgreSQL: one StatefulSet (`postgres:16.6`, 5 GiB local-path PVC) in namespace `platform`.
+  Databases `temporal`, `temporal_visibility`, `control_api`, `credential_broker`; one role per database.
+- Temporal: official Helm chart 1.9.0 (server 1.32.3), PostgreSQL for persistence and visibility, UI on.
+  No Cassandra, OpenSearch, Prometheus or Grafana. `numHistoryShards` is 4 (dev only, fixed after install).
+- Passwords: `install.sh` generates Secret `postgres-credentials` on first run. Never in git.
+- App namespaces are not created here (later tasks).
+
+Install (idempotent; run step 3 first):
+
+```bash
+export KUBECONFIG=<scratch-dir>/kc-k3s-dev
+deploy/environments/dev/install.sh
+```
+
+Verify:
+
+```bash
+kubectl -n platform get pods
+kubectl -n platform exec deploy/temporal-admintools -- temporal operator cluster health   # SERVING
+kubectl -n platform exec deploy/temporal-admintools -- temporal operator namespace list   # has `default`
+kubectl -n platform port-forward svc/temporal-web 8080:8080 &  curl -s localhost:8080/healthz
+```
+
+Reach Temporal from another WSL distro: `k3s-dev` shares localhost. Port-forward with
+`kubectl -n platform port-forward svc/temporal-frontend 7233:7233` (gRPC) or `svc/temporal-web 8080:8080` (UI).
+In-cluster address: `temporal-frontend.platform.svc.cluster.local:7233`.
+
+Uninstall: `deploy/environments/dev/uninstall.sh` (keeps data). `DELETE_DATA=1 .../uninstall.sh` also deletes
+the PVC, the Secret and the namespace.
+
+Reference memory (2026-12-08): pods use about 240 MiB in total (`kubectl top`; metrics-server is on).
+
 ## Stop and remove
 
 ```bash

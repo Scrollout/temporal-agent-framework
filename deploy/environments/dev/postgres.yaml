@@ -1,0 +1,83 @@
+# PostgreSQL 16.6 for dev: one server, four databases, one role per database.
+# Plain StatefulSet + official image + local-path PVC: no chart needed for one pod.
+# Passwords come from Secret `postgres-credentials` (created by install.sh, never in git).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+data:
+  10-databases.sh: |
+    #!/bin/bash
+    set -euo pipefail
+    # Runs once, on first start of an empty data directory.
+    create() { # <db> <password>
+      psql -v ON_ERROR_STOP=1 -U postgres \
+        -v db="$1" -v pw="$2" <<'SQL'
+    SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'db', :'pw') \gexec
+    SELECT format('CREATE DATABASE %I OWNER %I', :'db', :'db') \gexec
+    SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', :'db') \gexec
+    SQL
+    }
+    create temporal            "$PW_TEMPORAL"
+    create temporal_visibility "$PW_TEMPORAL_VISIBILITY"
+    create control_api         "$PW_CONTROL_API"
+    create credential_broker   "$PW_CREDENTIAL_BROKER"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+spec:
+  selector: {app: postgres}
+  ports:
+    - {name: pg, port: 5432, targetPort: pg}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels: {app: postgres}
+  template:
+    metadata:
+      labels: {app: postgres}
+    spec:
+      containers:
+        - name: postgres
+          image: __POSTGRES_IMAGE__
+          ports:
+            - {name: pg, containerPort: 5432}
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: postgres-credentials, key: postgres}}
+            - name: PW_TEMPORAL
+              valueFrom: {secretKeyRef: {name: postgres-credentials, key: temporal}}
+            - name: PW_TEMPORAL_VISIBILITY
+              valueFrom: {secretKeyRef: {name: postgres-credentials, key: temporal_visibility}}
+            - name: PW_CONTROL_API
+              valueFrom: {secretKeyRef: {name: postgres-credentials, key: control_api}}
+            - name: PW_CREDENTIAL_BROKER
+              valueFrom: {secretKeyRef: {name: postgres-credentials, key: credential_broker}}
+          readinessProbe:
+            exec: {command: [pg_isready, -U, postgres]}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: init, mountPath: /docker-entrypoint-initdb.d}
+      volumes:
+        - name: init
+          configMap: {name: postgres-init, defaultMode: 0555}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources: {requests: {storage: 5Gi}}
