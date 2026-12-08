@@ -16,6 +16,8 @@ export interface ModelOptions {
   apiKey: string;
   model: string;
   prompt: string;
+  /** agent_sdk only: writable directory for Claude Code state. */
+  stateDir?: string;
 }
 
 function sleep(ms: number): Promise<void> {

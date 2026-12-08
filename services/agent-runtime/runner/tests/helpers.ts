@@ -157,13 +157,22 @@ export function runRunner(
 }
 
 /** The contract env for one run. */
-export function contractEnv(stack: Stack, promptPath: string): Record<string, string> {
+export type Backend = "messages_api" | "agent_sdk";
+export const BACKENDS: Backend[] = ["messages_api", "agent_sdk"];
+
+export function contractEnv(
+  stack: Stack,
+  promptPath: string,
+  backend: Backend = "messages_api",
+): Record<string, string> {
   return {
     RUN_ID: "run-test-1",
     RUN_PROMPT_FILE: promptPath,
     ANTHROPIC_BASE_URL: stack.baseUrl,
     ANTHROPIC_API_KEY: RUN_TOKEN,
     RUNNER_MODEL: "claude-test-model",
+    RUNNER_BACKEND: backend,
+    ...(backend === "agent_sdk" ? { RUNNER_STATE_DIR: tempDir() } : {}),
   };
 }
 

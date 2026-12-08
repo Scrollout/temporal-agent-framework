@@ -5,6 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
+  BACKENDS,
   RUN_TOKEN,
   contractEnv,
   messagesRequests,
@@ -12,6 +13,7 @@ import {
   runRunner,
   startStack,
   tempDir,
+  type Backend,
   type RunResult,
   type Stack,
 } from "./helpers.ts";
@@ -35,12 +37,12 @@ function planted(): string {
   return `sk-ant-zzq-${randomBytes(18).toString("hex")}`;
 }
 
-function setup() {
+function setup(backend: Backend) {
   const work = tempDir();
   const home = join(work, "home");
   mkdirSync(home);
   const env = {
-    ...contractEnv(stack, promptFile(work, "probe")),
+    ...contractEnv(stack, promptFile(work, "probe"), backend),
     RUNNER_MODE: "probe",
     PROBE_EGRESS_URL: stack.mockUrl,
     HOME: home,
@@ -69,16 +71,16 @@ function expectProtocol(r: RunResult): void {
   expect(messagesRequests(stack).some((q) => q.headers["x-api-key"] === RUN_TOKEN)).toBe(true);
 }
 
-describe("probe mode", () => {
+describe.each(BACKENDS)("probe mode, backend %s", (backend) => {
   it("clean run: every surface scanned, no hit, done, exit 0", async () => {
-    const { work, env } = setup();
+    const { work, env } = setup(backend);
     const r = await runRunner(env, work);
     expectProtocol(r);
     expect(probeLines(r, "probe_hit")).toEqual([]);
   });
 
   it("planted string in env and in files: hits give location only, never the value", async () => {
-    const { work, home, env } = setup();
+    const { work, home, env } = setup(backend);
     const inEnv = planted();
     const inCwd = planted();
     const inHome = planted();

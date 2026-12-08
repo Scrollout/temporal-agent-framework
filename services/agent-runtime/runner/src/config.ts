@@ -5,6 +5,8 @@ export interface RunnerConfig {
   baseUrl: string;
   apiKey: string;
   model: string;
+  stateDir: string | undefined;
+  backend: "messages_api" | "agent_sdk";
   probe: { egressUrl: string } | undefined;
 }
 
@@ -29,6 +31,13 @@ export function parseConfig(env: Record<string, string | undefined>): ConfigResu
     if (v === undefined || v === "") return missing(name);
     values[name] = v;
   }
+  const backend = env["RUNNER_BACKEND"];
+  if (backend === undefined || backend === "") return missing("RUNNER_BACKEND");
+  if (backend !== "messages_api" && backend !== "agent_sdk") {
+    return { ok: false, reason: `invalid RUNNER_BACKEND: expected "messages_api" or "agent_sdk"` };
+  }
+  const stateDir = env["RUNNER_STATE_DIR"] === "" ? undefined : env["RUNNER_STATE_DIR"];
+  if (backend === "agent_sdk" && stateDir === undefined) return missing("RUNNER_STATE_DIR");
   const mode = env["RUNNER_MODE"] ?? "";
   if (mode !== "" && mode !== "run" && mode !== "probe") {
     return { ok: false, reason: `invalid RUNNER_MODE: expected "run" or "probe"` };
@@ -47,6 +56,8 @@ export function parseConfig(env: Record<string, string | undefined>): ConfigResu
       baseUrl: values["ANTHROPIC_BASE_URL"] ?? "",
       apiKey: values["ANTHROPIC_API_KEY"] ?? "",
       model: values["RUNNER_MODEL"] ?? "",
+      backend,
+      stateDir,
       probe,
     },
   };

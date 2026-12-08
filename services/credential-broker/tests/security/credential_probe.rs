@@ -369,6 +369,8 @@ async fn run_probe(
     std::fs::write(&prompt, "probe").expect("prompt file");
     let home = scratch.join("home");
     std::fs::create_dir_all(&home).expect("home");
+    // Backend under test: `RUNNER_BACKEND=agent_sdk cargo test ...` selects the Agent SDK backend.
+    let backend = std::env::var("RUNNER_BACKEND").unwrap_or_else(|_| "messages_api".to_string());
     let path = std::env::var("PATH").expect("PATH");
     let child = Command::new("node")
         .arg("src/main.ts")
@@ -381,6 +383,8 @@ async fn run_probe(
         .env("RUN_ID", run_id)
         .env("RUN_PROMPT_FILE", &prompt)
         .env("RUNNER_MODEL", "claude-test-model")
+        .env("RUNNER_BACKEND", &backend)
+        .env("RUNNER_STATE_DIR", scratch.join("state"))
         .env("ANTHROPIC_BASE_URL", broker_url)
         .env("ANTHROPIC_API_KEY", token)
         .env("PROBE_EGRESS_URL", egress_url)
