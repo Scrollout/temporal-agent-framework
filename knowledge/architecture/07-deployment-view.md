@@ -29,7 +29,7 @@ passed test.[^constitution]
 | Element | dev | test | prod |
 | --- | --- | --- | --- |
 | Host | Developer machine | k3s-ci (Hyper-V VM) | k3s-apps (Hyper-V VM) |
-| Orchestrator | k3d (k3s in Docker) | k3s | k3s |
+| Orchestrator | k3s in a dedicated WSL2 distro | k3s | k3s |
 | Deployment | Local | ArgoCD (from k3s-apps) | ArgoCD |
 | Temporal Service | Full Temporal service in containers on the developer machine | Temporal service | Temporal service |
 | Temporal backing services | PostgreSQL (persistence and visibility), in containers | PostgreSQL | PostgreSQL |

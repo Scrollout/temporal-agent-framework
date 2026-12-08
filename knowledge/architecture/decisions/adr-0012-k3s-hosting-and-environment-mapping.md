@@ -1,10 +1,10 @@
 ---
 type: Architecture Decision
 title: "ADR-0012: k3s hosting and environment mapping"
-description: "test runs on the k3s-ci cluster, prod on the k3s-apps cluster, dev on k3d; ArgoCD deploys test and prod; agent sandboxes use Kata runtime classes."
+description: "test runs on the k3s-ci cluster, prod on the k3s-apps cluster, dev on k3s in a dedicated WSL2 distro; ArgoCD deploys test and prod; agent sandboxes use Kata runtime classes."
 tags: [adr, k3s, kata-containers, environments, deployment]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-08T17:07:45Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-08T21:30:00Z" }
 sources:
   - id: owner-decisions
     resource: "decisions stated by the project owner in the Claude Code session of 2026-12-08, after the first documentation commit (not stored in the repository)"
@@ -25,9 +25,12 @@ sources:
   - id: kata-install
     resource: "kata-deploy install and test-pod run on contexts k3s-ci and k3s-apps on 2026-12-08"
     title: "Kata install and test, 2026-12-08"
+  - id: kata-dev-test
+    resource: "repository file specs/001-tracer-bullet/research.md, R6 result of task T009 (k3d runs 1-2, WSL2 distro run 3), 2026-12-08 (outside the bundle)"
+    title: "Kata in dev: T009 results, 2026-12-08"
 ---
 
-test runs on the k3s-ci cluster, prod on the k3s-apps cluster, dev on k3d; ArgoCD deploys test and
+test runs on the k3s-ci cluster, prod on the k3s-apps cluster, dev on k3s in a dedicated WSL2 distro; ArgoCD deploys test and
 prod; agent sandboxes use Kata runtime classes.
 
 ## Context
@@ -50,7 +53,7 @@ Credentials, execution history, and data must not cross environments.[^constitut
 
 | Environment | Platform |
 | --- | --- |
-| dev | k3d (k3s in Docker) on the developer machine |
+| dev | k3s v1.36.5 in a dedicated WSL2 distro (`k3s-dev`) on the developer machine |
 | test | k3s-ci cluster |
 | prod | k3s-apps cluster |
 
@@ -71,8 +74,12 @@ The project owner confirmed this mapping.[^owner-decisions]
 * kata-deploy is installed with the Helm value `k8sDistribution: k3s`.[^kata-helm] It creates
   runtime classes such as `kata-qemu-runtime-rs`, `kata-qemu`, `kata-clh-runtime-rs`, and
   `kata-clh`.[^kata-runtimeclasses] The class for agent sandboxes is not chosen yet.
-* Kata inside k3d on a developer machine is not verified. If it does not work: dev runs agent
-  sandboxes in k3s in a local virtual machine.
+* Kata inside k3d does not work: kata-deploy needs systemd on the node, and a k3d node has
+  none.[^kata-dev-test]
+* Kata on k3s in a dedicated WSL2 distro works: a `kata-qemu-runtime-rs` test pod ran guest
+  kernel 6.18.62 and was running 9 s after create.[^kata-dev-test] The project owner chose this
+  for dev; the distro is started by hand before dev work.[^owner-decisions] Fallback: k3s in a
+  Hyper-V virtual machine.
 * Each node has 8 CPU and about 15 GiB memory for Temporal, PostgreSQL, framework services, and
   agent microVMs.[^cluster-inspection] The budget evals set how many agents fit.
 * ArgoCD must register k3s-ci as a second cluster. This is not done yet.
@@ -83,3 +90,4 @@ The project owner confirmed this mapping.[^owner-decisions]
 [^kata-runtimeclasses]: Kata Containers: kata-deploy runtime classes
 [^constitution]: Project constitution v3.0.0
 [^kata-install]: Kata install and test, 2026-12-08
+[^kata-dev-test]: Kata in dev: T009 results, 2026-12-08
