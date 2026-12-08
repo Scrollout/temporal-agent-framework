@@ -20,18 +20,28 @@ Check: `../base/check-pins.sh`.
 - Storage: PostgreSQL PVC 10Gi, `local-path`. Resources are initial values: budgets come from evals (R13).
 - Retention and the Temporal namespace: created by hand (below), not by ArgoCD.
 
-## Register k3s-ci in ArgoCD **[unverified]**
+## Register k3s-ci in ArgoCD **[verified 2026-12-08]**
 
-ArgoCD runs on k3s-apps and must manage k3s-ci as a second cluster. Not done yet. Steps:
+ArgoCD runs on k3s-apps and manages k3s-ci as a second cluster. Use a declarative cluster Secret
+(no `argocd` CLI login needed). Run once; the commands are safe to run again.
 
-```bash
-# kubeconfig/context names k3s-apps and k3s-ci are from the owner setup
-argocd login <argocd-host> --grpc-web
-argocd cluster add k3s-ci --name k3s-ci --kubeconfig <file-with-k3s-ci-context>
-argocd cluster list     # k3s-ci is listed; NAME is the value for DEST_CLUSTER_NAME
-```
+1. Check that k3s-apps reaches the k3s-ci API: a pod in k3s-apps runs
+   `curl -sk https://<k3s-ci-api>:6443/version` → `401` (reachable, not authenticated).
+2. On k3s-ci: create ServiceAccount `kube-system/argocd-manager`, bind it to `cluster-admin`
+   (same as `argocd cluster add`), and create its token Secret `kube-system/argocd-manager-token`
+   (type `kubernetes.io/service-account-token`).
+3. On k3s-apps: create Secret `argocd/cluster-k3s-ci`, label
+   `argocd.argoproj.io/secret-type=cluster`, with keys:
+   - `name`: `k3s-ci` (the value for `DEST_CLUSTER_NAME`)
+   - `server`: `https://<k3s-ci-api>:6443` (from the k3s-ci kubeconfig)
+   - `config`: `{"bearerToken":"<token>","tlsClientConfig":{"insecure":false,"caData":"<CA from the k3s-ci kubeconfig>"}}`
+   Create it with `kubectl create secret generic --dry-run=client -o yaml | kubectl apply -f -`.
+   Never write the token to a file or to git.
+4. Verify: `kubectl -n argocd exec argocd-application-controller-0 -- argocd admin cluster stats`
+   lists the k3s-ci server. ArgoCD connects when the first Application targets it.
 
-The k3s-ci API server address MUST be reachable from k3s-apps (check the Hyper-V network). If it is not: fix the network first.
+To remove: delete `argocd/cluster-k3s-ci` on k3s-apps, and the ServiceAccount, binding, and
+token Secret on k3s-ci.
 
 ## Steps
 
@@ -45,7 +55,7 @@ The k3s-ci API server address MUST be reachable from k3s-apps (check the Hyper-V
 2. Set the repository values. `git remote -v` shows no remote yet: use the URL ArgoCD can read.
 
    ```bash
-   export REPO_URL=<git-url>          # placeholder: no remote is configured yet
+   export REPO_URL=git@github.com:Scrollout/temporal-agent-framework.git   # SSH: ArgoCD reads it with the deploy key
    export TARGET_REVISION=main        # branch, tag, or commit
    export DEST_CLUSTER_NAME=k3s-ci   # the NAME from `argocd cluster list`
    export KUBECONFIG=<k3s-apps-kubeconfig>
@@ -69,3 +79,13 @@ Rollback: delete the Application (`kubectl -n argocd delete application platform
 - k3s-ci registration in ArgoCD (above) not done.
 - Repository URL and `TARGET_REVISION`.
 - Run-time validation of the Application (multi-source + `ServerSideApply`) on the real ArgoCD version.
+
+## Repository access for ArgoCD **[verified 2026-12-08]**
+
+ArgoCD reads the private repository over SSH with a read-only deploy key.
+
+- GitHub: deploy key `argocd-k3s-apps (read-only)` on the repository.
+- k3s-apps: Secret `argocd/repo-temporal-agent-framework`, label
+  `argocd.argoproj.io/secret-type=repository`, keys `type=git`, `url=<ssh-url>`, `sshPrivateKey`.
+- The private key exists only in that Secret. To rotate: create a new key pair, add the public key
+  as a read-only deploy key, replace the Secret, then delete the old deploy key.

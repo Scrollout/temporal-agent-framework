@@ -32,7 +32,7 @@ Check: `../base/check-pins.sh`.
 2. Set the repository values. `git remote -v` shows no remote yet: use the URL ArgoCD can read.
 
    ```bash
-   export REPO_URL=<git-url>          # placeholder: no remote is configured yet
+   export REPO_URL=git@github.com:Scrollout/temporal-agent-framework.git   # SSH: ArgoCD reads it with the deploy key
    export TARGET_REVISION=main        # branch, tag, or commit
    # destination is https://kubernetes.default.svc (no variable)
    export KUBECONFIG=<k3s-apps-kubeconfig>
