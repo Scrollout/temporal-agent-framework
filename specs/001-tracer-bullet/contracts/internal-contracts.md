@@ -12,9 +12,8 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
 - **Query** `state`: returns `{ state, failureReason? }`.
 - **Result**: `{ state, failureReason? }`.
 - **Activities** (all idempotent, keyed by `runId`):
-  - `issueRunToken(runId)` → `{ token }` — calls the broker; the token goes only into the pod
-    spec through a per-run Secret, never into workflow history (the activity returns a Secret
-    name, not the token).
+  - `issueRunToken(runId)` → `{ secretName }` — calls the broker and writes the token into a
+    per-run Kubernetes Secret; the token never enters workflow history.
   - `executeInSandbox(runId, prompt, secretName)` — creates the pod (name `run-<runId>`),
     follows its log stream, forwards events to control-api, heartbeats `lastSeq`. On retry it
     reattaches to the same pod. On cancel it deletes the pod.
