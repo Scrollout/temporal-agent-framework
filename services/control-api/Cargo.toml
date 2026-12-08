@@ -14,3 +14,12 @@ path = "cmd/control-api/main.rs"
 
 [dependencies]
 telemetry = { git = "https://github.com/Scrollout/temporal-agent-framework.git", tag = "telemetry-v0.1.0" }
+
+[dev-dependencies]
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "migrate"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
+uuid = { version = "1", default-features = false, features = ["std", "v7"] }
+
+[[test]]
+name = "access_control"
+path = "tests/integration/access_control.rs"
