@@ -4,7 +4,7 @@ title: "ADR-0011: PostgreSQL backing services and pinned versions for Temporal"
 description: "Temporal uses PostgreSQL for persistence and visibility in all environments, with exact versions pinned in one configuration file."
 tags: [adr, temporal, postgresql, environments, twelve-factor]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-08T16:44:55Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-08T16:52:29Z" }
 sources:
   - id: owner-decisions
     resource: "decisions stated by the project owner in the Claude Code session of 2026-12-08, after the first documentation commit (not stored in the repository)"
@@ -23,6 +23,10 @@ sources:
   - id: opensearch-license
     resource: "https://github.com/opensearch-project/OpenSearch/blob/main/LICENSE.txt"
     title: "OpenSearch license (Apache-2.0)"
+  - id: temporal-release
+    resource: "https://github.com/temporalio/temporal/releases/tag/v1.32.3"
+    title: "Temporal Server v1.32.3 release"
+    last_modified: "2026-12-07T22:36:35Z"
 ---
 
 Temporal uses PostgreSQL for persistence and visibility in all environments, with exact versions
@@ -63,6 +67,23 @@ The project owner approved these options.[^owner-decisions]
   production.[^temporal-persistence] Elasticsearch and OpenSearch are both JVM search
   engines; neither is chosen for a lower footprint.
 
+## Pinned Versions
+
+| Component | Pinned version | Reason |
+| --- | --- | --- |
+| Temporal Server | v1.32.3 | Latest stable release on 2026-12-08.[^temporal-release] It is above v1.20 (advanced visibility on PostgreSQL) and v1.30.1 (OpenSearch fallback).[^temporal-visibility] |
+| PostgreSQL | 16.6 | Highest PostgreSQL version that Temporal lists as tested.[^temporal-persistence] |
+
+The project owner asked to set these values.[^owner-decisions]
+
+Notes:
+
+* v1.32 is the final Temporal release with the deprecated Worker Versioning APIs; removal is
+  planned for v1.33. Code uses only the current Worker Deployment APIs.[^temporal-release]
+* PostgreSQL 16.6 is an older patch release of PostgreSQL 16. A later 16.x patch is not on the
+  Temporal tested list. A move to a later patch is a pin change that flows dev → test → prod.
+* The configuration file that holds the pins does not exist yet. A spec creates it.
+
 ## Planned Fallback
 
 * **Trigger:** the budget evals show that PostgreSQL visibility fails its budget at prod volume.
@@ -72,10 +93,11 @@ The project owner approved these options.[^owner-decisions]
 * **Record:** a new ADR supersedes this one when the trigger occurs.
 
 The project owner approved this fallback.[^owner-decisions]
-* The pin values are not chosen yet. A spec sets them.
+* The pin values are in [Pinned versions](#pinned-versions).
 
 [^owner-decisions]: Owner decisions (session notes)
 [^temporal-persistence]: Temporal docs: Persistence
 [^temporal-visibility]: Temporal docs: Self-hosted Visibility
 [^twelve-factor-x]: The Twelve-Factor App: X. Dev/prod parity
 [^opensearch-license]: OpenSearch license (Apache-2.0)
+[^temporal-release]: Temporal Server v1.32.3 release

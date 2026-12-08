@@ -3,8 +3,7 @@ type: Architecture Decision
 title: "ADR-0009: Repository layout and naming"
 description: "A monorepo of vertical slices under services/, with shared technical code in libs/ and API clients in apps/."
 tags: [adr, repository, naming, modularity]
-status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-08T16:34:42Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-08T16:48:46Z" }
 sources:
   - id: constitution-extract
     resource: "repository file specs/_backlog/constitution-extract.md at commit 073a38a (outside the bundle; not in force)"
@@ -13,6 +12,9 @@ sources:
     resource: "repository file .specify/memory/constitution.md at commit 073a38a (outside the bundle)"
     title: "Project constitution v3.0.0"
     last_modified: "2026-12-08T16:17:54Z"
+  - id: owner-decisions
+    resource: "decisions stated by the project owner in the Claude Code session of 2026-12-08, after the first documentation commit (not stored in the repository)"
+    title: "Owner decisions (session notes)"
 ---
 
 A monorepo of vertical slices under services/, with shared technical code in libs/ and API clients
@@ -25,8 +27,8 @@ The system is a set of vertical slices that can each move to their own repositor
 
 ## Decision
 
-The layout and naming below come from the extracted constitution detail. They are a draft, not in
-force, until the owner confirms them.[^constitution-extract]
+The layout and naming below come from the extracted constitution detail.[^constitution-extract]
+The project owner approved them.[^owner-decisions]
 
 ```text
 /
@@ -69,3 +71,4 @@ force, until the owner confirms them.[^constitution-extract]
 
 [^constitution-extract]: Extracted constitution detail (draft v2.1.0, not in force)
 [^constitution]: Project constitution v3.0.0
+[^owner-decisions]: Owner decisions (session notes)

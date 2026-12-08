@@ -4,7 +4,7 @@ title: "11. Risks and Technical Debts"
 description: "arc42 section 11: identified technical risks and technical debts, ordered by priority."
 tags: [arc42, architecture, arc42-section-11]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-08T16:46:01Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-08T16:52:29Z" }
 sources:
   - id: arc42-section-11
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/11_technical_risks.adoc
@@ -38,7 +38,7 @@ A list of identified technical risks or technical debts, ordered by priority.[^a
 | Priority | Risk or debt | Detail |
 | --- | --- | --- |
 | 1 | Provider terms for subscription credentials | Anthropic states that, unless previously approved, third-party developers may not offer claude.ai login or rate limits for their products, including agents built on the Claude Agent SDK.[^agent-sdk-overview] The constitution limits subscription credentials to the developer's own use in dev.[^constitution] If the framework is offered to other users with subscription credentials: the restriction applies. |
-| 2 | Dev environment parity | Twelve-Factor factor X asks for the same type and version of backing services in all environments.[^twelve-factor-x] Mitigated by [ADR-0010](decisions/adr-0010-local-temporal-in-containers.md): each developer runs a full Temporal service in containers.[^owner-decisions] [ADR-0011](decisions/adr-0011-postgresql-and-pinned-versions.md) sets PostgreSQL and exact version pins in one configuration file for all environments.[^owner-decisions] Open: the pin values are not chosen yet. |
+| 2 | Dev environment parity | Twelve-Factor factor X asks for the same type and version of backing services in all environments.[^twelve-factor-x] Mitigated by [ADR-0010](decisions/adr-0010-local-temporal-in-containers.md): each developer runs a full Temporal service in containers.[^owner-decisions] [ADR-0011](decisions/adr-0011-postgresql-and-pinned-versions.md) sets PostgreSQL and exact version pins in one configuration file for all environments.[^owner-decisions] Pins: Temporal Server v1.32.3, PostgreSQL 16.6. Open: the configuration file that holds the pins does not exist yet. |
 | 3 | Unspecified implementation detail | Implementation rules moved out of the constitution are not in force until specs cover them.[^constitution-extract] |
 | 4 | Visibility volume in prod | Temporal recommends Elasticsearch or OpenSearch as the visibility store for high-volume production.[^temporal-persistence] Mitigated by the planned fallback in [ADR-0011](decisions/adr-0011-postgresql-and-pinned-versions.md): OpenSearch, triggered by the budget evals.[^owner-decisions] |
 

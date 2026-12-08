@@ -28,6 +28,7 @@ Important, expensive, large-scale, or risky architecture decisions, including th
 | [ADR-0009](decisions/adr-0009-repository-layout-and-naming.md) | Repository layout and naming. |
 | [ADR-0010](decisions/adr-0010-local-temporal-in-containers.md) | Local full Temporal per developer in containers. |
 | [ADR-0011](decisions/adr-0011-postgresql-and-pinned-versions.md) | PostgreSQL backing services and pinned versions for Temporal. |
+| [ADR-0012](decisions/adr-0012-k3s-hosting-and-environment-mapping.md) | k3s hosting and environment mapping. |
 
 [^arc42-section-9]: arc42 template (EN), section 9: Architecture Decisions
 

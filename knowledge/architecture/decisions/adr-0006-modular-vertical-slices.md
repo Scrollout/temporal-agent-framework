@@ -32,7 +32,7 @@ not share private code, data stores, or execution queues.[^constitution]
 
 * A slice can move to its own repository without code changes.[^constitution]
 * The repository layout and naming are in
-  [ADR-0009](adr-0009-repository-layout-and-naming.md) (draft).
+  [ADR-0009](adr-0009-repository-layout-and-naming.md).
 
 [^owner-requirements]: Owner requirements (session notes)
 [^constitution]: Project constitution v3.0.0

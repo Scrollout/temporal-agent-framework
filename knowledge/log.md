@@ -1,6 +1,11 @@
 # Directory Update Log
 
 ## 2026-12-08
+* **Update**: Recorded the Kata install and test on both clusters in [ADR-0012](architecture/decisions/adr-0012-k3s-hosting-and-environment-mapping.md).
+* **Creation**: Added draft [ADR-0012](architecture/decisions/adr-0012-k3s-hosting-and-environment-mapping.md) (k3s hosting and environment mapping); updated [7](architecture/07-deployment-view.md).
+* **Update**: Pinned Temporal Server v1.32.3 and PostgreSQL 16.6 in [ADR-0011](architecture/decisions/adr-0011-postgresql-and-pinned-versions.md); updated [7](architecture/07-deployment-view.md) and [11](architecture/11-risks-and-technical-debt.md).
+* **Update**: Filled [7. Deployment View](architecture/07-deployment-view.md) from the constitution and ADR-0002, ADR-0004, ADR-0009, ADR-0010, and ADR-0011.
+* **Update**: The project owner approved [ADR-0009](architecture/decisions/adr-0009-repository-layout-and-naming.md); removed its draft status.
 * **Update**: Added risk 4 (visibility volume in prod) to [11](architecture/11-risks-and-technical-debt.md).
 * **Update**: Added OpenSearch as the planned visibility fallback to [ADR-0011](architecture/decisions/adr-0011-postgresql-and-pinned-versions.md).
 * **Creation**: Added draft [ADR-0011](architecture/decisions/adr-0011-postgresql-and-pinned-versions.md) (PostgreSQL and pinned versions for Temporal); updated [ADR-0010](architecture/decisions/adr-0010-local-temporal-in-containers.md) and risk 2 in [11](architecture/11-risks-and-technical-debt.md).
