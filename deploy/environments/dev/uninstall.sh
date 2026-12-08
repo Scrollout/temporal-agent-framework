@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 . ./versions.env
 NS="$PLATFORM_NAMESPACE"
 helm uninstall temporal -n "$NS" 2>/dev/null || true
-kubectl -n "$NS" delete statefulset/postgres service/postgres configmap/postgres-init --ignore-not-found
+kubectl -n "$NS" delete -k . --ignore-not-found
 if [ "${DELETE_DATA:-0}" = 1 ]; then
   kubectl delete ns "$NS" --ignore-not-found
 fi

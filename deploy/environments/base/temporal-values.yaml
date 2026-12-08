@@ -1,0 +1,51 @@
+# Common values for the official Temporal Helm chart, all environments.
+# Layer an environment file on top (helm -f base -f env): it sets numHistoryShards and resources.
+# Credentials come from Secret `postgres-credentials` (keys temporal, temporal_visibility).
+server:
+  replicaCount: 1
+  metrics:
+    annotations: {enabled: false}
+  config:
+    logLevel: "info"
+    # numHistoryShards is set per environment. It cannot change after first install.
+    persistence:
+      defaultStore: default
+      visibilityStore: visibility
+      datastores:
+        default:
+          sql:
+            pluginName: postgres12
+            driverName: postgres12
+            databaseName: temporal
+            connectAddr: postgres.platform.svc.cluster.local:5432
+            connectProtocol: tcp
+            user: temporal
+            existingSecret: postgres-credentials
+            secretKey: temporal
+            createDatabase: false
+            manageSchema: true
+            maxConns: 10
+            maxIdleConns: 5
+        visibility:
+          sql:
+            pluginName: postgres12
+            driverName: postgres12
+            databaseName: temporal_visibility
+            connectAddr: postgres.platform.svc.cluster.local:5432
+            connectProtocol: tcp
+            user: temporal_visibility
+            existingSecret: postgres-credentials
+            secretKey: temporal_visibility
+            createDatabase: false
+            manageSchema: true
+            maxConns: 5
+            maxIdleConns: 2
+    # The install step creates the Temporal namespace (install.sh in dev; one manual command in test/prod, see their README).
+    namespaces:
+      create: false
+admintools:
+  enabled: true
+web:
+  enabled: true
+# No Cassandra, OpenSearch/Elasticsearch, Prometheus or Grafana in this chart version's values:
+# the chart has no sub-charts for them.

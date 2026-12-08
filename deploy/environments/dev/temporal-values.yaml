@@ -1,48 +1,8 @@
-# Values for the official Temporal Helm chart (see versions.env for the pinned version).
-# Credentials come from Secret `postgres-credentials` (keys temporal, temporal_visibility).
+# Dev overlay on base/temporal-values.yaml. Resource values are initial: budgets come from evals (R13).
 server:
-  replicaCount: 1
-  metrics:
-    annotations: {enabled: false}
   config:
-    logLevel: "info"
-    # Dev only. Cannot change after first install; prod sets its own value.
     persistence:
-      numHistoryShards: 4
-      defaultStore: default
-      visibilityStore: visibility
-      datastores:
-        default:
-          sql:
-            pluginName: postgres12
-            driverName: postgres12
-            databaseName: temporal
-            connectAddr: postgres.platform.svc.cluster.local:5432
-            connectProtocol: tcp
-            user: temporal
-            existingSecret: postgres-credentials
-            secretKey: temporal
-            createDatabase: false
-            manageSchema: true
-            maxConns: 10
-            maxIdleConns: 5
-        visibility:
-          sql:
-            pluginName: postgres12
-            driverName: postgres12
-            databaseName: temporal_visibility
-            connectAddr: postgres.platform.svc.cluster.local:5432
-            connectProtocol: tcp
-            user: temporal_visibility
-            existingSecret: postgres-credentials
-            secretKey: temporal_visibility
-            createDatabase: false
-            manageSchema: true
-            maxConns: 5
-            maxIdleConns: 2
-    # install.sh creates the Temporal namespace from TEMPORAL_NAMESPACE.
-    namespaces:
-      create: false
+      numHistoryShards: 4   # dev only; cannot change after first install
   frontend:
     resources: {requests: {cpu: 50m, memory: 192Mi}, limits: {memory: 512Mi}}
   history:
@@ -52,12 +12,8 @@ server:
   worker:
     resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 384Mi}}
 admintools:
-  enabled: true
   resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 256Mi}}
 web:
-  enabled: true
   resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 256Mi}}
 schema:
   resources: {requests: {cpu: 20m, memory: 64Mi}}
-# No Cassandra, OpenSearch/Elasticsearch, Prometheus or Grafana in this chart version's values:
-# the chart has no sub-charts for them.

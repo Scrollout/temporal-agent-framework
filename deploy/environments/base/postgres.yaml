@@ -1,6 +1,7 @@
-# PostgreSQL 16.6 for dev: one server, four databases, one role per database.
+# PostgreSQL for all environments (image tag pinned in kustomization.yaml): one server, four databases, one role per database.
+# Overlays patch storage size and resources.
 # Plain StatefulSet + official image + local-path PVC: no chart needed for one pod.
-# Passwords come from Secret `postgres-credentials` (created by install.sh, never in git).
+# Passwords come from Secret `postgres-credentials` (created by create-postgres-secret.sh, never in git).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -47,7 +48,7 @@ spec:
     spec:
       containers:
         - name: postgres
-          image: __POSTGRES_IMAGE__
+          image: postgres
           ports:
             - {name: pg, containerPort: 5432}
           env:

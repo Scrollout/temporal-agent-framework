@@ -1,0 +1,21 @@
+# test overlay on base/temporal-values.yaml. Resource values are initial: budgets come from evals (R13).
+server:
+  config:
+    persistence:
+      # Fixed after first install. 128: room to add history pods later without a data migration
+      # (shards spread over pods; more shards than pods is required). Same in test and prod so test shows prod behaviour.
+      numHistoryShards: 128
+  frontend:
+    resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 768Mi}}
+  history:
+    resources: {requests: {cpu: 200m, memory: 512Mi}, limits: {memory: 1536Mi}}
+  matching:
+    resources: {requests: {cpu: 100m, memory: 192Mi}, limits: {memory: 512Mi}}
+  worker:
+    resources: {requests: {cpu: 50m, memory: 192Mi}, limits: {memory: 512Mi}}
+admintools:
+  resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 256Mi}}
+web:
+  resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 256Mi}}
+schema:
+  resources: {requests: {cpu: 20m, memory: 64Mi}}

@@ -84,13 +84,14 @@ Reference result: pod Running 9 s after create; pod kernel `6.18.62`; WSL kernel
 
 ## Platform: PostgreSQL 16.6 + Temporal 1.32.3 **[verified]**
 
-Files: `versions.env` (all pins), `postgres.yaml`, `temporal-values.yaml`, `install.sh`, `uninstall.sh`.
+Files: `versions.env` (pins), `kustomization.yaml` (uses `../base`), `temporal-values.yaml` (on top of `../base/temporal-values.yaml`), `install.sh`, `uninstall.sh`.
+Shared with test and prod, in `../base`: `postgres.yaml`, the PostgreSQL image pin, `create-postgres-secret.sh`, common Temporal values.
 
 - PostgreSQL: one StatefulSet (`postgres:16.6`, 5 GiB local-path PVC) in namespace `platform`.
   Databases `temporal`, `temporal_visibility`, `control_api`, `credential_broker`; one role per database.
 - Temporal: official Helm chart 1.9.0 (server 1.32.3), PostgreSQL for persistence and visibility, UI on.
   No Cassandra, OpenSearch, Prometheus or Grafana. `numHistoryShards` is 4 (dev only, fixed after install).
-- Passwords: `install.sh` generates Secret `postgres-credentials` on first run. Never in git.
+- Passwords: `../base/create-postgres-secret.sh` (called by `install.sh`) generates Secret `postgres-credentials` on first run. Never in git.
 - App namespaces are not created here (later tasks).
 
 Install (idempotent; run step 3 first):
