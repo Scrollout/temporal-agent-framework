@@ -22,7 +22,9 @@
 //!   check that it is non-empty;
 //! - rejected requests return `401` and never reach the upstream;
 //! - an upstream response with status >= 500 is passed through and recorded as `upstream_error`
-//!   with its status; any other upstream response is recorded as `forwarded`.
+//!   with its status; any other upstream response is recorded as `forwarded`;
+//! - a client request body that breaks is answered `400` and recorded as `client_error` (NULL
+//!   status).
 //!
 //! SQL rule (constitution VIII): all SQL lives in `tests/contract/sql/*.sql` (and the shared
 //! create/drop files of the access tests). `run_sql` is the single place that loads SQL text.
@@ -54,6 +56,8 @@ const COUNT_TOKEN_HASH_OF: &str = include_str!("sql/count_token_hash_of.sql");
 const COUNT_TOKEN_BYTES: &str = include_str!("sql/count_token_bytes.sql");
 const EXPIRY_IN_FUTURE: &str = include_str!("sql/expiry_in_future.sql");
 const COUNT_REVOKED: &str = include_str!("sql/count_revoked.sql");
+const REVOKE_AUDIT_INSERT: &str = include_str!("sql/revoke_audit_insert.sql");
+const TOKEN_REQUEST_COUNT: &str = include_str!("sql/token_request_count.sql");
 
 const UPSTREAM_BODY: &str = r#"{"id":"msg_fixed","content":"hello"}"#;
 const STREAM_PART_1: &str = "data: one\n\n";
@@ -226,6 +230,23 @@ async fn upstream_handler(State(state): State<UpstreamState>, req: Request) -> R
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(r#"{"error":"overloaded"}"#))
             .expect("response"),
+        "/v1/break" => {
+            // First part, then a body error: the server aborts the connection. The pause lets
+            // the headers and the first part leave before the error.
+            let (tx, rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(4);
+            tokio::spawn(async move {
+                let _ = tx.send(Ok(Bytes::from(STREAM_PART_1))).await;
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                let _ = tx
+                    .send(Err(std::io::Error::other("upstream aborted")))
+                    .await;
+            });
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, "text/event-stream")
+                .body(Body::from_stream(ReceiverStream::new(rx)))
+                .expect("response")
+        }
         _ => Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, "application/json")
@@ -263,10 +284,21 @@ struct Env {
     upstream: UpstreamState,
     client: reqwest::Client,
     credential: String,
+    /// Clone of the broker pool, to close it in a test.
+    pool: PgPool,
 }
 
 impl Env {
     async fn start(kind: CredentialKind, request_limit: u32) -> Self {
+        Self::start_with(kind, request_limit, |_| {}).await
+    }
+
+    /// Like `start`; `tweak` changes the broker config before the broker starts.
+    async fn start_with(
+        kind: CredentialKind,
+        request_limit: u32,
+        tweak: impl FnOnce(&mut BrokerConfig),
+    ) -> Self {
         let db = TestDb::create().await;
         let upstream = UpstreamState::default();
         let upstream_url = serve(
@@ -276,20 +308,23 @@ impl Env {
         )
         .await;
         let credential = canary(kind);
-        let config = BrokerConfig {
+        let mut config = BrokerConfig {
             upstream_base_url: upstream_url,
             credential: credential.clone(),
             credential_kind: kind,
             token_ttl: Duration::from_secs(3600),
             request_limit,
         };
-        let broker = serve(credential_broker::app(config, db.runtime_pool().await)).await;
+        tweak(&mut config);
+        let pool = db.runtime_pool().await;
+        let broker = serve(credential_broker::app(config, pool.clone())).await;
         Self {
             db,
             broker,
             upstream,
             client: reqwest::Client::new(),
             credential,
+            pool,
         }
     }
 
@@ -432,6 +467,81 @@ async fn assert_rejected(env: &Env, resp: reqwest::Response, token: Option<&str>
         assert!(!headers.contains(secret), "{what}: secret in headers");
     }
     assert!(!body.contains("sk-ant-"), "{what}: credential-like text");
+}
+
+/// A localhost port with no listener: bind, read the port, drop the listener.
+fn closed_port_url() -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    drop(listener);
+    format!("http://127.0.0.1:{port}")
+}
+
+const BAD_GATEWAY_BODY: &str =
+    r#"{"type":"error","error":{"type":"api_error","message":"Upstream unavailable"}}"#;
+const UNAVAILABLE_BODY: &str =
+    r#"{"type":"error","error":{"type":"api_error","message":"Token check unavailable"}}"#;
+
+/// Status and fixed body; no secret in headers or body.
+async fn assert_fixed_failure(
+    env: &Env,
+    resp: reqwest::Response,
+    token: &str,
+    status: u16,
+    body: &str,
+) {
+    assert_eq!(resp.status(), status, "status");
+    let headers = format!("{:?}", resp.headers());
+    let text = resp.text().await.expect("body");
+    assert_eq!(text, body, "fixed body");
+    for secret in [env.credential.trim(), token] {
+        assert!(!text.contains(secret), "secret in body");
+        assert!(!headers.contains(secret), "secret in headers");
+    }
+}
+
+#[derive(Clone, Default)]
+struct LogBuf(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogBuf {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("lock").extend_from_slice(data);
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogBuf {
+    type Writer = LogBuf;
+    fn make_writer(&'a self) -> LogBuf {
+        self.clone()
+    }
+}
+
+static BROKER_LOG: OnceLock<LogBuf> = OnceLock::new();
+
+/// Installs once a global subscriber with the production redacting layer into a buffer. Tests run
+/// in parallel, so each test searches the buffer by its own run id.
+fn broker_log() -> &'static LogBuf {
+    BROKER_LOG.get_or_init(|| {
+        use tracing_subscriber::layer::SubscriberExt;
+        let buf = LogBuf::default();
+        let subscriber =
+            tracing_subscriber::registry().with(telemetry::redacting_layer(buf.clone()));
+        tracing::subscriber::set_global_default(subscriber)
+            .expect("global tracing subscriber already set");
+        buf
+    })
+}
+
+fn log_lines(run_id: &str) -> Vec<String> {
+    let text = String::from_utf8_lossy(&broker_log().0.lock().expect("lock")).into_owned();
+    text.lines()
+        .filter(|l| l.contains(run_id))
+        .map(String::from)
+        .collect()
 }
 
 const BOTH: [CredentialKind; 2] = [CredentialKind::ApiKey, CredentialKind::SubscriptionToken];
@@ -695,5 +805,166 @@ async fn one_audit_record_per_request() {
             (None, "rejected_token".to_string()),
         ]
     );
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn unreachable_upstream_gives_502_and_is_recorded() {
+    let env = Env::start_with(CredentialKind::ApiKey, 100, |c| {
+        c.upstream_base_url = closed_port_url();
+    })
+    .await;
+    let (token, _) = env.issue("run-unreachable").await;
+    let resp = env.proxy("/v1/messages", Some(&token)).await;
+    assert_fixed_failure(&env, resp, &token, 502, BAD_GATEWAY_BODY).await;
+    assert_eq!(
+        env.audit().await,
+        vec![(None, "upstream_error".to_string())]
+    );
+    assert_eq!(env.audit_runs().await, ["run-unreachable"]);
+    let mut admin = env.admin().await;
+    assert_eq!(
+        count(&mut admin, TOKEN_REQUEST_COUNT, &["run-unreachable"]).await,
+        1,
+        "token consumed once"
+    );
+    admin.close().await.expect("close failed");
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn token_check_db_failure_gives_503_without_upstream_call() {
+    let env = Env::start(CredentialKind::ApiKey, 100).await;
+    let (token, _) = env.issue("run-db-down").await;
+    // Every query on the broker pool now fails with a database error.
+    env.pool.close().await;
+    let resp = env.proxy("/v1/messages", Some(&token)).await;
+    assert_fixed_failure(&env, resp, &token, 503, UNAVAILABLE_BODY).await;
+    assert_eq!(env.seen().len(), 0, "upstream was called");
+    assert_eq!(env.audit().await, vec![], "audit rows");
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn audit_insert_failure_still_passes_response_through() {
+    let log = broker_log();
+    let env = Env::start(CredentialKind::ApiKey, 100).await;
+    let (token, _) = env.issue("run-audit-fail").await;
+    let mut admin = env.admin().await;
+    run_sql(&mut admin, REVOKE_AUDIT_INSERT, &[])
+        .await
+        .expect("revoke failed");
+    admin.close().await.expect("close failed");
+
+    let resp = env.proxy("/v1/messages", Some(&token)).await;
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.headers()["x-upstream-marker"], "m1");
+    assert_eq!(resp.text().await.expect("body"), UPSTREAM_BODY);
+    assert_eq!(env.seen().len(), 1);
+    assert_eq!(env.audit().await, vec![], "audit rows");
+
+    let lines = log_lines("run-audit-fail");
+    let failure: Vec<&String> = lines
+        .iter()
+        .filter(|l| l.contains("ERROR") && l.contains("writing the credential use record failed"))
+        .collect();
+    assert_eq!(failure.len(), 1, "error events: {lines:?}");
+    assert!(failure[0].contains("forwarded"), "outcome in event");
+    let all = String::from_utf8_lossy(&log.0.lock().expect("lock")).into_owned();
+    for secret in [env.credential.as_str(), token.as_str()] {
+        assert!(!all.contains(secret), "secret in log");
+    }
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn invalid_credential_value_gives_502() {
+    let env = Env::start_with(CredentialKind::ApiKey, 100, |c| {
+        c.credential = format!("{}\nx-injected: 1", c.credential);
+    })
+    .await;
+    let (token, _) = env.issue("run-bad-credential").await;
+    let resp = env.proxy("/v1/messages", Some(&token)).await;
+    assert_fixed_failure(&env, resp, &token, 502, BAD_GATEWAY_BODY).await;
+    assert_eq!(env.seen().len(), 0, "upstream was called");
+    assert_eq!(
+        env.audit().await,
+        vec![(None, "upstream_error".to_string())]
+    );
+    assert_eq!(env.audit_runs().await, ["run-bad-credential"]);
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn upstream_stream_break_ends_response_with_error() {
+    let env = Env::start(CredentialKind::ApiKey, 100).await;
+    let (token, _) = env.issue("run-break").await;
+    let mut resp = env.proxy("/v1/break", Some(&token)).await;
+    assert_eq!(resp.status(), 200);
+    let first = tokio::time::timeout(Duration::from_secs(5), resp.chunk())
+        .await
+        .expect("first part not streamed")
+        .expect("chunk")
+        .expect("stream ended early");
+    assert_eq!(first, STREAM_PART_1.as_bytes());
+    // The break must show as a body error, not as a clean end.
+    let next = tokio::time::timeout(Duration::from_secs(5), resp.chunk())
+        .await
+        .expect("client hangs after the upstream break");
+    assert!(next.is_err(), "clean end after a broken upstream: {next:?}");
+    assert_eq!(
+        env.audit().await,
+        vec![(Some(200), "forwarded".to_string())]
+    );
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn client_body_abort_is_recorded_as_client_error() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let env = Env::start(CredentialKind::ApiKey, 100).await;
+    let (token, _) = env.issue("run-client-abort").await;
+    let addr = env.broker.trim_start_matches("http://").to_string();
+    let mut stream = tokio::net::TcpStream::connect(&addr)
+        .await
+        .expect("connect");
+    let head = format!(
+        "POST /v1/messages HTTP/1.1\r\nhost: {addr}\r\nx-api-key: {token}\r\n\
+         content-type: application/json\r\ntransfer-encoding: chunked\r\n\r\n\
+         5\r\nhello\r\n"
+    );
+    stream.write_all(head.as_bytes()).await.expect("write");
+    stream.flush().await.expect("flush");
+    // Close without the terminating chunk.
+    stream.shutdown().await.expect("shutdown");
+    let mut reply = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut reply))
+        .await
+        .expect("broker hangs after a broken client body");
+    drop(stream);
+
+    // The record is written after the broker saw the failure; wait briefly for it.
+    let mut audit = env.audit().await;
+    for _ in 0..50 {
+        if !audit.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        audit = env.audit().await;
+    }
+    assert_eq!(audit, vec![(None, "client_error".to_string())]);
+    assert_eq!(env.audit_runs().await, ["run-client-abort"]);
+    let mut admin = env.admin().await;
+    assert_eq!(
+        count(&mut admin, TOKEN_REQUEST_COUNT, &["run-client-abort"]).await,
+        1,
+        "token consumed once"
+    );
+    admin.close().await.expect("close failed");
+    let text = String::from_utf8_lossy(&reply);
+    assert!(!text.contains(&token) && !text.contains(&env.credential));
+    // The upstream may have seen a partial request; its handler only returns after a complete
+    // body, so it never records a complete one.
+    assert_eq!(env.seen().len(), 0, "upstream got a complete request");
     env.finish().await;
 }

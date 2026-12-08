@@ -16,12 +16,32 @@
 //!
 //! Decisions:
 //! - Redirects are not followed: a redirect must not carry the credential to another host.
-//! - A connection error to the upstream gives `502` and an `upstream_error` record without status.
-//! - If the audit insert fails after the upstream answered, the failure is logged and the response
-//!   is still passed through (the call already happened).
-//! - If the token check itself fails (database error), the answer is `503`. The upstream is not
-//!   reached.
+//! - Every failure body is fixed text. No token, credential, header value or error text is echoed.
+//! - A failure after the token check uses `upstream_error` with no status when the upstream or the
+//!   broker side fails, and `client_error` with no status when the client request body breaks.
+//! - The record is written when the upstream status is known, before the body ends. A break in the
+//!   body after that stays `forwarded` (or `upstream_error` for status >= 500): one record per
+//!   request, no second record. The break is logged at warn (run id only).
+//!
+//! Error paths:
+//!
+//! | Path                                      | Response                       | Audit record                   | Log (run id, outcome only) |
+//! |-------------------------------------------|--------------------------------|--------------------------------|----------------------------|
+//! | Token missing, unknown, expired, revoked  | 401 fixed body                 | `rejected_token`, NULL status  | info                       |
+//! | Token over its limit                      | 401 fixed body                 | `rejected_limit`, NULL status  | info                       |
+//! | Token check fails (database error)        | 503 fixed body, no upstream    | none (database unreachable)    | error                      |
+//! | Request target invalid                    | 400 fixed body, no upstream    | none                           | warn                       |
+//! | Credential not a valid header value       | 502 fixed body, no upstream    | `upstream_error`, NULL status  | error                      |
+//! | Client request body read fails            | 400 fixed body                 | `client_error`, NULL status    | warn                       |
+//! | Upstream connect error or connect timeout | 502 fixed body                 | `upstream_error`, NULL status  | warn                       |
+//! | Upstream silent before headers (timeout)  | 502 fixed body                 | `upstream_error`, NULL status  | warn                       |
+//! | Upstream status >= 500                    | passed through                 | `upstream_error`, status       | info                       |
+//! | Upstream status < 500                     | passed through                 | `forwarded`, status            | info                       |
+//! | Upstream body breaks or times out         | headers sent; connection abort | unchanged (written at headers) | warn                       |
+//! | Audit insert fails after upstream answered| passed through                 | none                           | error                      |
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::body::Body;
@@ -29,6 +49,7 @@ use axum::extract::{Request, State};
 use axum::http::header::{self, HeaderMap, HeaderName, HeaderValue};
 use axum::http::{Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
+use futures_util::StreamExt;
 use reqwest::Url;
 use sqlx::PgPool;
 
@@ -125,6 +146,30 @@ async fn record(pool: &PgPool, run_id: &str, status: Option<u16>, outcome: &str)
     }
 }
 
+/// What a failed upstream call becomes.
+#[derive(Debug, PartialEq, Eq)]
+enum Failure {
+    /// Client request body broke: `400`, record `client_error`.
+    ClientBody,
+    /// Connect error, connect timeout, or error or timeout before the headers: `502`, record
+    /// `upstream_error` without status.
+    Upstream,
+    /// Error or timeout after the headers: abort the connection, no new record.
+    MidStream,
+}
+
+/// Classifies a failure of the upstream call. Connect errors and timeouts need no flag: before
+/// the headers they are all `Upstream`.
+fn classify_failure(client_body_failed: bool, headers_sent: bool) -> Failure {
+    if headers_sent {
+        Failure::MidStream
+    } else if client_body_failed {
+        Failure::ClientBody
+    } else {
+        Failure::Upstream
+    }
+}
+
 /// Fallback handler: the model proxy.
 pub(crate) async fn handle(State(state): State<ProxyState>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
@@ -177,17 +222,34 @@ pub(crate) async fn handle(State(state): State<ProxyState>, req: Request) -> Res
         .client
         .request(parts.method.clone(), url)
         .headers(headers);
+    // Set when reading the client request body fails: the failure is the client's, not the upstream's.
+    let body_failed = Arc::new(AtomicBool::new(false));
     if has_body(&parts.method, &parts.headers) {
-        request = request.body(reqwest::Body::wrap_stream(body.into_data_stream()));
+        let flag = Arc::clone(&body_failed);
+        let stream = body.into_data_stream().inspect(move |chunk| {
+            if chunk.is_err() {
+                flag.store(true, Ordering::SeqCst);
+            }
+        });
+        request = request.body(reqwest::Body::wrap_stream(stream));
     }
 
     // 3. Send. The response streams back; the record is written once the status is known.
     let upstream = match request.send().await {
         Ok(upstream) => upstream,
         Err(_) => {
-            tracing::warn!(%run_id, outcome = "upstream_error", "upstream request failed");
-            record(&state.pool, &run_id, None, "upstream_error").await;
-            return json_response(StatusCode::BAD_GATEWAY, BAD_GATEWAY_BODY);
+            return match classify_failure(body_failed.load(Ordering::SeqCst), false) {
+                Failure::ClientBody => {
+                    tracing::warn!(%run_id, outcome = "client_error", "reading the request body failed");
+                    record(&state.pool, &run_id, None, "client_error").await;
+                    json_response(StatusCode::BAD_REQUEST, BAD_REQUEST_BODY)
+                }
+                _ => {
+                    tracing::warn!(%run_id, outcome = "upstream_error", "upstream request failed");
+                    record(&state.pool, &run_id, None, "upstream_error").await;
+                    json_response(StatusCode::BAD_GATEWAY, BAD_GATEWAY_BODY)
+                }
+            };
         }
     };
     let status = upstream.status();
@@ -200,7 +262,14 @@ pub(crate) async fn handle(State(state): State<ProxyState>, req: Request) -> Res
     record(&state.pool, &run_id, Some(status.as_u16()), outcome).await;
 
     let headers = response_headers(upstream.headers());
-    let mut response = Response::new(Body::from_stream(upstream.bytes_stream()));
+    // A stream error aborts the client connection (no clean end). The error text is dropped.
+    let stream = upstream.bytes_stream().map(move |chunk| {
+        chunk.map_err(|_| {
+            tracing::warn!(%run_id, outcome, "upstream body broke after the headers");
+            std::io::Error::other("upstream body interrupted")
+        })
+    });
+    let mut response = Response::new(Body::from_stream(stream));
     *response.status_mut() = status;
     *response.headers_mut() = headers;
     response
@@ -428,6 +497,17 @@ mod tests {
         if let Some(u) = u {
             assert_eq!(u.host_str(), Some("api.example.com"));
         }
+    }
+
+    #[test]
+    fn failure_classification() {
+        // Connect error, connect timeout, timeout or error before the headers.
+        assert_eq!(classify_failure(false, false), Failure::Upstream);
+        // Client request body broke.
+        assert_eq!(classify_failure(true, false), Failure::ClientBody);
+        // Error or read timeout after the headers: abort, no new record.
+        assert_eq!(classify_failure(false, true), Failure::MidStream);
+        assert_eq!(classify_failure(true, true), Failure::MidStream);
     }
 
     #[test]

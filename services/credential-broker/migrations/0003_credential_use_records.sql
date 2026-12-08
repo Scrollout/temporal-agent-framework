@@ -11,7 +11,8 @@ CREATE TABLE credential_use_records (
     CONSTRAINT credential_use_records_upstream_status_range
         CHECK (upstream_status IS NULL OR upstream_status BETWEEN 100 AND 599),
     CONSTRAINT credential_use_records_outcome_valid
-        CHECK (outcome IN ('forwarded', 'rejected_token', 'rejected_limit', 'upstream_error')),
+        CHECK (outcome IN ('forwarded', 'rejected_token', 'rejected_limit', 'upstream_error',
+                           'client_error')),
     -- A forwarded request always has a provider status.
     CONSTRAINT credential_use_records_forwarded_has_status
         CHECK (outcome <> 'forwarded' OR upstream_status IS NOT NULL)

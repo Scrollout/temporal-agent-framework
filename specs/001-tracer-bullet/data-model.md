@@ -60,7 +60,7 @@
 | run_id | string | |
 | at | timestamp | |
 | upstream_status | integer | HTTP status from the provider. |
-| outcome | enum | `forwarded`, `rejected_token`, `rejected_limit`, `upstream_error`. |
+| outcome | enum | `forwarded`, `rejected_token`, `rejected_limit`, `upstream_error`, `client_error` (the client request body could not be read; no status). |
 
 - No credential value and no request or response body is stored.
 
