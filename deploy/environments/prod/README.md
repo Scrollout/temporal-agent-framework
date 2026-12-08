@@ -7,7 +7,7 @@ nothing was applied there.
 
 - `kustomization.yaml`: PostgreSQL = `../base` + patches (storage, resources).
 - `temporal-values.yaml`: Temporal Helm values on top of `../base/temporal-values.yaml`.
-- `argocd-application.yaml`: ArgoCD Application `platform-prod` (3 sources: Kustomize path, Helm chart 1.9.0, values ref).
+- `argocd-application.yaml`: ArgoCD Applications `postgres-prod` (Kustomize path) and `temporal-prod` (Helm chart 1.9.0 + values ref, sync retry). Two Applications: ArgoCD runs the chart's schema hook before all other resources of the same Application.
 - `apply-application.sh`: fills the placeholders and applies the Application.
 
 Pins: PostgreSQL in `../base/kustomization.yaml`; chart version in `argocd-application.yaml` and `../dev/versions.env`.
@@ -48,7 +48,7 @@ Check: `../base/check-pins.sh`.
    kubectl --context k3s-apps -n platform exec deploy/temporal-admintools -- temporal operator cluster health   # SERVING
    ```
 
-Rollback: delete the Application (`kubectl -n argocd delete application platform-prod`). Data stays in the PVC.
+Rollback: delete the Application (`kubectl -n argocd delete application temporal-prod postgres-prod`). Data stays in the PVC.
 
 ## Open items
 

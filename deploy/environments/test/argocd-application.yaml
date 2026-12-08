@@ -1,23 +1,42 @@
-# ArgoCD Application for the test platform (PostgreSQL + Temporal) on k3s-ci.
+# ArgoCD Applications for the test platform on k3s-ci: PostgreSQL, then Temporal.
+# Two Applications, not one: the Temporal chart runs its schema Job as a Helm hook, and ArgoCD runs
+# hooks before all other resources of the same Application. In one Application the hook waits for a
+# PostgreSQL that is never created.
 # Apply to the ArgoCD cluster (k3s-apps), namespace argocd, with test/apply-application.sh.
 # Placeholders (__X__) are filled by that script from environment variables. No secrets here.
 # Pins: chart version below MUST equal TEMPORAL_CHART_VERSION in ../dev/versions.env (base/check-pins.sh).
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: platform-test
+  name: postgres-test
   namespace: argocd
 spec:
   project: default
   destination:
-    name: "__DEST_CLUSTER_NAME__"   # cluster name from `argocd cluster add`, see README
+    name: "__DEST_CLUSTER_NAME__"   # cluster name in ArgoCD, see README
+    namespace: platform
+  source:
+    repoURL: __REPO_URL__
+    targetRevision: __TARGET_REVISION__
+    path: deploy/environments/test
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: temporal-test
+  namespace: argocd
+spec:
+  project: default
+  destination:
+    name: "__DEST_CLUSTER_NAME__"   # cluster name in ArgoCD, see README
     namespace: platform
   sources:
-    # 1. PostgreSQL: Kustomize overlay from the repo.
-    - repoURL: __REPO_URL__
-      targetRevision: __TARGET_REVISION__
-      path: deploy/environments/test
-    # 2. Temporal: official Helm chart; values files come from the repo (source 3).
+    # Official Helm chart; values files come from the repo (second source).
     - repoURL: https://go.temporal.io/helm-charts
       chart: temporal
       targetRevision: 1.9.0
@@ -26,7 +45,6 @@ spec:
         valueFiles:
           - $values/deploy/environments/base/temporal-values.yaml
           - $values/deploy/environments/test/temporal-values.yaml
-    # 3. Values reference only (deploys nothing).
     - repoURL: __REPO_URL__
       targetRevision: __TARGET_REVISION__
       ref: values
@@ -35,3 +53,6 @@ spec:
     syncOptions:
       - CreateNamespace=true
       - ServerSideApply=true
+    retry:   # the schema Job fails until PostgreSQL is ready
+      limit: 10
+      backoff: {duration: 30s, factor: 2, maxDuration: 10m}
