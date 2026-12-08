@@ -68,6 +68,10 @@ jobs:
           cache-dependency-path: services/control-api/api/v1/package-lock.json
       - run: npm ci
       - run: npm run build
+      - name: Check openapi.yaml is up to date
+        run: git diff --exit-code -- openapi.yaml
+      - name: Lint openapi.yaml
+        run: npx --yes @redocly/cli@2.34.0 lint openapi.yaml
 
   image:
     # One image per deployable, built once from its own directory, tagged by digest.

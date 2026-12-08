@@ -60,6 +60,7 @@ model StartRun {
 @route("/runs")
 interface Runs {
   // FR-001, FR-002, FR-007b
+  @summary("Start a run")
   @post start(@body body: StartRun): {
     @statusCode _: 201;
     @body run: Run;
@@ -72,21 +73,25 @@ interface Runs {
   };
 
   // FR-007a: newest first
+  @summary("List runs, newest first")
   @get list(@query cursor?: string, @query limit?: int32): RunPage;
 
   // FR-007
+  @summary("Get a run")
   @get @route("/{id}") get(@path id: string): Run | {
     @statusCode _: 404;
     @body problem: Problem;
   };
 
   // FR-007: output so far, from a sequence number
+  @summary("Get run output from a sequence number")
   @get @route("/{id}/output") output(@path id: string, @query afterSeq?: int64): OutputPage;
 
   // FR-003: live stream, Server-Sent Events (text/event-stream).
   // Events: "chunk" {seq, text}; "state" {state, failureReason?}.
   // The stream starts after Last-Event-ID (= seq) if the client sends it, and ends after a
   // final "state" event.
+  @summary("Stream run events (Server-Sent Events)")
   @get @route("/{id}/events") events(
     @path id: string,
     @header("Last-Event-ID") lastEventId?: string,
@@ -96,6 +101,7 @@ interface Runs {
   };
 
   // FR-004, FR-005: idempotent
+  @summary("Stop a run")
   @post @route("/{id}/stop") stop(@path id: string): Run | {
     @statusCode _: 404;
     @body problem: Problem;
