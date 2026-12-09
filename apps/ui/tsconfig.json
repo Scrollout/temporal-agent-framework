@@ -8,5 +8,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["src", "scripts", "tests", "*.config.js"]
+  "include": ["src", "scripts", "tests", "*.config.ts"]
 }
