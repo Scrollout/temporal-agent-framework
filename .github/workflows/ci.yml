@@ -100,17 +100,23 @@ jobs:
         run: shellcheck --version && shellcheck tools/check-contracts.sh tools/checks/*.sh deploy/environments/*/*.sh
 
   typespec:
+    # One job per API directory. The control-api name `typespec` becomes `typespec (<dir>)`.
+    name: typespec (${{ matrix.api }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [services/control-api/api/v1, services/credential-broker/api/v1]
     defaults:
       run:
-        working-directory: services/control-api/api/v1
+        working-directory: ${{ matrix.api }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: services/control-api/api/v1/package-lock.json
+          cache-dependency-path: ${{ matrix.api }}/package-lock.json
       - run: npm ci
       - run: npm run build
       - name: Check openapi.yaml is up to date

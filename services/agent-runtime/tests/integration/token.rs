@@ -425,6 +425,37 @@ async fn no_token_value_in_errors_logs_or_debug_output() {
     assert!(!all.contains("rtk_"), "an rtk_ value leaked");
 }
 
+/// T096: the generated client prints the response bytes in `InvalidResponsePayload`, and on
+/// `201` those bytes hold the token. The activity error must carry a fixed text only.
+#[tokio::test]
+async fn invalid_201_payload_is_retryable_and_never_shows_the_body() {
+    let leaked = token_n(777);
+    for body in [
+        // `expiresAt` is not a date-time.
+        json!({"token": leaked, "expiresAt": "not-a-date"}),
+        // The token is too short for the contract pattern and minimum length.
+        json!({"token": format!("rtk_{}", &leaked[4..8]), "expiresAt": "2030-01-01T00:00:00Z"}),
+        // The token field is missing; the body holds the token under another name.
+        json!({"tok": leaked}),
+    ] {
+        let addr = serve(Router::new().route(
+            "/internal/v1/run-tokens",
+            post(move || {
+                let body = body.clone();
+                async move { (StatusCode::CREATED, Json(body)) }
+            }),
+        ))
+        .await;
+        let f = fixture_with("", Some(format!("http://{addr}"))).await;
+        let e = f.service.issue(RUN_ID).await.expect_err("invalid payload");
+        assert!(e.retryable, "{e}");
+        let shown = format!("{e} {e:?} {:?}", e.clone().into_activity_error());
+        assert!(!shown.contains("rtk_"), "token shown: {shown}");
+        assert!(!shown.contains(&leaked[4..]), "token shown: {shown}");
+        assert!(f.kube.lock().unwrap().secrets.is_empty());
+    }
+}
+
 #[test]
 fn config_requires_broker_url_and_namespace_and_has_no_defaults() {
     let e = TokenConfig::from_lookup(|_| None).expect_err("empty env");

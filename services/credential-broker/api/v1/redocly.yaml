@@ -1,0 +1,5 @@
+# Auth is enforced at Traefik (FR-017), not described in the contract.
+extends:
+  - minimal
+rules:
+  security-defined: off

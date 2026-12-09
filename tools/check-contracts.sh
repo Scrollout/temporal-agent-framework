@@ -36,5 +36,13 @@ check services/credential-broker/api/v1/README.md \
   '`201 { token, expiresAt }`' '`401`' 'rtk_<base64url>' '`rtk_`' 'x-api-key' \
   'CredentialUseRecord'
 
+# The agent-runtime image builds from its own directory, so it holds a copy of the broker
+# OpenAPI contract for the progenitor client (services/agent-runtime/build.rs).
+if ! cmp -s "$root/services/credential-broker/api/v1/openapi.yaml" \
+  "$root/services/agent-runtime/api/clients/credential-broker.openapi.yaml"; then
+  echo "DRIFT: services/agent-runtime/api/clients/credential-broker.openapi.yaml differs from the broker openapi.yaml; copy it again"
+  fail=1
+fi
+
 if [ "$fail" -ne 0 ]; then echo "check-contracts: FAILED"; exit 1; fi
 echo "check-contracts: OK"

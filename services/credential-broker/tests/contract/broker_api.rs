@@ -604,6 +604,144 @@ async fn revoke_is_idempotent_and_ends_the_token() {
     env.finish().await;
 }
 
+/// The token API spec, emitted from `api/v1/main.tsp` (T096).
+const OPENAPI: &str = include_str!("../../api/v1/openapi.yaml");
+
+/// Checks one real response against the spec: the operation and status code are declared, the
+/// content type matches, and the body validates against the declared schema (JSON Schema, with
+/// `format` checks). An empty response needs a declared status without content.
+fn assert_matches_spec(
+    method: &str,
+    path_template: &str,
+    resp_status: u16,
+    content_type: Option<&str>,
+    body: &str,
+) {
+    let spec: serde_json::Value = serde_yaml::from_str(OPENAPI).expect("openapi.yaml parses");
+    let declared = &spec["paths"][path_template][method]["responses"][resp_status.to_string()];
+    assert!(
+        declared.is_object(),
+        "{method} {path_template} {resp_status} is not in openapi.yaml"
+    );
+    let Some(content) = declared["content"].as_object() else {
+        assert!(body.is_empty(), "{resp_status} must have no body");
+        return;
+    };
+    let content_type = content_type.expect("content-type header");
+    let media = content_type.split(';').next().expect("media type").trim();
+    let schema = content
+        .get(media)
+        .unwrap_or_else(|| panic!("content type {media} is not declared for {resp_status}"))["schema"]
+        ["$ref"]
+        .as_str()
+        .expect("schema is a component reference");
+    let doc = serde_json::json!({ "$ref": schema, "components": spec["components"] });
+    let validator = jsonschema::options()
+        .should_validate_formats(true)
+        .build(&doc)
+        .expect("schema compiles");
+    let json: serde_json::Value = serde_json::from_str(body).expect("body is JSON");
+    if let Err(e) = validator.validate(&json) {
+        panic!("{method} {path_template} {resp_status} body breaks {schema}: {e}");
+    }
+}
+
+async fn assert_response_matches_spec(
+    resp: reqwest::Response,
+    method: &str,
+    path_template: &str,
+    expected: u16,
+) -> String {
+    assert_eq!(resp.status(), expected, "{method} {path_template} status");
+    let content_type = resp
+        .headers()
+        .get("content-type")
+        .map(|v| v.to_str().expect("content-type text").to_owned());
+    let body = resp.text().await.expect("body");
+    assert_matches_spec(
+        method,
+        path_template,
+        expected,
+        content_type.as_deref(),
+        &body,
+    );
+    body
+}
+
+#[tokio::test]
+async fn token_api_responses_match_the_openapi_spec() {
+    const ISSUE: &str = "/internal/v1/run-tokens";
+    const REVOKE: &str = "/internal/v1/run-tokens/{runId}";
+    let env = Env::start(CredentialKind::ApiKey, 100).await;
+    let url = format!("{}{ISSUE}", env.broker);
+    let post = |body: String| {
+        env.client
+            .post(&url)
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+    };
+
+    // 201: the real token body validates (pattern, minLength, date-time).
+    let resp = post(r#"{"runId":"run-spec"}"#.to_string())
+        .await
+        .expect("issue");
+    let body = assert_response_matches_spec(resp, "post", ISSUE, 201).await;
+    assert!(body.contains("rtk_"));
+
+    // 400: blank runId, over-long runId, missing field, body that is not JSON.
+    for bad in [
+        r#"{"runId":"  "}"#.to_string(),
+        format!(r#"{{"runId":"{}"}}"#, "a".repeat(257)),
+        "{}".to_string(),
+        "not json".to_string(),
+    ] {
+        let resp = post(bad).await.expect("bad issue");
+        assert_response_matches_spec(resp, "post", ISSUE, 400).await;
+    }
+
+    // 204 (also for an unknown run) and 400 on revoke.
+    let revoke_url = |id: &str| format!("{}/internal/v1/run-tokens/{id}", env.broker);
+    for id in ["run-spec", "run-spec", "run-never-issued"] {
+        let resp = env
+            .client
+            .delete(revoke_url(id))
+            .send()
+            .await
+            .expect("revoke");
+        assert_response_matches_spec(resp, "delete", REVOKE, 204).await;
+    }
+    for id in ["%20".to_string(), "a".repeat(257)] {
+        let resp = env
+            .client
+            .delete(revoke_url(&id))
+            .send()
+            .await
+            .expect("revoke");
+        assert_response_matches_spec(resp, "delete", REVOKE, 400).await;
+    }
+
+    // 500: the database is gone. No token in the body.
+    env.pool.close().await;
+    let resp = post(r#"{"runId":"run-spec-500"}"#.to_string())
+        .await
+        .expect("issue");
+    let body = assert_response_matches_spec(resp, "post", ISSUE, 500).await;
+    assert!(!body.contains("rtk_"), "token in problem body");
+    let resp = env
+        .client
+        .delete(revoke_url("run-spec"))
+        .send()
+        .await
+        .expect("revoke");
+    assert_response_matches_spec(resp, "delete", REVOKE, 500).await;
+
+    // 409 needs a race on one run: check only that the spec declares it.
+    let spec: serde_json::Value = serde_yaml::from_str(OPENAPI).expect("openapi.yaml parses");
+    assert!(spec["paths"][ISSUE]["post"]["responses"]["409"].is_object());
+    env.finish().await;
+}
+
 #[tokio::test]
 async fn proxy_rejects_missing_malformed_and_unknown_tokens() {
     let env = Env::start(CredentialKind::ApiKey, 100).await;

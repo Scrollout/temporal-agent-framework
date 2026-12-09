@@ -25,9 +25,8 @@ use k8s_openapi::api::core::v1::Secret;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use kube::api::{DeleteParams, PostParams};
 use kube::{Api, Client};
-use serde::Deserialize;
 
-use super::IssuedToken;
+use super::{IssuedToken, broker_client};
 
 /// Required: base URL of the credential-broker token API, e.g. `http://credential-broker:8080`.
 pub const ENV_BROKER_URL: &str = "AGENT_RUNTIME_BROKER_URL";
@@ -193,23 +192,16 @@ impl fmt::Debug for RunToken {
     }
 }
 
-impl<'de> Deserialize<'de> for RunToken {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        String::deserialize(d).map(Self)
-    }
-}
-
-/// Body of the broker `201` response. `expiresAt` is not used by the activity.
-#[derive(Debug, Deserialize)]
-struct IssueResponse {
-    token: RunToken,
-}
-
-/// Typed client of the broker token API. No OpenAPI document exists for it (the broker README is
-/// the contract), so this is a small reqwest client, not a generated one.
+/// Typed client of the broker token API. The HTTP calls come from the client that progenitor
+/// generates from the broker OpenAPI contract (`build.rs`, `broker_client`). This wrapper owns
+/// the timeout and maps every outcome to a `TokenError`.
+///
+/// Leak rule: the generated `Error` and response values are never formatted (`{}` or `{:?}`).
+/// `InvalidResponsePayload` prints the response bytes, and on `201` those bytes are the token.
+/// Errors are classified by variant and status code only.
 #[derive(Clone)]
 pub struct BrokerClient {
-    http: reqwest::Client,
+    api: broker_client::Client,
     base_url: String,
 }
 
@@ -226,78 +218,83 @@ fn status_is_transient(status: reqwest::StatusCode) -> bool {
     status.is_server_error() || matches!(status.as_u16(), 408 | 409 | 425 | 429)
 }
 
+/// Fixed-text error for a refused call. Only the status code is used.
+fn refused(what: &str, status: reqwest::StatusCode) -> TokenError {
+    let message = format!(
+        "credential broker refused the token {what} (HTTP {})",
+        status.as_u16()
+    );
+    if status_is_transient(status) {
+        TokenError::retryable(message)
+    } else {
+        TokenError::fatal(message)
+    }
+}
+
+/// Classifies a generated client error without formatting it (see the leak rule above).
+fn classify(e: &broker_client::Error<broker_client::ByteStream>, what: &str) -> TokenError {
+    use broker_client::Error;
+    match e {
+        // Unexpected status (also an error status that the contract does not list): the body is
+        // not read.
+        Error::UnexpectedResponse(r) => refused(what, r.status()),
+        // Status the contract lists (400, 409, 500): the body is a stream that is not read.
+        Error::ErrorResponse(r) => refused(what, r.status()),
+        Error::CommunicationError(e) | Error::ResponseBodyError(e) => {
+            // No `Display` of `e`: it can carry the URL. A fixed text is enough for the run result.
+            if e.is_timeout() {
+                TokenError::retryable("credential broker did not answer in time")
+            } else {
+                TokenError::retryable("credential broker is not reachable")
+            }
+        }
+        Error::InvalidResponsePayload(..) => {
+            TokenError::retryable("credential broker sent an invalid token response")
+        }
+        Error::InvalidRequest(_) | Error::InvalidUpgrade(_) | Error::Custom(_) => {
+            TokenError::fatal("credential broker request could not be built")
+        }
+    }
+}
+
 impl BrokerClient {
     pub fn new(base_url: &str) -> Result<Self, reqwest::Error> {
         let http = reqwest::Client::builder()
             .timeout(BROKER_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
+        let base_url = base_url.trim_end_matches('/').to_owned();
         Ok(Self {
-            http,
-            base_url: base_url.trim_end_matches('/').to_owned(),
+            api: broker_client::Client::new_with_client(&base_url, http),
+            base_url,
         })
-    }
-
-    fn transport_error(e: &reqwest::Error) -> TokenError {
-        // No `Display` of `e`: it can carry the URL. A fixed text is enough for the run result.
-        if e.is_timeout() {
-            TokenError::retryable("credential broker did not answer in time")
-        } else {
-            TokenError::retryable("credential broker is not reachable")
-        }
     }
 
     /// `POST /internal/v1/run-tokens`. `run_id` MUST be validated by the caller.
     async fn issue(&self, run_id: &str) -> Result<RunToken, TokenError> {
-        let response = self
-            .http
-            .post(format!("{}/internal/v1/run-tokens", self.base_url))
-            .json(&serde_json::json!({ "runId": run_id }))
+        let issued = self
+            .api
+            .run_tokens_issue()
+            .body_map(|b| b.run_id(run_id))
             .send()
             .await
-            .map_err(|e| Self::transport_error(&e))?;
-        let status = response.status();
-        if status == reqwest::StatusCode::CREATED {
-            return response
-                .json::<IssueResponse>()
-                .await
-                .map(|r| r.token)
-                .map_err(|_| {
-                    TokenError::retryable("credential broker sent an invalid token response")
-                });
-        }
-        let message = format!(
-            "credential broker refused the token request (HTTP {})",
-            status.as_u16()
-        );
-        Err(if status_is_transient(status) {
-            TokenError::retryable(message)
-        } else {
-            TokenError::fatal(message)
-        })
+            .map_err(|e| classify(&e, "request"))?;
+        // The generated type derives `Debug`: take the string out at once, never print the value.
+        Ok(RunToken(String::from(issued.into_inner().token)))
     }
 
     /// `DELETE /internal/v1/run-tokens/{runId}`: 204 and 404 are success.
     async fn revoke(&self, run_id: &str) -> Result<(), TokenError> {
-        let response = self
-            .http
-            .delete(format!("{}/internal/v1/run-tokens/{run_id}", self.base_url))
-            .send()
-            .await
-            .map_err(|e| Self::transport_error(&e))?;
-        let status = response.status();
-        if status.is_success() || status == reqwest::StatusCode::NOT_FOUND {
-            return Ok(());
+        match self.api.run_tokens_revoke().run_id(run_id).send().await {
+            Ok(_) => Ok(()),
+            // 404 and any other 2xx status that the contract does not list.
+            Err(broker_client::Error::UnexpectedResponse(r))
+                if r.status().is_success() || r.status() == reqwest::StatusCode::NOT_FOUND =>
+            {
+                Ok(())
+            }
+            Err(e) => Err(classify(&e, "revoke")),
         }
-        let message = format!(
-            "credential broker refused the token revoke (HTTP {})",
-            status.as_u16()
-        );
-        Err(if status_is_transient(status) {
-            TokenError::retryable(message)
-        } else {
-            TokenError::fatal(message)
-        })
     }
 }
 

@@ -6,20 +6,39 @@
 
 Related: [agent-runtime workflow and runner process](../../../agent-runtime/api/v1/README.md) (callers of both APIs; the runner sets `x-api-key`).
 
+| Contract | Callers | Network | Files |
+| --- | --- | --- | --- |
+| Token API | agent-runtime | Internal only | [`main.tsp`](main.tsp) (source) → [`openapi.yaml`](openapi.yaml) (generated) |
+| Model proxy | sandbox | Sandbox only (network policy) | This file only; not in the OpenAPI document |
+
 ## 3. Broker API
 
 ### Token API
 
 Caller: agent-runtime, internal.
 
+- Edit `main.tsp` only. Do not edit `openapi.yaml` by hand.
+- Regenerate: `npm ci && npm run build` in this directory.
+- CI fails if `openapi.yaml` differs from the generated file. CI also lints it with Redocly.
+- agent-runtime generates its client from `openapi.yaml` (progenitor). The image builds from the
+  agent-runtime directory, so it holds a copy at
+  `services/agent-runtime/api/clients/credential-broker.openapi.yaml`.
+  `tools/check-contracts.sh` fails if the copy differs.
+- The broker contract test (`tests/contract/broker_api.rs`) checks real responses against
+  `openapi.yaml`.
+
 - `POST /internal/v1/run-tokens` body `{ runId }` → `201 { token, expiresAt }`.
 - `DELETE /internal/v1/run-tokens/{runId}` → `204` (idempotent).
+- Errors (all `application/problem+json`, body `{ title, status }`, never a token, credential,
+  or SQL text): `400` invalid body or `runId` (blank, over 256 bytes), `409` concurrent issue for
+  the same run (retry), `500` token generation or database failure.
 - Run tokens: `rtk_<base64url>` (prefix `rtk_`, then `A-Za-z0-9_-`, no padding), at least 32
   characters in total; the broker mints them in this shape so telemetry can redact them.
 
 ### Model proxy
 
-Caller: sandbox only, enforced by network policy.
+Caller: sandbox only, enforced by network policy. Not modeled in `main.tsp`: it is a catch-all
+passthrough of the upstream model API, not a broker-owned API.
 
 - Any path under `/` is forwarded to the upstream base URL from configuration.
 - The sandbox sends the run token as `x-api-key`. The broker checks it (exists, not expired,

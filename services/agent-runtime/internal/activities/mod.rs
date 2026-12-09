@@ -13,6 +13,7 @@ use temporalio_sdk::{
 
 use crate::workflows::run::RunState;
 
+mod broker_client;
 pub mod token;
 
 use token::{TokenError, TokenService};

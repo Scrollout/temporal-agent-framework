@@ -48,6 +48,10 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
 - **Token API** (caller: agent-runtime, internal):
   - `POST /internal/v1/run-tokens` body `{ runId }` → `201 { token, expiresAt }`.
   - `DELETE /internal/v1/run-tokens/{runId}` → `204` (idempotent).
+  - Errors (all `application/problem+json`, body `{ title, status }`, never a token, credential,
+    or SQL text): `400` invalid body or `runId` (blank, over 256 bytes), `409` concurrent issue
+    for the same run (retry), `500` token generation or database failure.
+  - Source: `services/credential-broker/api/v1/main.tsp` (emitted `openapi.yaml`).
   - Run tokens: `rtk_<base64url>` (prefix `rtk_`, then `A-Za-z0-9_-`, no padding), at least 32
     characters in total; the broker mints them in this shape so telemetry can redact them.
 - **Model proxy** (caller: sandbox only, enforced by network policy):
