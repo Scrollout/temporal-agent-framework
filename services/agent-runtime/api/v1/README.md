@@ -29,8 +29,13 @@ Related: [ingest API](../../../control-api/api/v1/internal.md) (target of `repor
     revoke is idempotent).
   - `reportState({ runId, ownerId, state, failureReason? })` — calls the control-api ingest
     endpoint with `X-Owner-Id`.
+- **Timeouts and retries**:
+  - `executeInSandbox`: start-to-close 30 min (upper bound for one run), heartbeat timeout 30 s.
+  - `issueRunToken`, `revokeRunToken`, `reportState`: start-to-close 30 s, at most 5 attempts.
 - **Failures**: an activity failure ends the run with result `{ state: failed, failureReason }`;
   the workflow itself does not fail. `failureReason` is readable and contains no secrets.
+  If `revokeRunToken` or `reportState` still fails after its attempts, the workflow ignores it:
+  the run token expires at the broker, and the result keeps the final state.
 
 ## 2. Sandbox runner: process contract
 

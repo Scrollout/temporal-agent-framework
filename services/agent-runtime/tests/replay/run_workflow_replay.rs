@@ -27,7 +27,7 @@ use temporalio_client::WorkflowHistory;
 use temporalio_sdk::workflow_replayer::{WorkflowReplayer, WorkflowReplayerOptions};
 
 /// T038 MUST set this to `false` in the same change that commits the first histories.
-const PENDING_T038: bool = true;
+const PENDING_T038: bool = false;
 
 /// Strings that MUST NOT appear in a committed history (run token prefix, provider key prefix).
 const FORBIDDEN: [&str; 2] = ["rtk_", "sk-ant-"];

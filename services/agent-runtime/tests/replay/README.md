@@ -13,13 +13,16 @@ Run: `cargo test --test run_workflow_replay`.
 
 ## Empty directory
 
-`PENDING_T038` in the harness is `true` until T038. Zero histories pass only while it is `true`.
-T038 records the first histories and sets it to `false`. After that, zero histories fail the test.
+`PENDING_T038` is `false` since T038. Zero histories fail the test.
 
 ## Record a history
 
-1. Run the T036 integration tests with a dev server, or start `temporal server start-dev`.
-2. Run the workflow, e.g. `cargo test --test run_workflow` (mock activities) against a dev server that stays up.
-3. Export: `temporal workflow show --workflow-id run-<id> --output json > tests/replay/histories/us1-happy.json`
-4. Check the file: no `rtk_`, no `sk-ant-` (the harness checks too).
-5. Commit it with the workflow change.
+Use the T036 integration tests with the recording switch (no separate `temporal` CLI step):
+
+```bash
+RECORD_HISTORY_DIR=$PWD/tests/replay/histories AGENT_RUNTIME_TEST_TEMPORAL=<path|download> \
+  cargo test --test run_workflow
+```
+
+Each test writes `<case>.json` (`us1-happy`, `us1-provider-failure`, `us1-retries-exhausted`, `us1-issue-token-failure`) via `WorkflowHistory::to_json`.
+Record only for new cases: never overwrite a committed history. Check the files for `rtk_` and `sk-ant-` (the harness checks too).

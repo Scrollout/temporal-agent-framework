@@ -59,6 +59,7 @@ use temporalio_sdk::{
     },
 };
 
+const RECORD_DIR_VAR: &str = "RECORD_HISTORY_DIR";
 const ENV_VAR: &str = "AGENT_RUNTIME_TEST_TEMPORAL";
 const RUN_ID: &str = "run-test-1";
 const OWNER_ID: &str = "owner-test-1";
@@ -225,7 +226,7 @@ fn server_executable() -> EphemeralExe {
 }
 
 /// Start a dev server and a worker with the mock activities, run `RunWorkflow` once, and return the result.
-async fn run_workflow(calls: &Arc<Calls>) -> Finished {
+async fn run_workflow(calls: &Arc<Calls>, case: &str) -> Finished {
     let env = WorkflowEnvironment::start_local(
         LocalWorkflowEnvironmentOptions::builder()
             .server_executable(server_executable())
@@ -272,6 +273,9 @@ async fn run_workflow(calls: &Arc<Calls>) -> Finished {
             .query(RunWorkflow::state, (), WorkflowQueryOptions::default())
             .await
             .expect("query state");
+        if let Some(dir) = record_dir() {
+            write_history(&dir, case, handle.fetch_history(Default::default())).await;
+        }
         stop_worker();
         Finished { result, queried }
     };
@@ -279,6 +283,25 @@ async fn run_workflow(calls: &Arc<Calls>) -> Finished {
     worker_result.expect("worker stops cleanly");
     env.shutdown().await.expect("stop the Temporal dev server");
     finished
+}
+
+/// Recording mode for T037/T038 replay histories: if `RECORD_HISTORY_DIR` is set, write the
+/// workflow history as `<dir>/<case>.json` (Temporal JSON, the format `WorkflowHistory::from_json`
+/// reads). Procedure: tests/replay/README.md.
+fn record_dir() -> Option<std::path::PathBuf> {
+    std::env::var(RECORD_DIR_VAR).ok().map(Into::into)
+}
+
+async fn write_history(
+    dir: &std::path::Path,
+    case: &str,
+    history: temporalio_client::WorkflowHistory,
+) {
+    let json = history
+        .to_json()
+        .await
+        .expect("fetch the workflow history as JSON");
+    std::fs::write(dir.join(format!("{case}.json")), json).expect("write the history file");
 }
 
 fn assert_before(calls: &Calls, first: &str, second: &str) {
@@ -333,7 +356,7 @@ fn assert_readable(reason: &str) {
 #[tokio::test(flavor = "multi_thread")]
 async fn happy_path_completes_and_revokes_the_token() {
     let calls = Calls::new(false, Execute::Succeed);
-    let finished = run_workflow(&calls).await;
+    let finished = run_workflow(&calls, "us1-happy").await;
 
     assert_eq!(assert_final(&calls, &finished, RunState::Completed), None);
     assert_eq!(calls.count("issueRunToken"), 1);
@@ -357,7 +380,7 @@ async fn happy_path_completes_and_revokes_the_token() {
 #[tokio::test(flavor = "multi_thread")]
 async fn provider_failure_ends_failed_and_still_revokes() {
     let calls = Calls::new(false, Execute::ProviderError);
-    let finished = run_workflow(&calls).await;
+    let finished = run_workflow(&calls, "us1-provider-failure").await;
 
     let reason = assert_final(&calls, &finished, RunState::Failed).expect("failure reason");
     assert_readable(&reason);
@@ -377,7 +400,7 @@ async fn provider_failure_ends_failed_and_still_revokes() {
 #[tokio::test(flavor = "multi_thread")]
 async fn exhausted_retries_end_failed_and_still_revoke() {
     let calls = Calls::new(false, Execute::AlwaysRetryable);
-    let finished = run_workflow(&calls).await;
+    let finished = run_workflow(&calls, "us1-retries-exhausted").await;
 
     let reason = assert_final(&calls, &finished, RunState::Failed).expect("failure reason");
     assert_readable(&reason);
@@ -393,7 +416,7 @@ async fn exhausted_retries_end_failed_and_still_revoke() {
 #[tokio::test(flavor = "multi_thread")]
 async fn issue_token_failure_ends_failed_without_running_the_sandbox() {
     let calls = Calls::new(true, Execute::Succeed);
-    let finished = run_workflow(&calls).await;
+    let finished = run_workflow(&calls, "us1-issue-token-failure").await;
 
     let reason = assert_final(&calls, &finished, RunState::Failed).expect("failure reason");
     assert_readable(&reason);
