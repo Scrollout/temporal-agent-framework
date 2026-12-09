@@ -1,6 +1,7 @@
 # Directory Update Log
 
 ## 2026-12-09
+* **Creation**: Added draft [ADR-0016](architecture/decisions/adr-0016-verus-formal-verification.md) (Verus for formal verification of security-critical Rust logic) from Verus documentation and release `0.2026.12.06.d8ac11a`; updated [8](architecture/08-crosscutting-concepts.md), [9](architecture/09-architecture-decisions.md), and [12](architecture/12-glossary.md).
 * **Creation**: Added draft [ADR-0013](architecture/decisions/adr-0013-telemetry-export-and-collector.md) (telemetry export and OpenTelemetry Collector), [ADR-0014](architecture/decisions/adr-0014-prompt-delivery-as-env-var.md) (prompt delivery as `RUN_PROMPT`), and [ADR-0015](architecture/decisions/adr-0015-runner-backends-per-environment.md) (runner backends) from research R3, R4, R14, and R15; updated [9](architecture/09-architecture-decisions.md).
 * **Update**: Added the telemetry export and collector summary to Observability in [8](architecture/08-crosscutting-concepts.md).
 

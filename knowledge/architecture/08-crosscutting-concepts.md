@@ -4,7 +4,7 @@ title: "8. Cross-cutting Concepts"
 description: "arc42 section 8: practices, patterns, regulations, and solution ideas that apply across multiple building blocks."
 tags: [arc42, architecture, arc42-section-08]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-09T09:15:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-09T12:00:00Z" }
 sources:
   - id: arc42-section-8
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/08_concepts.adoc
@@ -19,6 +19,9 @@ sources:
   - id: adr-0013
     resource: /architecture/decisions/adr-0013-telemetry-export-and-collector.md
     title: "ADR-0013: Telemetry export and OpenTelemetry Collector"
+  - id: adr-0016
+    resource: /architecture/decisions/adr-0016-verus-formal-verification.md
+    title: "ADR-0016: Verus for formal verification of security-critical Rust logic"
 ---
 
 This section describes crosscutting concepts: practices, patterns, regulations, or solution ideas. Such concepts are often related to multiple building blocks.[^arc42-section-8]
@@ -63,6 +66,16 @@ Detail: [ADR-0013](decisions/adr-0013-telemetry-export-and-collector.md).
 Tests are written before the implementation and fail first. Tests do not depend on live model
 calls by default.[^constitution]
 
+## Formal Verification
+
+* Pure, synchronous Rust functions on a security boundary are verified with Verus, e.g. run-token
+  format, `run_id` validation, and log redaction.[^adr-0016]
+* Async, I/O, and framework code is not verified; tests cover it.[^adr-0016]
+* CI runs `cargo verus verify` with `--no-cheating` on opted-in crates at a pinned Verus
+  release.[^adr-0016]
+
+Detail: [ADR-0016](decisions/adr-0016-verus-formal-verification.md).
+
 ## Open Detail
 
 Implementation detail for these concepts (e.g. credential broker, payload encryption, sandbox
@@ -72,3 +85,4 @@ hardening) is in the extracted draft. It is not in force and waits for specs.[^c
 [^constitution]: Project constitution v3.0.0
 [^constitution-extract]: Extracted constitution detail (draft v2.1.0, not in force)
 [^adr-0013]: ADR-0013: Telemetry export and OpenTelemetry Collector
+[^adr-0016]: ADR-0016: Verus for formal verification of security-critical Rust logic

@@ -32,6 +32,7 @@ Important, expensive, large-scale, or risky architecture decisions, including th
 | [ADR-0013](decisions/adr-0013-telemetry-export-and-collector.md) | Telemetry export and OpenTelemetry Collector. |
 | [ADR-0014](decisions/adr-0014-prompt-delivery-as-env-var.md) | Prompt delivery to the sandbox as an environment variable. |
 | [ADR-0015](decisions/adr-0015-runner-backends-per-environment.md) | Sandbox runner with two model backends. |
+| [ADR-0016](decisions/adr-0016-verus-formal-verification.md) | Verus for formal verification of security-critical Rust logic. |
 
 [^arc42-section-9]: arc42 template (EN), section 9: Architecture Decisions
 
