@@ -1,8 +1,8 @@
-// Run view (US1, FR-003, FR-006). Test-first stub (T047); T056 implements it.
+// Run view (US1, FR-003, FR-006).
 // DOM contract (tests/run.test.ts, tests/e2e/): the prompt, the state in role="status", the
 // streamed text in role="log", the failure reason in role="alert".
 // Live output comes from GET {baseUrl}/v1/runs/{id}/events (SSE, research R5, R7a).
-import type { RunsClient } from "../api/client.js";
+import { isProblem, type RunsClient } from "../api/client.js";
 
 // The part of EventSource the view uses. Tests pass a fake; the app passes `new EventSource(url)`.
 export interface EventSourceLike {
@@ -20,10 +20,79 @@ export interface RunViewHandle {
   dispose(): void;
 }
 
-export function mountRunView(
-  _root: HTMLElement,
-  _runId: string,
-  _deps: RunViewDeps,
-): RunViewHandle {
-  throw new Error("not implemented: run view (T056)");
+const FINAL_STATES = new Set(["completed", "stopped", "failed"]);
+
+function parse(event: MessageEvent<string>): Map<string, unknown> | undefined {
+  try {
+    const value: unknown = JSON.parse(event.data);
+    if (typeof value !== "object" || value === null) return undefined;
+    return new Map(Object.entries(value));
+  } catch {
+    return undefined;
+  }
+}
+
+export function mountRunView(root: HTMLElement, runId: string, deps: RunViewDeps): RunViewHandle {
+  const prompt = document.createElement("p");
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  const log = document.createElement("pre");
+  log.setAttribute("role", "log");
+  const alert = document.createElement("p");
+  alert.setAttribute("role", "alert");
+  root.replaceChildren(prompt, status, log, alert);
+
+  let disposed = false;
+  let lastSeq = 0;
+  let source: EventSourceLike | undefined;
+
+  const close = (): void => {
+    source?.close();
+  };
+
+  const follow = (): void => {
+    const es = deps.openEvents(`${deps.baseUrl}/v1/runs/${encodeURIComponent(runId)}/events`);
+    source = es;
+    es.addEventListener("chunk", (event) => {
+      const data = parse(event);
+      if (data === undefined) return;
+      const seq = Number(data.get("seq"));
+      const text = data.get("text");
+      if (!Number.isFinite(seq) || typeof text !== "string" || seq <= lastSeq) return;
+      lastSeq = seq;
+      log.append(document.createTextNode(text));
+    });
+    es.addEventListener("state", (event) => {
+      const data = parse(event);
+      const state = data?.get("state");
+      if (typeof state !== "string") return;
+      status.textContent = state;
+      const reason = data?.get("failureReason");
+      alert.textContent = state === "failed" && typeof reason === "string" ? reason : "";
+      if (FINAL_STATES.has(state)) close();
+    });
+  };
+
+  void deps.client.get(runId).then(
+    (result) => {
+      if (disposed) return;
+      if (isProblem(result)) {
+        alert.textContent = result.detail ?? result.title;
+        return;
+      }
+      prompt.textContent = result.prompt;
+      status.textContent = result.state;
+      follow();
+    },
+    () => {
+      if (!disposed) alert.textContent = "Cannot reach the server. Reload to try again.";
+    },
+  );
+
+  return {
+    dispose(): void {
+      disposed = true;
+      close();
+    },
+  };
 }
