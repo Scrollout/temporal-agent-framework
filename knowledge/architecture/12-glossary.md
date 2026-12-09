@@ -4,7 +4,7 @@ title: "12. Glossary"
 description: "arc42 section 12: the most important domain and technical terms that stakeholders use when discussing the system."
 tags: [arc42, architecture, arc42-section-12]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-09T12:00:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-09T13:00:00Z" }
 sources:
   - id: arc42-section-12
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/12_glossary.adoc
@@ -22,6 +22,9 @@ sources:
   - id: verus-guide-overview
     resource: https://verus-lang.github.io/verus/guide/
     title: "Verus guide: overview"
+  - id: adr-0017
+    resource: /architecture/decisions/adr-0017-data-ownership-rls-cls.md
+    title: "ADR-0017: Data ownership, row-level security, and column-level security"
 ---
 
 The most important domain and technical terms that stakeholders use when discussing the system. The glossary can also serve as the source for translations in multi-language teams.[^arc42-section-12]
@@ -37,6 +40,8 @@ The most important domain and technical terms that stakeholders use when discuss
 | Durable execution | Execution that survives failures and resumes from its last durable step.[^constitution] |
 | Temporal | The durable-execution platform of the project.[^temporal] |
 | Verus | A static verifier for Rust that proves code meets its specification, with no run-time checks.[^verus-guide-overview] |
+| Row-level security (RLS) | A PostgreSQL policy that limits the rows a role can read or write; here by `owner_id`.[^adr-0017] |
+| Column-level security (CLS) | Grants per column that limit which columns a role can read or write.[^adr-0017] |
 | Isolation boundary | A container or a microVM in which agent actions run.[^constitution] |
 | Vertical slice | One bounded context that is buildable, testable, and deployable on its own.[^constitution] |
 | dev, test, prod | The three environments of the project.[^constitution] |
@@ -47,3 +52,4 @@ The most important domain and technical terms that stakeholders use when discuss
 [^constitution-extract]: Extracted constitution detail (draft v2.1.0, not in force)
 [^temporal]: Temporal
 [^verus-guide-overview]: Verus guide: overview
+[^adr-0017]: ADR-0017: Data ownership, row-level security, and column-level security

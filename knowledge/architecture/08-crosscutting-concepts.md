@@ -4,7 +4,7 @@ title: "8. Cross-cutting Concepts"
 description: "arc42 section 8: practices, patterns, regulations, and solution ideas that apply across multiple building blocks."
 tags: [arc42, architecture, arc42-section-08]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-09T12:00:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-09T13:00:00Z" }
 sources:
   - id: arc42-section-8
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/08_concepts.adoc
@@ -22,6 +22,9 @@ sources:
   - id: adr-0016
     resource: /architecture/decisions/adr-0016-verus-formal-verification.md
     title: "ADR-0016: Verus for formal verification of security-critical Rust logic"
+  - id: adr-0017
+    resource: /architecture/decisions/adr-0017-data-ownership-rls-cls.md
+    title: "ADR-0017: Data ownership, row-level security, and column-level security"
 ---
 
 This section describes crosscutting concepts: practices, patterns, regulations, or solution ideas. Such concepts are often related to multiple building blocks.[^arc42-section-8]
@@ -41,6 +44,19 @@ break running executions.[^constitution]
 
 Each agent receives only the tools and permissions that its task needs. Delegation never widens
 permissions. Sandboxes deny network access, privileges, and resources by default.[^constitution]
+
+## Data Ownership and Access Control
+
+* Each service owns its own database; no service has a role in another service's
+  database.[^adr-0017]
+* A migrator role owns the schema; the service uses a least-privilege runtime role that cannot
+  bypass RLS.[^adr-0017]
+* Row-level security on `owner_id` scopes runs and output per owner. Without `app.owner_id`, a
+  session sees no rows.[^adr-0017]
+* Column-level grants limit updates, make output and audit append-only, and hide token
+  hashes.[^adr-0017]
+
+Detail: [ADR-0017](decisions/adr-0017-data-ownership-rls-cls.md).
 
 ## Configuration
 
@@ -86,3 +102,4 @@ hardening) is in the extracted draft. It is not in force and waits for specs.[^c
 [^constitution-extract]: Extracted constitution detail (draft v2.1.0, not in force)
 [^adr-0013]: ADR-0013: Telemetry export and OpenTelemetry Collector
 [^adr-0016]: ADR-0016: Verus for formal verification of security-critical Rust logic
+[^adr-0017]: ADR-0017: Data ownership, row-level security, and column-level security

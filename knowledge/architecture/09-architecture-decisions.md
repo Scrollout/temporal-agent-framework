@@ -33,6 +33,7 @@ Important, expensive, large-scale, or risky architecture decisions, including th
 | [ADR-0014](decisions/adr-0014-prompt-delivery-as-env-var.md) | Prompt delivery to the sandbox as an environment variable. |
 | [ADR-0015](decisions/adr-0015-runner-backends-per-environment.md) | Sandbox runner with two model backends. |
 | [ADR-0016](decisions/adr-0016-verus-formal-verification.md) | Verus for formal verification of security-critical Rust logic. |
+| [ADR-0017](decisions/adr-0017-data-ownership-rls-cls.md) | Data ownership, row-level security, and column-level security. |
 
 [^arc42-section-9]: arc42 template (EN), section 9: Architecture Decisions
 
