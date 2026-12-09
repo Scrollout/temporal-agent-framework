@@ -1,0 +1,37 @@
+# test overlay: environment values only (constitution VIII). Values marked INITIAL come from no spec; tune them here.
+# No `namespace:` field: see ../../base/kustomization.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+configMapGenerator:
+  - name: agent-runtime-config
+    namespace: agents
+    behavior: merge
+    literals:
+      # Temporal frontend (namespace platform) and the Temporal namespace created by the platform install.
+      - AGENT_RUNTIME_TEMPORAL_ADDRESS=temporal-frontend.platform.svc.cluster.local:7233
+      - AGENT_RUNTIME_TEMPORAL_NAMESPACE=default
+      # Queue = <prefix>.runs. control-api MUST start workflows on the same queue.
+      - AGENT_RUNTIME_TASK_QUEUE_PREFIX=agent-runtime
+      # Broker token API (worker) and model proxy (sandbox).
+      - AGENT_RUNTIME_BROKER_URL=http://credential-broker.agents.svc.cluster.local:8080
+      - AGENT_RUNTIME_SANDBOX_BROKER_URL=http://credential-broker.agents.svc.cluster.local:8080
+      - AGENT_RUNTIME_SANDBOX_NAMESPACE=agents-sandbox
+      - AGENT_RUNTIME_SANDBOX_RUNTIME_CLASS=kata-qemu-runtime-rs
+      - AGENT_RUNTIME_SANDBOX_CPU_REQUEST=250m   # INITIAL
+      - AGENT_RUNTIME_SANDBOX_CPU_LIMIT=1   # INITIAL
+      - AGENT_RUNTIME_SANDBOX_MEMORY_REQUEST=256Mi   # INITIAL
+      - AGENT_RUNTIME_SANDBOX_MEMORY_LIMIT=512Mi   # INITIAL
+      - AGENT_RUNTIME_RUNNER_MODEL=claude-haiku-5-5
+      - AGENT_RUNTIME_RUNNER_BACKEND=messages_api
+      # PLACEHOLDER: runner image digest. CI or promotion replaces it (same digest in every environment, SC-007).
+      - AGENT_RUNTIME_SANDBOX_IMAGE=registry.invalid/agent-runtime-runner@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      # PLACEHOLDER: no OTLP collector is deployed yet. Set the real endpoint.
+      - TELEMETRY_OTLP_ENDPOINT=http://otel-collector.platform.svc.cluster.local:4318
+      - TELEMETRY_LOG_LEVEL=info
+# Worker image pin: CI or promotion replaces newName and digest.
+images:
+  - name: agent-runtime
+    newName: registry.invalid/agent-runtime   # PLACEHOLDER: ${IMAGE_REGISTRY}/agent-runtime
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000   # PLACEHOLDER

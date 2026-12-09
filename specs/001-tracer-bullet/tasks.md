@@ -94,7 +94,7 @@ workflow skeleton. No user story starts before this phase is complete.
 - [X] T040 [P] Write the agent-runtime ServiceAccount, Role, and RoleBinding (create, get, delete pods; create, delete Secrets; read `pods/log`; sandbox namespace only) in `services/agent-runtime/deploy/base/rbac.yaml`
 - [X] T041 [P] Write sandbox pod spec tests (pod name `run-<runId>`, runtime class and limits from configuration, non-root, read-only root, `automountServiceAccountToken: false`, egress label for the broker policy) and an RBAC check (`kubectl auth can-i`: the agent-runtime ServiceAccount can manage only pods, Secrets, and `pods/log` in the sandbox namespace) in `services/agent-runtime/tests/integration/sandbox_pod.rs`
 - [X] T042 Implement the sandbox adapter (pod `run-<runId>`, runtime class, limits, non-root, read-only root, no service account token, all from configuration; env `RUN_PROMPT` as a literal from the request, run token via `secretKeyRef`, no prompt Secret or volume) in `services/agent-runtime/internal/sandbox/pod.rs`
-- [ ] T043 Implement the worker entry point (task queue from configuration) in `services/agent-runtime/cmd/worker/main.rs`; add Kustomize base and overlays in `services/agent-runtime/deploy/`
+- [X] T043 Implement the worker entry point (task queue from configuration) in `services/agent-runtime/cmd/worker/main.rs`; add Kustomize base and overlays in `services/agent-runtime/deploy/`
 
 **Checkpoint**: platform up, credential path proven, a run can execute in a sandbox from a test.
 
