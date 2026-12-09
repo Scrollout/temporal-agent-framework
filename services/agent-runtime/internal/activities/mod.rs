@@ -1,15 +1,12 @@
 //! Temporal activities of agent-runtime (contract: contracts/internal-contracts.md section 1).
 //!
 //! Names and payload types are fixed here. `issueRunToken` and `revokeRunToken` are implemented
-//! in `token` (T039); `executeInSandbox` and `reportState` stay stubs until their tasks.
+//! in `token` (T039); `executeInSandbox` and `reportState` in `sandbox` (T054).
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use temporalio_macros::activities;
-use temporalio_sdk::{
-    ApplicationFailure,
-    activities::{ActivityContext, ActivityError},
-};
+use temporalio_sdk::activities::{ActivityContext, ActivityError};
 
 use crate::workflows::run::RunState;
 
@@ -18,6 +15,7 @@ pub mod metrics;
 pub mod sandbox;
 pub mod token;
 
+use sandbox::{SandboxError, SandboxService};
 use token::{TokenError, TokenService};
 
 /// Activity names from the contract.
@@ -54,22 +52,16 @@ pub struct ReportStateInput {
     pub failure_reason: Option<String>,
 }
 
-/// Activity set of the run workflow. `executeInSandbox` and `reportState` are still stubs: they
-/// return a non-retryable "unimplemented".
+/// Activity set of the run workflow.
 pub struct RunActivities {
     tokens: TokenService,
+    sandbox: SandboxService,
 }
 
 impl RunActivities {
-    pub fn new(tokens: TokenService) -> Self {
-        Self { tokens }
+    pub fn new(tokens: TokenService, sandbox: SandboxService) -> Self {
+        Self { tokens, sandbox }
     }
-}
-
-fn unimplemented_activity(name: &str) -> ActivityError {
-    ActivityError::application(ApplicationFailure::non_retryable(format!(
-        "unimplemented activity {name}"
-    )))
 }
 
 #[activities]
@@ -88,10 +80,33 @@ impl RunActivities {
 
     #[activity(name = "executeInSandbox")]
     pub async fn execute_in_sandbox(
-        _ctx: ActivityContext,
-        _input: ExecuteInSandboxInput,
+        self: Arc<Self>,
+        ctx: ActivityContext,
+        input: ExecuteInSandboxInput,
     ) -> Result<(), ActivityError> {
-        Err(unimplemented_activity(EXECUTE_IN_SANDBOX))
+        // `lastSeq` of the previous attempt. Unreadable details restart at 0: control-api
+        // ignores replayed seqs.
+        let after_seq = ctx
+            .heartbeat_details()
+            .deserialize::<u32>()
+            .ok()
+            .flatten()
+            .unwrap_or(0);
+        // One task records the heartbeats in order; `execute` takes a plain callback.
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<u32>();
+        let beat_ctx = ctx.clone();
+        let recorder = tokio::spawn(async move {
+            while let Some(seq) = rx.recv().await {
+                let _ = beat_ctx.record_heartbeat(seq).await;
+            }
+        });
+        let heartbeat = move |seq: u32| {
+            let _ = tx.send(seq);
+        };
+        let result = self.sandbox.execute(&input, after_seq, &heartbeat).await;
+        drop(heartbeat);
+        let _ = recorder.await;
+        result.map_err(SandboxError::into_activity_error)
     }
 
     #[activity(name = "revokeRunToken")]
@@ -108,9 +123,13 @@ impl RunActivities {
 
     #[activity(name = "reportState")]
     pub async fn report_state(
+        self: Arc<Self>,
         _ctx: ActivityContext,
-        _input: ReportStateInput,
+        input: ReportStateInput,
     ) -> Result<(), ActivityError> {
-        Err(unimplemented_activity(REPORT_STATE))
+        self.sandbox
+            .report_state(&input)
+            .await
+            .map_err(SandboxError::into_activity_error)
     }
 }

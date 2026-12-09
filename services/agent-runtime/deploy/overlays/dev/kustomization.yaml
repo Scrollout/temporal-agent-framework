@@ -18,6 +18,8 @@ configMapGenerator:
       - AGENT_RUNTIME_BROKER_URL=http://credential-broker.agents.svc.cluster.local:8080
       - AGENT_RUNTIME_SANDBOX_BROKER_URL=http://credential-broker.agents.svc.cluster.local:8080
       - AGENT_RUNTIME_SANDBOX_NAMESPACE=agents-sandbox
+      # control-api ingest API (chunks and final state).
+      - AGENT_RUNTIME_INGEST_URL=http://control-api.agents.svc.cluster.local:8080
       - AGENT_RUNTIME_SANDBOX_RUNTIME_CLASS=kata-qemu-runtime-rs
       - AGENT_RUNTIME_SANDBOX_CPU_REQUEST=250m   # INITIAL
       - AGENT_RUNTIME_SANDBOX_CPU_LIMIT=1   # INITIAL

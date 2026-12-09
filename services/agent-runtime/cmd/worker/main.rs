@@ -11,7 +11,7 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
-use agent_runtime::activities::{RunActivities, token::TokenService};
+use agent_runtime::activities::{RunActivities, sandbox::SandboxService, token::TokenService};
 use agent_runtime::config::WorkerSettings;
 use agent_runtime::workflows::run::RunWorkflow;
 use temporalio_client::{Client, ClientOptions, ConnectionOptions};
@@ -42,8 +42,10 @@ async fn run() -> Result<(), String> {
     let kube = kube::Client::try_default()
         .await
         .map_err(|e| format!("cannot build the Kubernetes client: {e}"))?;
-    let tokens = TokenService::new(&settings.token, kube)
+    let tokens = TokenService::new(&settings.token, kube.clone())
         .map_err(|e| format!("cannot build the broker client: {e}"))?;
+    let sandbox = SandboxService::new(settings.sandbox.clone(), settings.execute.clone(), kube)
+        .map_err(|e| format!("cannot build the control-api ingest client: {e}"))?;
 
     let Some(client) = connect(&settings, &mut shutdown).await? else {
         tracing::info!("shutdown requested before the Temporal connection was ready");
@@ -56,7 +58,7 @@ async fn run() -> Result<(), String> {
     let options = WorkerOptions::new(task_queue.as_str())
         .register_workflow::<RunWorkflow>()
         .map_err(|e| format!("cannot register the workflow: {e}"))?
-        .register_activities(RunActivities::new(tokens))
+        .register_activities(RunActivities::new(tokens, sandbox))
         .build();
     let worker = Worker::new(&runtime, client, options)
         .map_err(|e| format!("cannot create the worker: {e}"))?;

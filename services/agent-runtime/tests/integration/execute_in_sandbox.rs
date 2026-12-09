@@ -28,7 +28,7 @@
 //!   state through `reportState`;
 //! - an ingest `5xx` gives a retryable failure (the retry reattaches and continues).
 //!
-//! Until T054 lands these tests fail with "not yet implemented: T054: executeInSandbox".
+//! T054 added the `reportState` tests at the end of this file (same ingest fake).
 
 use std::{
     convert::Infallible,
@@ -39,10 +39,11 @@ use std::{
 
 use agent_runtime::{
     activities::{
-        ExecuteInSandboxInput,
+        ExecuteInSandboxInput, ReportStateInput,
         sandbox::{ExecuteConfig, SandboxError, SandboxService},
     },
     sandbox::pod::{PodRequest, RunnerBackend, SandboxConfig, build_pod, pod_name},
+    workflows::run::RunState,
 };
 use axum::{
     Json, Router,
@@ -754,4 +755,66 @@ async fn an_unavailable_control_api_is_retryable() {
     let err = f.execute(0).await.expect_err("chunks not accepted");
     assert!(err.retryable, "a retry reattaches and continues: {err}");
     assert!(!err.message.contains(INGEST_TOKEN), "no ingest credential");
+}
+
+// ---------- reportState (T054) ----------
+
+fn report(state: RunState, failure_reason: Option<&str>) -> ReportStateInput {
+    ReportStateInput {
+        run_id: RUN_ID.to_owned(),
+        owner_id: OWNER_ID.to_owned(),
+        state,
+        failure_reason: failure_reason.map(str::to_owned),
+    }
+}
+
+#[tokio::test]
+async fn report_state_posts_the_final_state_with_the_owner() {
+    let f = Fixture::new(Kube::new(Start::Runs, vec![], 0)).await;
+
+    f.service
+        .report_state(&report(RunState::Failed, Some("renew the credential")))
+        .await
+        .expect("204");
+    f.service
+        .report_state(&report(RunState::Completed, None))
+        .await
+        .expect("204");
+
+    let calls = f.ingest_calls();
+    assert_eq!(calls.len(), 2);
+    for call in &calls {
+        assert_eq!(call.path, format!("/internal/v1/runs/{RUN_ID}/state"));
+        assert_eq!(
+            call.authorization.as_deref(),
+            Some(format!("Bearer {INGEST_TOKEN}").as_str())
+        );
+        assert_eq!(call.owner.as_deref(), Some(OWNER_ID), "X-Owner-Id");
+    }
+    assert_eq!(
+        calls[0].body,
+        json!({"state": "failed", "failureReason": "renew the credential"})
+    );
+    assert_eq!(
+        calls[1].body,
+        json!({"state": "completed"}),
+        "no failureReason key"
+    );
+    assert!(f.kube_requests().is_empty(), "no Kubernetes call");
+}
+
+#[tokio::test]
+async fn report_state_errors_are_classified() {
+    let f = Fixture::new(Kube::new(Start::Runs, vec![], 0)).await;
+    for (status, retryable) in [(503, true), (429, true), (401, false), (404, false)] {
+        f.ingest.lock().unwrap().status = Some(status);
+        let err = f
+            .service
+            .report_state(&report(RunState::Completed, None))
+            .await
+            .expect_err("not accepted");
+        assert_eq!(err.retryable, retryable, "HTTP {status}: {err}");
+        assert!(err.message.contains(&status.to_string()), "{err}");
+        assert!(!err.message.contains(INGEST_TOKEN), "no ingest credential");
+    }
 }

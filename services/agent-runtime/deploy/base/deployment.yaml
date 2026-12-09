@@ -5,6 +5,8 @@
 # Environment values (Temporal address, namespace, queue prefix, sandbox, model) come from the
 # overlays via ConfigMap agent-runtime-config. The run tokens are never in this pod's env.
 # The ServiceAccount token stays mounted: the worker calls the Kubernetes API (rbac.yaml).
+# The control-api ingest credential is a mounted file (Secret control-api-ingest, key token), never
+# an env value. control-api mounts the same Secret (T055 creates it).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -28,6 +30,8 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
+        # Group of the mounted ingest Secret file, so user 65532 can read it.
+        fsGroup: 65532
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: agent-runtime
@@ -38,7 +42,14 @@ spec:
             capabilities: {drop: [ALL]}
           envFrom:
             - configMapRef: {name: agent-runtime-config}
+          volumeMounts:
+            - {name: ingest, mountPath: /var/run/ingest, readOnly: true}
           resources:
             # INITIAL values (R13: budgets come from the eval harness, T077).
             requests: {cpu: 50m, memory: 64Mi}
             limits: {memory: 256Mi}
+      volumes:
+        - name: ingest
+          secret:
+            secretName: control-api-ingest
+            defaultMode: 0440

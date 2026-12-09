@@ -4,6 +4,7 @@
 //! Errors list every missing or invalid variable name together and never print a value.
 use std::fmt;
 
+use crate::activities::sandbox::ExecuteConfig;
 use crate::activities::token::{ENV_SANDBOX_NAMESPACE, TokenConfig};
 use crate::sandbox::pod::SandboxConfig;
 
@@ -43,6 +44,8 @@ pub struct WorkerSettings {
     pub temporal: TemporalConfig,
     pub token: TokenConfig,
     pub sandbox: SandboxConfig,
+    /// Sandbox follow and ingest settings (`executeInSandbox`, `reportState`).
+    pub execute: ExecuteConfig,
     pub telemetry: telemetry::Config,
 }
 
@@ -141,13 +144,27 @@ fn is_valid_prefix(p: &str) -> bool {
 }
 
 impl WorkerSettings {
-    /// Reads the process environment.
+    /// Reads the process environment and the ingest credential file.
     pub fn from_env() -> Result<Self, SettingsError> {
-        Self::from_lookup(|name| std::env::var(name).ok())
+        Self::from_sources(
+            |name| std::env::var(name).ok(),
+            |path| std::fs::read_to_string(path),
+        )
     }
 
-    /// Same as [`from_env`](Self::from_env) with an injected lookup (tests). Blank counts as unset.
+    /// Same as [`from_env`](Self::from_env) with an injected lookup and no readable files
+    /// (tests). Blank counts as unset.
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, SettingsError> {
+        Self::from_sources(lookup, |_| {
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+        })
+    }
+
+    /// Same as [`from_env`](Self::from_env) with an injected lookup and file reader (tests).
+    pub fn from_sources(
+        lookup: impl Fn(&str) -> Option<String>,
+        read_file: impl Fn(&str) -> std::io::Result<String>,
+    ) -> Result<Self, SettingsError> {
         let get = |name: &str| {
             lookup(name)
                 .map(|v| v.trim().to_owned())
@@ -157,6 +174,7 @@ impl WorkerSettings {
         let temporal = TemporalConfig::from_lookup(&get, &mut error);
         let token = TokenConfig::from_lookup(&lookup);
         let sandbox = SandboxConfig::from_lookup(&lookup);
+        let execute = ExecuteConfig::from_lookup(&lookup, read_file);
         let telemetry = telemetry::Config::from_lookup(&lookup);
 
         if let Err(e) = &token {
@@ -172,14 +190,19 @@ impl WorkerSettings {
         if let Err(e) = &sandbox {
             error.invalid.push(e.to_string());
         }
+        if let Err(e) = &execute {
+            error.missing.extend(e.missing.iter().cloned());
+            error.invalid.extend(e.invalid.iter().cloned());
+        }
         if let Err(telemetry::ConfigError::Missing(names)) = &telemetry {
             error.missing.extend(names.iter().cloned());
         }
-        match (temporal, token, sandbox, telemetry) {
-            (Some(temporal), Ok(token), Ok(sandbox), Ok(telemetry)) => Ok(Self {
+        match (temporal, token, sandbox, execute, telemetry) {
+            (Some(temporal), Ok(token), Ok(sandbox), Ok(execute), Ok(telemetry)) => Ok(Self {
                 temporal,
                 token,
                 sandbox,
+                execute,
                 telemetry,
             }),
             _ => Err(error),
@@ -216,6 +239,11 @@ mod tests {
             ),
             ("AGENT_RUNTIME_RUNNER_MODEL", "model-x"),
             ("AGENT_RUNTIME_RUNNER_BACKEND", "messages_api"),
+            (
+                "AGENT_RUNTIME_INGEST_URL",
+                "http://control-api.invalid:8080",
+            ),
+            ("AGENT_RUNTIME_INGEST_TOKEN_FILE", "/var/run/ingest/token"),
             ("TELEMETRY_SERVICE_NAME", "agent-runtime"),
             ("TELEMETRY_OTLP_ENDPOINT", "http://otel.invalid:4318"),
         ]
@@ -225,7 +253,7 @@ mod tests {
     }
 
     fn parse(env: &HashMap<&'static str, String>) -> Result<WorkerSettings, SettingsError> {
-        WorkerSettings::from_lookup(|n| env.get(n).cloned())
+        WorkerSettings::from_sources(|n| env.get(n).cloned(), |_| Ok("ingest-token".to_owned()))
     }
 
     #[test]
@@ -261,6 +289,8 @@ mod tests {
             ENV_TEMPORAL_NAMESPACE,
             ENV_TASK_QUEUE_PREFIX,
             "AGENT_RUNTIME_BROKER_URL",
+            "AGENT_RUNTIME_INGEST_URL",
+            "AGENT_RUNTIME_INGEST_TOKEN_FILE",
             "TELEMETRY_SERVICE_NAME",
             "TELEMETRY_OTLP_ENDPOINT",
         ] {

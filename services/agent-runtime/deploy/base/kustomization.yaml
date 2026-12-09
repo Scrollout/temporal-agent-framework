@@ -11,5 +11,6 @@ configMapGenerator:
     namespace: agents
     literals:
       - TELEMETRY_SERVICE_NAME=agent-runtime
+      - AGENT_RUNTIME_INGEST_TOKEN_FILE=/var/run/ingest/token
 generatorOptions:
   disableNameSuffixHash: true
