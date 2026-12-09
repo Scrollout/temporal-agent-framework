@@ -112,7 +112,9 @@ impl RunActivities {
         let heartbeat = move |seq: u32| {
             let _ = tx.send(seq);
         };
-        // `stop` (T063): the cancellation arrives with the answer to a heartbeat.
+        // `stop` (T063): the cancellation arrives with the answer to a heartbeat. A worker
+        // shutdown past its grace period (T154) and a local timeout cancel too. Every cancel
+        // keeps the pod (T153).
         let cancelled = ctx.cancelled();
         let result = self
             .sandbox
@@ -126,6 +128,7 @@ impl RunActivities {
             // failure: the workflow ends `stopped` if a stop was requested, and takes the state
             // that control-api holds from the `reportState` answer (T125).
             Ok(ExecuteEnd::RunEnded) => Ok(()),
+            // For a worker shutdown, the SDK reports this as a retryable failure (T154).
             Ok(ExecuteEnd::Cancelled) => Err(ActivityError::cancelled()),
             Err(e) => Err(e.into_activity_error()),
         }

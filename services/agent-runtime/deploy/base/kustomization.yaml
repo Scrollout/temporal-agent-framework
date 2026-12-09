@@ -12,5 +12,7 @@ configMapGenerator:
     literals:
       - TELEMETRY_SERVICE_NAME=agent-runtime
       - AGENT_RUNTIME_INGEST_TOKEN_FILE=/var/run/ingest/token
+      # Longest wait for running activities on SIGTERM (T154). Below terminationGracePeriodSeconds.
+      - AGENT_RUNTIME_SHUTDOWN_GRACE_SECONDS=5
 generatorOptions:
   disableNameSuffixHash: true

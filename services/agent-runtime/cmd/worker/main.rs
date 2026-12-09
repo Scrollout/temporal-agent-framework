@@ -2,8 +2,10 @@
 //!
 //! Reads the configuration from the environment, connects to Temporal, and polls the task queue
 //! `<prefix>.runs` with `agent-runtime.RunWorkflow` and its activities. SIGTERM or SIGINT starts
-//! a graceful shutdown: the worker stops polling, waits for running activities, and telemetry is
-//! flushed.
+//! a graceful shutdown: the worker stops polling and waits for running activities at most
+//! `AGENT_RUNTIME_SHUTDOWN_GRACE_SECONDS` (T154). Then the SDK cancels them: a running
+//! `executeInSandbox` keeps its pod and ends with a retryable failure, so another worker retries
+//! it at once and reattaches ([`agent_runtime::worker`]). Last, telemetry is flushed.
 //!
 //! Exit codes: 0 clean shutdown, 1 configuration or runtime failure. Messages never hold secret
 //! values.
@@ -11,13 +13,10 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
-use agent_runtime::activities::{
-    HEARTBEAT_THROTTLE_INTERVAL, RunActivities, sandbox::SandboxService, token::TokenService,
-};
+use agent_runtime::activities::{RunActivities, sandbox::SandboxService, token::TokenService};
 use agent_runtime::config::WorkerSettings;
-use agent_runtime::workflows::run::RunWorkflow;
 use temporalio_client::{Client, ClientOptions, ConnectionOptions};
-use temporalio_sdk::{Runtime, Worker, WorkerOptions};
+use temporalio_sdk::{Runtime, Worker};
 use tokio::sync::watch;
 
 const CONNECT_ATTEMPTS: u32 = 10;
@@ -57,18 +56,18 @@ async fn run() -> Result<(), String> {
     let task_queue = settings.temporal.task_queue();
     let runtime = Runtime::from_current_tokio(Default::default())
         .map_err(|e| format!("cannot start the Temporal runtime: {e}"))?;
-    let options = WorkerOptions::new(task_queue.as_str())
-        .register_workflow::<RunWorkflow>()
-        .map_err(|e| format!("cannot register the workflow: {e}"))?
-        .register_activities(RunActivities::new(tokens, sandbox))
-        .max_heartbeat_throttle_interval(HEARTBEAT_THROTTLE_INTERVAL)
-        .build();
+    let options = agent_runtime::worker::options(
+        &task_queue,
+        RunActivities::new(tokens, sandbox),
+        settings.shutdown_grace,
+    )?;
     let worker = Worker::new(&runtime, client, options)
         .map_err(|e| format!("cannot create the worker: {e}"))?;
 
     tracing::info!(
         task_queue = %task_queue,
         namespace = %settings.temporal.namespace,
+        shutdown_grace_seconds = settings.shutdown_grace.as_secs(),
         "agent-runtime worker polling"
     );
     worker

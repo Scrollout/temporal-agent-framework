@@ -1,11 +1,27 @@
 // One streamed model request through the broker. Messages API, no tools, x-api-key only.
-// Retries: on 429/529 at most MAX_REQUESTS requests in total and MAX_TOTAL_MS (contract section 4).
+// Limits (contract section 4): retries on 429/529 only, within maxRequests and retryWindowMs.
+// The answer itself has no total limit: it ends if no stream data arrives for idleMs.
 import Anthropic, { APIConnectionError, APIError } from "@anthropic-ai/sdk";
 import { emit } from "./emit.ts";
 
-export const MAX_REQUESTS = 5;
-export const MAX_TOTAL_MS = 40_000;
-const REQUEST_TIMEOUT_MS = 30_000;
+export interface Limits {
+  /** Model requests in total, retries on 429/529 included. */
+  maxRequests: number;
+  /** Time limit for retries on 429/529. */
+  retryWindowMs: number;
+  /** Time limit for the response headers of one request. The SDK does not apply it to the body. */
+  requestTimeoutMs: number;
+  /** Time limit with no stream data; a stalled stream then ends in an error. */
+  idleMs: number;
+}
+
+/** Contract section 4. Tests inject shorter limits through ModelOptions.limits. */
+export const LIMITS: Limits = {
+  maxRequests: 5,
+  retryWindowMs: 40_000,
+  requestTimeoutMs: 30_000,
+  idleMs: 60_000,
+};
 const MAX_TOKENS = 1024;
 const MAX_BACKOFF_MS = 8_000;
 
@@ -18,6 +34,28 @@ export interface ModelOptions {
   prompt: string;
   /** agent_sdk only: writable directory for Claude Code state. */
   stateDir?: string;
+  /** Tests only: shorter limits. Production uses LIMITS. */
+  limits?: Partial<Limits>;
+}
+
+export function limitsOf(opts: ModelOptions): Limits {
+  return { ...LIMITS, ...opts.limits };
+}
+
+/** Calls onIdle if touch() is not called for ms. */
+export function idleWatch(ms: number, onIdle: () => void): { touch: () => void; stop: () => void } {
+  let timer = setTimeout(onIdle, ms);
+  return {
+    touch: () => {
+      clearTimeout(timer);
+      timer = setTimeout(onIdle, ms);
+    },
+    stop: () => clearTimeout(timer),
+  };
+}
+
+export function idleReason(ms: number): string {
+  return `model stream stalled: no data from the model for ${Math.round(ms / 1000)} s`;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -54,6 +92,7 @@ function retryable(e: unknown): boolean {
 }
 
 export async function streamAnswer(opts: ModelOptions): Promise<void> {
+  const limits = limitsOf(opts);
   const client = new Anthropic({
     baseURL: opts.baseUrl,
     // SDK 1.18 sends an apiKey as `Authorization: Bearer`; the broker contract needs `x-api-key`.
@@ -61,18 +100,28 @@ export async function streamAnswer(opts: ModelOptions): Promise<void> {
     authToken: null,
     defaultHeaders: { "x-api-key": opts.apiKey },
     maxRetries: 0,
-    timeout: REQUEST_TIMEOUT_MS,
+    timeout: limits.requestTimeoutMs,
   });
   const started = Date.now();
   for (let attempt = 1; ; attempt++) {
     let seq = 0;
+    const abort = new AbortController();
+    let stalled = false;
+    const idle = idleWatch(limits.idleMs, () => {
+      stalled = true;
+      abort.abort();
+    });
     try {
-      const stream = client.messages.stream({
-        model: opts.model,
-        max_tokens: MAX_TOKENS,
-        messages: [{ role: "user", content: opts.prompt }],
-      });
+      const stream = client.messages.stream(
+        {
+          model: opts.model,
+          max_tokens: MAX_TOKENS,
+          messages: [{ role: "user", content: opts.prompt }],
+        },
+        { signal: abort.signal },
+      );
       for await (const ev of stream) {
+        idle.touch();
         if (ev.type === "content_block_delta" && ev.delta.type === "text_delta") {
           seq += 1;
           emit({ type: "chunk", seq, text: ev.delta.text });
@@ -80,19 +129,26 @@ export async function streamAnswer(opts: ModelOptions): Promise<void> {
       }
       return;
     } catch (e) {
+      idle.stop();
+      if (stalled) {
+        console.error("model request failed: stream stalled");
+        throw new RunnerError(idleReason(limits.idleMs));
+      }
       const headers: unknown = e instanceof APIError ? e.headers : undefined;
       const retryAfter = headers instanceof Headers ? headers.get("retry-after") : null;
       const wait = backoffMs(attempt, retryAfter);
       const canRetry =
         seq === 0 &&
         retryable(e) &&
-        attempt < MAX_REQUESTS &&
-        Date.now() - started + wait < MAX_TOTAL_MS;
+        attempt < limits.maxRequests &&
+        Date.now() - started + wait < limits.retryWindowMs;
       if (!canRetry) {
         console.error(`model request failed: ${e instanceof Error ? e.name : "unknown error"}`);
         throw new RunnerError(describeError(e));
       }
       await sleep(wait);
+    } finally {
+      idle.stop();
     }
   }
 }

@@ -1,11 +1,13 @@
 // Dev backend (RUNNER_BACKEND=agent_sdk, research R3): one model request through the Claude Agent SDK.
 // Needed because a subscription token only works with real Claude Code traffic.
 // No tools, no MCP servers, no settings files, no custom system prompt (SDK default only).
+// Limits (contract section 4): the CLI retries on 429/529; the runner stops the retries after
+// retryWindowMs. The answer itself has no total limit: it ends if no message arrives for idleMs.
 import { mkdirSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { emit } from "./emit.ts";
-import { MAX_REQUESTS, MAX_TOTAL_MS, RunnerError, type ModelOptions } from "./model.ts";
+import { RunnerError, idleReason, idleWatch, limitsOf, type ModelOptions } from "./model.ts";
 
 /** Reasons per assistant error kind. Never includes the request, headers or the key. */
 export function describeSdkError(kind: string | undefined, status?: number | null): string {
@@ -50,9 +52,22 @@ function textOf(content: readonly { type: string }[]): string {
 }
 
 export async function streamAnswerSdk(opts: ModelOptions): Promise<void> {
+  const limits = limitsOf(opts);
   const state = prepareState(opts.stateDir);
   const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), MAX_TOTAL_MS);
+  let failure: string | undefined;
+  const stop = (reason: string): void => {
+    failure ??= reason;
+    abort.abort();
+  };
+  const started = Date.now();
+  let sawDelta = false;
+  let lastRetry: string | undefined;
+  const idle = idleWatch(limits.idleMs, () => stop(idleReason(limits.idleMs)));
+  // Retry limit: applies only while the CLI retries and no text has arrived.
+  const retryTimer = setTimeout(() => {
+    if (!sawDelta && lastRetry !== undefined) stop(describeSdkError(lastRetry));
+  }, limits.retryWindowMs);
   // Explicit minimal env: the spawned Claude Code never inherits the runner env.
   const env: Record<string, string> = {
     PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
@@ -68,18 +83,11 @@ export async function streamAnswerSdk(opts: ModelOptions): Promise<void> {
     DISABLE_FEEDBACK_COMMAND: "1",
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
     CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
-    // Retry cap (contract): the first request plus at most MAX_REQUESTS - 1 retries.
-    CLAUDE_CODE_MAX_RETRIES: String(MAX_REQUESTS - 1),
-    API_TIMEOUT_MS: "30000",
+    // Retry cap (contract): the first request plus at most maxRequests - 1 retries.
+    CLAUDE_CODE_MAX_RETRIES: String(limits.maxRequests - 1),
+    API_TIMEOUT_MS: String(limits.requestTimeoutMs),
   };
   let seq = 0;
-  let sawDelta = false;
-  let failure: string | undefined;
-  let lastRetry: string | undefined;
-  const abortReason = (): string => {
-    if (!abort.signal.aborted) return describeSdkError(undefined);
-    return lastRetry === undefined ? "model request timed out" : describeSdkError(lastRetry);
-  };
   try {
     const q = query({
       prompt: opts.prompt,
@@ -103,6 +111,7 @@ export async function streamAnswerSdk(opts: ModelOptions): Promise<void> {
       },
     });
     for await (const m of q) {
+      idle.touch();
       if (m.type === "stream_event") {
         const ev = m.event;
         if (ev.type === "content_block_delta" && ev.delta.type === "text_delta") {
@@ -111,15 +120,17 @@ export async function streamAnswerSdk(opts: ModelOptions): Promise<void> {
           emit({ type: "chunk", seq, text: ev.delta.text });
         }
       } else if (m.type === "system" && m.subtype === "api_retry") {
-        // The CLI retries on its own. Contract: no retry on 401, and no more than MAX_REQUESTS requests.
+        // The CLI retries on its own. Contract: no retry on 401, at most maxRequests requests
+        // (CLAUDE_CODE_MAX_RETRIES), and no retry that starts after retryWindowMs.
         lastRetry = m.error;
         if (
           m.error === "authentication_failed" ||
           m.error_status === 401 ||
           m.error_status === 403
         ) {
-          failure ??= describeSdkError("authentication_failed");
-          abort.abort();
+          stop(describeSdkError("authentication_failed"));
+        } else if (Date.now() - started + m.retry_delay_ms >= limits.retryWindowMs) {
+          stop(describeSdkError(m.error));
         }
       } else if (m.type === "assistant") {
         if (m.error !== undefined) {
@@ -137,11 +148,11 @@ export async function streamAnswerSdk(opts: ModelOptions): Promise<void> {
     }
   } catch (e) {
     console.error(`model request failed: ${e instanceof Error ? e.name : "unknown error"}`);
-    throw new RunnerError(failure ?? abortReason());
+    throw new RunnerError(failure ?? describeSdkError(undefined));
   } finally {
-    clearTimeout(timer);
+    idle.stop();
+    clearTimeout(retryTimer);
   }
-  if (abort.signal.aborted && failure === undefined) throw new RunnerError(abortReason());
   if (failure !== undefined) {
     console.error("model request failed");
     throw new RunnerError(failure);

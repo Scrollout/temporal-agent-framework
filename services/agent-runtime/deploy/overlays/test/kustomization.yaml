@@ -29,6 +29,9 @@ configMapGenerator:
       - AGENT_RUNTIME_RUNNER_BACKEND=messages_api
       # PLACEHOLDER: runner image digest. CI or promotion replaces it (same digest in every environment, SC-007).
       - AGENT_RUNTIME_SANDBOX_IMAGE=registry.invalid/agent-runtime-runner@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      # Longest wait for running activities on SIGTERM. Keep it below terminationGracePeriodSeconds
+      # minus the telemetry flush (base/deployment.yaml).
+      - AGENT_RUNTIME_SHUTDOWN_GRACE_SECONDS=5   # INITIAL
       - TELEMETRY_OTLP_ENDPOINT=http://otel-collector.platform.svc.cluster.local:4318
       - TELEMETRY_LOG_LEVEL=info
 # Worker image pin: CI or promotion replaces newName and digest.

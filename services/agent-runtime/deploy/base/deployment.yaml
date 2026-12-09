@@ -7,6 +7,11 @@
 # The ServiceAccount token stays mounted: the worker calls the Kubernetes API (rbac.yaml).
 # The control-api ingest credential is a mounted file (Secret control-api-ingest, key token), never
 # an env value. control-api mounts the same Secret (services/control-api/deploy/create-ingest-secret.sh creates it).
+# Shutdown (T154): on SIGTERM the worker waits for running activities at most
+# AGENT_RUNTIME_SHUTDOWN_GRACE_SECONDS (5 s in every overlay). Then a running executeInSandbox ends
+# with a retryable failure, keeps its pod, and another worker retries it at once. After that the
+# telemetry flush takes up to 15 s (traces, logs, metrics: 5 s each). terminationGracePeriodSeconds
+# must exceed both: 5 + 15 + slack = 30. If you raise the grace period: raise this value too.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -26,6 +31,8 @@ spec:
         app.kubernetes.io/component: worker
     spec:
       serviceAccountName: agent-runtime
+      # Above AGENT_RUNTIME_SHUTDOWN_GRACE_SECONDS plus the telemetry flush (see the header).
+      terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532

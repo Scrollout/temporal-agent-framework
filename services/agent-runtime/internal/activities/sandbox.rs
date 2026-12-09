@@ -23,14 +23,26 @@
 //!   pod is deleted, an info log. Not a failure (T124).
 //!
 //! Pod deletion: `execute` deletes the pod after `Ok` or a fatal error. It cannot see the other
-//! ends (retries used up on a retryable error, a heartbeat timeout, the start-to-close timeout),
-//! so `RunWorkflow` also calls `deleteSandboxPod` ([`SandboxService::delete_sandbox_pod`]) once
-//! after `executeInSandbox`, whatever its outcome (T118).
+//! ends (retries used up on a retryable error, a heartbeat timeout, the start-to-close timeout,
+//! a stop), so `RunWorkflow` also calls `deleteSandboxPod` ([`SandboxService::delete_sandbox_pod`])
+//! once after `executeInSandbox`, whatever its outcome (T118).
 //!
 //! Cancellation (T063, `stop`): [`SandboxService::execute_or_cancel`] races `execute` against the
 //! activity's cancellation. On cancel it drops the follow (no further chunk is forwarded; an
-//! unsent batch is discarded), deletes the pod, and returns [`ExecuteEnd::Cancelled`]. The
-//! workflow waits for this before it reports `stopped`.
+//! unsent batch is discarded) and returns [`ExecuteEnd::Cancelled`]. The workflow waits for this
+//! before it reports `stopped`.
+//!
+//! A cancel never deletes the pod (T153). SDK 1.4.0 does not tell the activity why it was
+//! cancelled. A cancel is not always a stop, e.g. the local heartbeat timeout of a worker that
+//! lost the server; the retry on another worker may already follow the same pod. After a stop,
+//! `RunWorkflow` deletes the pod through `deleteSandboxPod`.
+//!
+//! Worker shutdown (T154): the worker waits for a running attempt at most
+//! `AGENT_RUNTIME_SHUTDOWN_GRACE_SECONDS`, then the SDK cancels it with the reason "worker
+//! shutdown". The activity ends as on every cancel: forwarding stops, the pod stays. The SDK
+//! reports a cancel for a worker shutdown as a retryable failure (type `WorkerShutdown`), with the
+//! last heartbeat `lastSeq`. The server starts the retry at once, without the heartbeat timeout;
+//! the retry reattaches to the pod and continues after `lastSeq`.
 //!
 //! Leak rule: error messages hold fixed text, HTTP codes, Kubernetes reasons, and the runner's
 //! `error` reason (readable by contract). Never the prompt, a token, a Secret name, a log line,
@@ -528,7 +540,8 @@ enum StreamEnd {
 pub enum ExecuteEnd {
     /// The runner printed `done`.
     Done,
-    /// The activity was cancelled (`stop`): the pod is deleted and forwarding has stopped.
+    /// The activity was cancelled (a `stop`, a timeout, or a worker shutdown): forwarding has
+    /// stopped. The pod stays (T153).
     Cancelled,
     /// control-api answered `409` to a chunk batch: the run already has a final state there
     /// (e.g. a stop stored `stopped` before the cancel reached the activity). Forwarding ends,
@@ -645,9 +658,11 @@ impl SandboxService {
         result
     }
 
-    /// [`execute`](Self::execute) until `cancelled` resolves. On cancel: stop forwarding, delete
-    /// the pod (a failed delete is logged; the workflow deletes it again), and return
-    /// [`ExecuteEnd::Cancelled`]. If the run ends first, its result is returned.
+    /// [`execute`](Self::execute) until `cancelled` resolves. On cancel: stop forwarding, keep the
+    /// pod, and return [`ExecuteEnd::Cancelled`]. If the run ends first, its result is returned.
+    ///
+    /// The pod stays because a cancel is not always a stop (T153). After a stop, `RunWorkflow`
+    /// deletes the pod through `deleteSandboxPod`.
     pub async fn execute_or_cancel(
         &self,
         input: &ExecuteInSandboxInput,
@@ -660,10 +675,7 @@ impl SandboxService {
             biased;
             () = cancelled => {
                 // Dropping the `execute` future ends the log follow and any batch not yet sent.
-                tracing::info!(run_id = %input.run_id, "run cancelled: deleting the sandbox pod");
-                self.delete_pod(&input.run_id)
-                    .instrument(telemetry::run_span(&input.run_id))
-                    .await;
+                tracing::info!(run_id = %input.run_id, "run cancelled: forwarding stopped, the sandbox pod stays");
                 Ok(ExecuteEnd::Cancelled)
             }
             result = self.execute(input, after_seq, heartbeat) => result,

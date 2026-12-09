@@ -22,6 +22,8 @@ export interface Stack {
   baseUrl: string;
   mockUrl: string;
   captured: Captured[];
+  /** If set: the proxy forwards the response up to this many text deltas, then sends nothing more. */
+  stallAfterDeltas: number | undefined;
   control: (method: string, path: string, body?: unknown) => Promise<void>;
   close: () => Promise<void>;
 }
@@ -68,7 +70,18 @@ export async function startStack(): Promise<Stack> {
         },
         (ur) => {
           res.writeHead(ur.statusCode ?? 502, ur.headers);
-          ur.pipe(res);
+          const limit = stack.stallAfterDeltas;
+          if (limit === undefined) {
+            ur.pipe(res);
+            return;
+          }
+          // Stalled connection: open, but no bytes after `limit` deltas.
+          let deltas = 0;
+          ur.on("data", (c: Buffer) => {
+            if (deltas >= limit) return;
+            deltas += c.toString("utf8").split("event: content_block_delta").length - 1;
+            res.write(c);
+          });
         },
       );
       up.on("error", () => res.writeHead(502).end());
@@ -77,10 +90,11 @@ export async function startStack(): Promise<Stack> {
   });
   await listen(proxy);
   const mockUrl = `http://127.0.0.1:${mockPort}`;
-  return {
+  const stack: Stack = {
     baseUrl: `http://127.0.0.1:${portOf(proxy)}`,
     mockUrl,
     captured,
+    stallAfterDeltas: undefined,
     control: async (method, path, body) => {
       await fetch(`${mockUrl}${path}`, {
         method,
@@ -94,6 +108,7 @@ export async function startStack(): Promise<Stack> {
       await Promise.all([new Promise((r) => proxy.close(r)), new Promise((r) => mock.close(r))]);
     },
   };
+  return stack;
 }
 
 export function parseObject(text: string): Record<string, unknown> {

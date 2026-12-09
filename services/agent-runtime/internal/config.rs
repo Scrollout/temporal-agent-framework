@@ -1,8 +1,10 @@
-//! Worker configuration (T043): Temporal connection, task queue, token activities, sandbox, and
-//! telemetry. Everything comes from the environment. There are no default hosts or names.
+//! Worker configuration (T043): Temporal connection, task queue, token activities, sandbox,
+//! shutdown, and telemetry. Everything comes from the environment. There are no default hosts or
+//! names. Tuning values (e.g. the shutdown grace period) may default.
 //!
 //! Errors list every missing or invalid variable name together and never print a value.
 use std::fmt;
+use std::time::Duration;
 
 use crate::activities::sandbox::ExecuteConfig;
 use crate::activities::token::{ENV_SANDBOX_NAMESPACE, TokenConfig};
@@ -16,6 +18,16 @@ pub const ENV_TEMPORAL_NAMESPACE: &str = "AGENT_RUNTIME_TEMPORAL_NAMESPACE";
 pub const ENV_TASK_QUEUE_PREFIX: &str = "AGENT_RUNTIME_TASK_QUEUE_PREFIX";
 /// Suffix of the task queue name.
 pub const TASK_QUEUE_SUFFIX: &str = "runs";
+/// Optional: longest wait for running activities after SIGTERM, in whole seconds (T154). Then the
+/// SDK cancels them; `executeInSandbox` ends with a retryable failure and another worker retries
+/// at once. The Deployment's `terminationGracePeriodSeconds` must exceed this plus the telemetry
+/// flush.
+pub const ENV_SHUTDOWN_GRACE_SECONDS: &str = "AGENT_RUNTIME_SHUTDOWN_GRACE_SECONDS";
+/// Default of [`ENV_SHUTDOWN_GRACE_SECONDS`]: a tuning value, so it may default. Same value as
+/// the overlays.
+pub const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+/// Upper bound of [`ENV_SHUTDOWN_GRACE_SECONDS`].
+const MAX_SHUTDOWN_GRACE_SECONDS: u64 = 300;
 
 /// Temporal part of the worker settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +58,8 @@ pub struct WorkerSettings {
     pub sandbox: SandboxConfig,
     /// Sandbox follow and ingest settings (`executeInSandbox`, `reportState`).
     pub execute: ExecuteConfig,
+    /// Longest wait for running activities after a shutdown signal (T154).
+    pub shutdown_grace: Duration,
     pub telemetry: telemetry::Config,
 }
 
@@ -176,6 +190,18 @@ impl WorkerSettings {
         let sandbox = SandboxConfig::from_lookup(&lookup);
         let execute = ExecuteConfig::from_lookup(&lookup, read_file);
         let telemetry = telemetry::Config::from_lookup(&lookup);
+        let shutdown_grace = match get(ENV_SHUTDOWN_GRACE_SECONDS) {
+            None => Some(DEFAULT_SHUTDOWN_GRACE),
+            Some(v) => match v.parse::<u64>() {
+                Ok(n) if n <= MAX_SHUTDOWN_GRACE_SECONDS => Some(Duration::from_secs(n)),
+                _ => {
+                    error.invalid.push(format!(
+                        "{ENV_SHUTDOWN_GRACE_SECONDS} must be a whole number of seconds from 0 to {MAX_SHUTDOWN_GRACE_SECONDS}"
+                    ));
+                    None
+                }
+            },
+        };
 
         if let Err(e) = &token {
             // The sandbox config requires the namespace too and reports it itself.
@@ -197,12 +223,20 @@ impl WorkerSettings {
         if let Err(telemetry::ConfigError::Missing(names)) = &telemetry {
             error.missing.extend(names.iter().cloned());
         }
-        match (temporal, token, sandbox, execute, telemetry) {
-            (Some(temporal), Ok(token), Ok(sandbox), Ok(execute), Ok(telemetry)) => Ok(Self {
+        match (temporal, token, sandbox, execute, shutdown_grace, telemetry) {
+            (
+                Some(temporal),
+                Ok(token),
+                Ok(sandbox),
+                Ok(execute),
+                Some(shutdown_grace),
+                Ok(telemetry),
+            ) => Ok(Self {
                 temporal,
                 token,
                 sandbox,
                 execute,
+                shutdown_grace,
                 telemetry,
             }),
             _ => Err(error),
@@ -321,6 +355,26 @@ mod tests {
         assert!(text.contains(ENV_TASK_QUEUE_PREFIX), "{text}");
         assert!(!text.contains("secret-host"), "{text}");
         assert!(!text.contains("bad prefix"), "{text}");
+    }
+
+    #[test]
+    fn shutdown_grace_defaults_and_is_bounded() {
+        let s = parse(&full()).unwrap();
+        assert_eq!(s.shutdown_grace, DEFAULT_SHUTDOWN_GRACE);
+        assert_eq!(DEFAULT_SHUTDOWN_GRACE, Duration::from_secs(5));
+
+        let mut env = full();
+        env.insert(ENV_SHUTDOWN_GRACE_SECONDS, " 12 ".to_owned());
+        assert_eq!(parse(&env).unwrap().shutdown_grace, Duration::from_secs(12));
+        env.insert(ENV_SHUTDOWN_GRACE_SECONDS, "0".to_owned());
+        assert_eq!(parse(&env).unwrap().shutdown_grace, Duration::ZERO);
+
+        for bad in ["-1", "5s", "301"] {
+            env.insert(ENV_SHUTDOWN_GRACE_SECONDS, bad.to_owned());
+            let text = parse(&env).unwrap_err().to_string();
+            assert!(text.contains(ENV_SHUTDOWN_GRACE_SECONDS), "{text}");
+            assert!(!text.contains(bad), "{text}");
+        }
     }
 
     #[test]

@@ -1,16 +1,20 @@
 //! Workflow tests for the `stop` signal of `agent-runtime.RunWorkflow` (T060, User Story 2).
 //!
 //! Source: specs/001-tracer-bullet/contracts/internal-contracts.md section 1 (signal `stop`: no
-//! payload, cancels the sandbox activity, the final state is `stopped`; `executeInSandbox` deletes
-//! the pod on cancel; `revokeRunToken` always runs once at the end, also after stop),
+//! payload, cancels the sandbox activity, the final state is `stopped`; `executeInSandbox` keeps
+//! the pod on cancel and the workflow deletes it through `deleteSandboxPod` (T153);
+//! `revokeRunToken` always runs once at the end, also after stop),
 //! data-model.md (Run.state `running` → `stopped` by user stop; a stop on a final run changes
 //! nothing) and spec.md User Story 2 (output so far stays, no new output after the stop).
 //!
 //! Approach: as in `run_workflow.rs` (T036). The real `RunWorkflow` runs on a Temporal CLI dev
 //! server; the worker registers MOCK activities with the contract names. The mock
 //! `executeInSandbox` "forwards" one chunk every `CHUNK_EVERY` and heartbeats its `seq`, until it
-//! sees the cancellation. It then deletes its pod and returns `cancelled`, like the real activity
-//! (T063). The real activity's cancellation is tested in `execute_in_sandbox.rs`.
+//! sees the cancellation. It then stops forwarding and returns `cancelled`, like the real activity
+//! (T063). Like the real activity, it keeps its pod on cancel (T153): it cannot tell a stop from
+//! another cancel. The mocks share a pod flag: `executeInSandbox` creates the pod,
+//! `deleteSandboxPod` removes it. The real activity's cancellation is tested in
+//! `execute_in_sandbox.rs`.
 //!
 //! "No chunk accepted afterwards": every forwarded chunk is in the call log before the activity
 //! saw the cancellation, and the activity saw it before the workflow reported `stopped`. So no
@@ -108,6 +112,8 @@ struct Calls {
     reports: Mutex<Vec<ReportStateInput>>,
     revoked_run_ids: Mutex<Vec<String>>,
     deleted_run_ids: Mutex<Vec<String>>,
+    /// The pod `run-<runId>`: created by `executeInSandbox`, removed by `deleteSandboxPod`.
+    pod_exists: AtomicBool,
 }
 
 impl Calls {
@@ -121,6 +127,7 @@ impl Calls {
             reports: Mutex::new(Vec::new()),
             revoked_run_ids: Mutex::new(Vec::new()),
             deleted_run_ids: Mutex::new(Vec::new()),
+            pod_exists: AtomicBool::new(false),
         })
     }
 
@@ -181,7 +188,7 @@ impl MockActivities {
         })
     }
 
-    /// Streams chunks until cancelled; on cancel deletes the pod and stops forwarding (T063).
+    /// Streams chunks until cancelled; on cancel stops forwarding and keeps the pod (T063, T153).
     #[activity(name = "executeInSandbox")]
     async fn execute_in_sandbox(
         self: Arc<Self>,
@@ -190,6 +197,7 @@ impl MockActivities {
     ) -> Result<(), ActivityError> {
         assert_eq!(input.run_id, RUN_ID);
         self.calls.record("executeInSandbox");
+        self.calls.pod_exists.store(true, Ordering::SeqCst);
         if self.calls.case == Case::StopAndRunEndedInOneTask {
             self.calls.record("chunk");
             self.calls.chunks.fetch_add(1, Ordering::SeqCst);
@@ -215,7 +223,6 @@ impl MockActivities {
                 biased;
                 _ = ctx.cancelled() => {
                     self.calls.record("executeInSandbox:cancelled");
-                    self.calls.record("executeInSandbox:pod-deleted");
                     return Err(ActivityError::cancelled());
                 }
                 _ = tokio::time::sleep(CHUNK_EVERY) => {
@@ -235,6 +242,9 @@ impl MockActivities {
         run_id: String,
     ) -> Result<(), ActivityError> {
         self.calls.record("deleteSandboxPod");
+        if self.calls.pod_exists.swap(false, Ordering::SeqCst) {
+            self.calls.record("deleteSandboxPod:pod-deleted");
+        }
         self.calls.deleted_run_ids.lock().unwrap().push(run_id);
         Ok(())
     }
@@ -462,17 +472,12 @@ async fn stop_cancels_the_sandbox_and_ends_stopped() {
         1,
         "a cancel is not retried"
     );
-    // The activity saw the cancellation and deleted its pod (T063) ...
+    // The activity saw the cancellation (T063) ...
     assert_eq!(
         calls.count("executeInSandbox:cancelled"),
         1,
         "{:?}",
         calls.log()
-    );
-    assert_before(
-        &calls,
-        "executeInSandbox:cancelled",
-        "executeInSandbox:pod-deleted",
     );
     // ... and forwarded nothing afterwards: no chunk after the cancellation.
     let cancelled = calls.position("executeInSandbox:cancelled").unwrap();
@@ -494,6 +499,17 @@ async fn stop_cancels_the_sandbox_and_ends_stopped() {
         vec![RUN_ID.to_owned()]
     );
     assert_before(&calls, "deleteSandboxPod", "revokeRunToken");
+    // T153: the activity keeps the pod on cancel; the workflow's `deleteSandboxPod` removes it.
+    assert_eq!(
+        calls.count("deleteSandboxPod:pod-deleted"),
+        1,
+        "deleteSandboxPod found the pod and deleted it: {:?}",
+        calls.log()
+    );
+    assert!(
+        !calls.pod_exists.load(Ordering::SeqCst),
+        "no pod after the stop"
+    );
     assert_before(&calls, "revokeRunToken", "reportState");
     assert_revoked_once(&calls);
     let chunks_at_report = calls.chunks.load(Ordering::SeqCst);

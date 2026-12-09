@@ -875,8 +875,11 @@ impl Fixture {
     }
 }
 
+/// T153: a cancel keeps the pod. The activity cannot tell a stop from a cancel that is not a
+/// stop (e.g. its attempt timed out while the worker had lost the server, and the retry already
+/// reattached). `RunWorkflow` deletes the pod through `deleteSandboxPod` after a stop.
 #[tokio::test]
-async fn cancel_deletes_the_pod_and_stops_forwarding() {
+async fn cancel_keeps_the_pod_and_stops_forwarding() {
     let f = Arc::new(Fixture::new(Kube::new(Start::Runs, long_answer(), 0)).await);
     let (cancel, cancelled) = tokio::sync::oneshot::channel();
     let run = {
@@ -898,8 +901,8 @@ async fn cancel_deletes_the_pod_and_stops_forwarding() {
         cancelled_at.elapsed()
     );
     assert_eq!(end, ExecuteEnd::Cancelled);
-    assert!(f.kube.lock().unwrap().pod.is_none(), "the pod is deleted");
-    assert_eq!(f.deletes(), 1, "{:?}", f.kube_requests());
+    assert!(f.kube.lock().unwrap().pod.is_some(), "the pod stays");
+    assert_eq!(f.deletes(), 0, "{:?}", f.kube_requests());
 
     // Output so far stays; nothing is forwarded after the cancel.
     let forwarded = f.forwarded();
@@ -919,7 +922,7 @@ async fn cancel_deletes_the_pod_and_stops_forwarding() {
 }
 
 #[tokio::test]
-async fn cancel_before_the_pod_runs_leaves_no_pod() {
+async fn cancel_before_the_pod_runs_keeps_the_pod() {
     let f = Fixture::new(Kube::new(Start::Never, long_answer(), 0)).await;
     let (cancel, cancelled) = tokio::sync::oneshot::channel();
     let kube = f.kube.clone();
@@ -932,7 +935,8 @@ async fn cancel_before_the_pod_runs_leaves_no_pod() {
     });
     let end = f.execute_cancellable(cancelled).await.expect("cancelled");
     assert_eq!(end, ExecuteEnd::Cancelled);
-    assert!(f.kube.lock().unwrap().pod.is_none(), "no pod remains");
+    assert!(f.kube.lock().unwrap().pod.is_some(), "the pod stays");
+    assert_eq!(f.deletes(), 0, "{:?}", f.kube_requests());
     assert!(f.forwarded().is_empty());
 }
 

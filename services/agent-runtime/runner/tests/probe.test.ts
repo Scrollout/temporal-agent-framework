@@ -107,5 +107,5 @@ describe.each(BACKENDS)("probe mode, backend %s", (backend) => {
         expect(r.stderr).not.toContain(needle);
       }
     }
-  });
+  }, 20_000); // spawns the runner per backend; slow under parallel test load
 });

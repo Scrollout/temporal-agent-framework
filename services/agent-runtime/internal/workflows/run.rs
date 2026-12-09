@@ -4,9 +4,9 @@
 //! activity failure ends the run `failed` (a result, not a workflow failure).
 //!
 //! Signal `stop` (T062): cancels `executeInSandbox` and ends the run `stopped`. The workflow waits
-//! until the activity has handled the cancellation (it deletes the pod and stops forwarding,
-//! T063), so no chunk reaches control-api after `reportState(stopped)`. Then it deletes the pod,
-//! revokes the token and reports as on every other path. A stop during `issueRunToken` skips the
+//! until the activity has handled the cancellation (it stops forwarding, T063, and keeps the pod,
+//! T153), so no chunk reaches control-api after `reportState(stopped)`. Then it deletes the pod
+//! through `deleteSandboxPod`, revokes the token and reports as on every other path. A stop during `issueRunToken` skips the
 //! sandbox. If `stop` is set when `executeInSandbox` ends (e.g. both in one workflow task, or the
 //! activity ended because control-api answered `409` to a chunk batch after it stored the stop),
 //! the run ends `stopped`, whatever the activity result (T124). A stop that the workflow sees
@@ -106,7 +106,7 @@ pub struct RunWorkflow {
 fn execute_options() -> ActivityOptions {
     ActivityOptions::with_start_to_close_timeout(EXECUTE_START_TO_CLOSE)
         .heartbeat_timeout(EXECUTE_HEARTBEAT_TIMEOUT)
-        // On `stop`, wait until the activity has deleted the pod and stopped forwarding.
+        // On `stop`, wait until the activity has stopped forwarding. The workflow deletes the pod.
         .cancellation_type(ActivityCancellationType::WaitCancellationCompleted)
         .retry_policy(
             RetryPolicy::builder()

@@ -1,7 +1,9 @@
 // Runner process contract (internal-contracts.md section 4). Spawns `node src/main.ts`.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { streamAnswerSdk } from "../src/agent-sdk.ts";
+import { RunnerError, streamAnswer, type Limits } from "../src/model.ts";
 import {
   BACKENDS,
   MOCK_TEXT,
@@ -12,6 +14,7 @@ import {
   runRunner,
   startStack,
   tempDir,
+  type Backend,
   type RunResult,
   type Stack,
 } from "./helpers.ts";
@@ -28,6 +31,7 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   stack.captured.length = 0;
+  stack.stallAfterDeltas = undefined;
   await stack.control("DELETE", "/_mock/behavior");
 });
 
@@ -40,7 +44,106 @@ function lastLine(r: RunResult): Record<string, unknown> | undefined {
   return r.lines[r.lines.length - 1];
 }
 
+interface InProcess {
+  chunks: Record<string, unknown>[];
+  error: string | undefined;
+  ms: number;
+}
+
+/** Runs one backend in this process with shorter limits; collects the chunk lines it writes. */
+async function runInProcess(backend: Backend, limits: Partial<Limits>): Promise<InProcess> {
+  const env = contractEnv(stack, PROMPT, backend);
+  const opts = {
+    baseUrl: env["ANTHROPIC_BASE_URL"] ?? "",
+    apiKey: env["ANTHROPIC_API_KEY"] ?? "",
+    model: env["RUNNER_MODEL"] ?? "",
+    prompt: PROMPT,
+    stateDir: env["RUNNER_STATE_DIR"],
+    limits,
+  };
+  const out: string[] = [];
+  const spy = vi.spyOn(process.stdout, "write").mockImplementation((c: string | Uint8Array) => {
+    out.push(String(c));
+    return true;
+  });
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const started = Date.now();
+  let error: string | undefined;
+  try {
+    await (backend === "agent_sdk" ? streamAnswerSdk(opts) : streamAnswer(opts));
+  } catch (e) {
+    if (!(e instanceof RunnerError)) throw e;
+    error = e.message;
+  } finally {
+    spy.mockRestore();
+    vi.restoreAllMocks();
+  }
+  const chunks = out
+    .join("")
+    .split("\n")
+    .filter((l) => l.startsWith("{"))
+    .map((l) => parseObject(l))
+    .filter((l) => l["type"] === "chunk");
+  return { chunks, error, ms: Date.now() - started };
+}
+
+// Limits about 30 times shorter than the contract values; the answer lasts longer than all of them.
+const SHORT: Partial<Limits> = { retryWindowMs: 1_500, requestTimeoutMs: 1_000, idleMs: 2_000 };
+const LONG_TEXT = "0123456789abcdefghijklmnopqrstuv";
+const LONG_REPLY = { text: LONG_TEXT, chunks: 16, chunkDelayMs: 250 }; // about 4 s
+
 describe.each(BACKENDS)("backend %s", (backend) => {
+  describe("limits (shorter limits injected)", () => {
+    it("an answer longer than every limit completes with every chunk", async () => {
+      await stack.control("POST", "/_mock/reply", LONG_REPLY);
+      const r = await runInProcess(backend, SHORT);
+      expect(r.error).toBeUndefined();
+      expect(r.ms).toBeGreaterThan(3_000);
+      expect(r.chunks.map((c) => c["seq"])).toEqual(r.chunks.map((_, i) => i + 1));
+      expect(r.chunks.map((c) => c["text"]).join("")).toBe(LONG_TEXT);
+    }, 30_000);
+
+    it("a long answer after a 429 retry completes: the retry limit ends with the retries", async () => {
+      await stack.control("POST", "/_mock/rate-limit", { count: 1, retryAfterSeconds: 0 });
+      await stack.control("POST", "/_mock/reply", LONG_REPLY);
+      const r = await runInProcess(backend, SHORT);
+      expect(r.error).toBeUndefined();
+      expect(r.chunks.map((c) => c["text"]).join("")).toBe(LONG_TEXT);
+      expect(messagesRequests(stack)).toHaveLength(2);
+    }, 30_000);
+
+    for (const status of [429, 529]) {
+      it(`persistent ${status} stops within the retry limit and at most 5 requests`, async () => {
+        await stack.control("POST", "/_mock/fail", { count: 50, status, retryAfterSeconds: 1 });
+        const r = await runInProcess(backend, { ...SHORT, retryWindowMs: 2_500 });
+        expect(r.error).toMatch(new RegExp(`rate limit or overload \\(HTTP ${status}\\)`));
+        expect(r.ms).toBeLessThan(2_500 + 3_000);
+        expect(r.chunks).toHaveLength(0);
+        const n = messagesRequests(stack).length;
+        expect(n).toBeGreaterThanOrEqual(2);
+        expect(n).toBeLessThanOrEqual(5);
+      }, 30_000);
+    }
+
+    it("persistent 429 with no wait stops at 5 requests", async () => {
+      await stack.control("POST", "/_mock/rate-limit", { count: 50, retryAfterSeconds: 0 });
+      // As in production: the idle limit is longer than the CLI wait between retries.
+      const r = await runInProcess(backend, { ...SHORT, retryWindowMs: 20_000, idleMs: 20_000 });
+      expect(r.error).toMatch(/rate limit or overload/);
+      expect(messagesRequests(stack).length).toBeLessThanOrEqual(5);
+    }, 30_000);
+
+    it("a stalled connection ends in an error after the idle limit", async () => {
+      await stack.control("POST", "/_mock/reply", LONG_REPLY);
+      stack.stallAfterDeltas = 1;
+      const r = await runInProcess(backend, SHORT);
+      expect(r.error).toMatch(/no data from the model for 2 s/);
+      // agent_sdk: the Claude Code process takes some seconds to stop after the abort.
+      expect(r.ms).toBeLessThan(2_000 + 5_000);
+      expect(r.chunks.map((c) => c["text"]).join("")).not.toBe(LONG_TEXT);
+    }, 30_000);
+  });
+
   describe("success path", () => {
     it("streams chunks then done and exits 0", async () => {
       const r = await runRunner(contractEnv(stack, PROMPT, backend), dir);

@@ -19,14 +19,17 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
     per-run Kubernetes Secret; the token never enters workflow history.
   - `executeInSandbox({ runId, ownerId, prompt, secretName })` — creates the pod (name
     `run-<runId>`), follows its log stream, forwards events to control-api (with `X-Owner-Id`),
-    heartbeats `lastSeq`. On retry it reattaches to the same pod. On cancel it deletes the pod.
+    heartbeats `lastSeq`. On retry it reattaches to the same pod. On cancel it stops
+    forwarding and keeps the pod: a cancel is not always a stop (e.g. a timed-out attempt whose
+    retry already follows the pod). After a stop, the workflow deletes the pod through
+    `deleteSandboxPod`.
     If control-api answers `409` to chunks (the run has ended there, e.g. a stored stop), it
     stops forwarding, deletes the pod, and succeeds.
     Retry policy: at most 3 attempts; a runner `error` line is non-retryable. When attempts
     end, the run ends `failed`.
   - `deleteSandboxPod(runId)` — deletes the pod `run-<runId>`. The workflow calls it once after
-    `executeInSandbox`, whatever its outcome (success, failure, retries used up, heartbeat or
-    start-to-close timeout), and before `revokeRunToken`. The pod is deleted when the run ends.
+    `executeInSandbox`, whatever its outcome (success, stop, failure, retries used up,
+    heartbeat or start-to-close timeout), and before `revokeRunToken`. The pod is deleted when the run ends.
     A missing pod (`404`) is success. If the delete still fails after its attempts, the
     workflow ignores it; the run state does not change. Workflow patch marker:
     `delete-sandbox-pod` (histories without it replay without the call).
@@ -40,6 +43,12 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
     `stopped` if a stop was stored after `executeInSandbox` ended but before the report.
 - **Timeouts and retries**:
   - `executeInSandbox`: start-to-close 30 min (upper bound for one run), heartbeat timeout 30 s.
+  - Worker shutdown (SIGTERM): the worker stops polling and waits for running activities at most
+    `AGENT_RUNTIME_SHUTDOWN_GRACE_SECONDS` (5 s). Then a running `executeInSandbox` stops
+    forwarding, keeps the pod, and ends with a retryable failure (`WorkerShutdown`) that carries
+    the last heartbeat. Another worker retries at once (no wait for the heartbeat timeout) and
+    reattaches from `lastSeq`. The Deployment's `terminationGracePeriodSeconds` exceeds the grace
+    period plus the telemetry flush.
   - `issueRunToken`, `deleteSandboxPod`, `revokeRunToken`: start-to-close 30 s, at most 5
     attempts.
   - `reportState`: start-to-close 30 s; retries until it succeeds (backoff from 0.5 s, at most
@@ -94,6 +103,11 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
 - **Retries**: on `429` or `529`, at most 5 model requests in total and at most 40 s; then
   `error`. On `401`, the `error` reason tells the user to renew the credential; `messages_api`
   does not retry, `agent_sdk` sends at most 3 requests (the Claude Code CLI retries internally).
+- **Answer length**: no total limit; the 40 s limit applies only to retries, before the first
+  `chunk`. The `executeInSandbox` start-to-close timeout is the outer limit.
+- **Stalled stream**: if no stream data arrives for 60 s, the runner stops the request.
+  It then writes an `error` line, e.g. "model stream stalled: no data from the model for 60 s".
+  The 60 s limit is longer than the 40 s retry limit, so a wait between retries never trips it.
 - **Output (stdout, JSON lines)**:
   - `{"type":"chunk","seq":N,"text":"..."}`
   - `{"type":"done"}`
