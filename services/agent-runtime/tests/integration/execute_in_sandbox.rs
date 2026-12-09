@@ -46,7 +46,7 @@ use agent_runtime::{
         sandbox::{ExecuteConfig, ExecuteEnd, SandboxError, SandboxService},
     },
     sandbox::pod::{PodRequest, RunnerBackend, SandboxConfig, build_pod, pod_name},
-    workflows::run::RunState,
+    workflows::run::{RunOutcome, RunState},
 };
 use axum::{
     Json, Router,
@@ -321,6 +321,10 @@ struct IngestCall {
 struct Ingest {
     /// Status for every call; `None` = 204.
     status: Option<u16>,
+    /// T124: `chunks` calls after this many accepted ones get `409` (the run has ended).
+    chunks_409_after: Option<usize>,
+    /// T125: body of a `200` answer to `state` (the stored final state); `None` = `204`.
+    state_answer: Option<Value>,
     calls: Vec<IngestCall>,
 }
 
@@ -331,7 +335,7 @@ async fn ingest_any(
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
-) -> StatusCode {
+) -> Response {
     let header = |name: &str| {
         headers
             .get(name)
@@ -344,7 +348,28 @@ async fn ingest_any(
         owner: header("x-owner-id"),
         body: serde_json::from_slice(&body).unwrap_or(Value::Null),
     });
-    StatusCode::from_u16(i.status.unwrap_or(204)).unwrap()
+    if let Some(status) = i.status {
+        return StatusCode::from_u16(status).unwrap().into_response();
+    }
+    let path = uri.path();
+    if let Some(after) = i.chunks_409_after
+        && path.ends_with("/chunks")
+    {
+        let n = i
+            .calls
+            .iter()
+            .filter(|c| c.path.ends_with("/chunks"))
+            .count();
+        if n > after {
+            return StatusCode::CONFLICT.into_response();
+        }
+    }
+    if let Some(answer) = i.state_answer.clone()
+        && path.ends_with("/state")
+    {
+        return (StatusCode::OK, Json(answer)).into_response();
+    }
+    StatusCode::NO_CONTENT.into_response()
 }
 
 // ---------- fixture ----------
@@ -447,7 +472,7 @@ impl Fixture {
         self
     }
 
-    async fn execute(&self, after_seq: u32) -> Result<(), SandboxError> {
+    async fn execute(&self, after_seq: u32) -> Result<ExecuteEnd, SandboxError> {
         let beats = self.heartbeats.clone();
         let heartbeat = move |seq: u32| beats.lock().unwrap().push(seq);
         tokio::time::timeout(
@@ -921,6 +946,52 @@ async fn a_run_that_ends_first_is_not_cancelled() {
     assert_eq!(f.deletes(), 1, "{:?}", f.kube_requests());
 }
 
+// ---------- the run ended in control-api (T124) ----------
+
+/// A stop stores `stopped` in control-api before the cancel reaches the activity (heartbeat
+/// answer, up to 1 s). The next chunk batch then gets `409`. That ends forwarding; it is not a
+/// failure.
+#[tokio::test]
+async fn a_409_on_chunks_ends_forwarding_and_deletes_the_pod() {
+    let f = Arc::new(Fixture::new(Kube::new(Start::Runs, long_answer(), 0)).await);
+    f.ingest.lock().unwrap().chunks_409_after = Some(2);
+    // No cancel arrives: the stop is still on its way to the activity.
+    let (_cancel, cancelled) = tokio::sync::oneshot::channel::<()>();
+
+    let end = f
+        .execute_cancellable(cancelled)
+        .await
+        .expect("a 409 on chunks is not a failure");
+
+    assert_eq!(end, ExecuteEnd::RunEnded);
+    assert!(f.kube.lock().unwrap().pod.is_none(), "the pod is deleted");
+    assert_eq!(f.deletes(), 1, "{:?}", f.kube_requests());
+    let chunk_calls = || {
+        f.ingest_calls()
+            .iter()
+            .filter(|c| c.path.ends_with("/chunks"))
+            .count()
+    };
+    assert_eq!(chunk_calls(), 3, "two accepted batches, then the 409");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(chunk_calls(), 3, "no chunk call after the 409");
+    assert!(
+        !f.ingest_calls().iter().any(|c| c.path.ends_with("/state")),
+        "the workflow reports the state, not the activity"
+    );
+}
+
+#[tokio::test]
+async fn a_409_on_the_first_batch_also_ends_as_run_ended() {
+    let f = Fixture::new(Kube::new(Start::Runs, vec![chunk(1, "one"), done()], 0)).await;
+    f.ingest.lock().unwrap().chunks_409_after = Some(0);
+
+    let end = f.execute(0).await.expect("not a failure");
+
+    assert_eq!(end, ExecuteEnd::RunEnded);
+    assert!(f.kube.lock().unwrap().pod.is_none(), "the pod is deleted");
+}
+
 /// T118: `deleteSandboxPod` removes the pod that a retryable error left, and is idempotent.
 #[tokio::test]
 async fn delete_sandbox_pod_removes_a_kept_pod_and_is_idempotent() {
@@ -1022,5 +1093,63 @@ async fn report_state_errors_are_classified() {
         assert_eq!(err.retryable, retryable, "HTTP {status}: {err}");
         assert!(err.message.contains(&status.to_string()), "{err}");
         assert!(!err.message.contains(INGEST_TOKEN), "no ingest credential");
+    }
+}
+
+/// T125: control-api answers with the stored final state. A stop that control-api stored before
+/// the report wins over the reported `completed`.
+#[tokio::test]
+async fn report_state_returns_the_stored_final_state() {
+    let f = Fixture::new(Kube::new(Start::Runs, vec![], 0)).await;
+    f.ingest.lock().unwrap().state_answer = Some(json!({"state": "stopped"}));
+    let stored = f
+        .service
+        .report_state(&report(RunState::Completed, None))
+        .await
+        .expect("200");
+    assert_eq!(
+        stored,
+        Some(RunOutcome {
+            state: RunState::Stopped,
+            failure_reason: None
+        })
+    );
+
+    f.ingest.lock().unwrap().state_answer =
+        Some(json!({"state": "failed", "failureReason": "renew the credential"}));
+    let stored = f
+        .service
+        .report_state(&report(RunState::Failed, Some("renew the credential")))
+        .await
+        .expect("200");
+    assert_eq!(
+        stored,
+        Some(RunOutcome {
+            state: RunState::Failed,
+            failure_reason: Some("renew the credential".to_owned())
+        })
+    );
+}
+
+/// An answer without a usable stored state (an older control-api: `204`; a body that is not a
+/// final state) keeps the reported state: `None`.
+#[tokio::test]
+async fn report_state_without_a_stored_state_returns_none() {
+    let f = Fixture::new(Kube::new(Start::Runs, vec![], 0)).await;
+    let stored = f
+        .service
+        .report_state(&report(RunState::Completed, None))
+        .await
+        .expect("204");
+    assert_eq!(stored, None, "204: no stored state");
+
+    for answer in [json!({"state": "running"}), json!({"other": 1})] {
+        f.ingest.lock().unwrap().state_answer = Some(answer.clone());
+        let stored = f
+            .service
+            .report_state(&report(RunState::Completed, None))
+            .await
+            .expect("200 is accepted");
+        assert_eq!(stored, None, "{answer}");
     }
 }

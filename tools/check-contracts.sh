@@ -22,13 +22,14 @@ check services/agent-runtime/api/v1/README.md \
   'agent-runtime.RunWorkflow' '.runs' 'run-<run id>' '{ runId, ownerId, prompt }' \
   'Signal** `stop`' 'Query** `state`' \
   'issueRunToken' 'executeInSandbox' 'deleteSandboxPod' 'revokeRunToken' 'reportState' \
+  '→ `{ state, failureReason? }` or' \
   'RUN_ID' 'RUN_PROMPT' 'ANTHROPIC_BASE_URL' 'ANTHROPIC_API_KEY' 'RUNNER_MODEL' 'RUNNER_BACKEND' 'RUNNER_STATE_DIR' 'at most 5 model requests' \
   '"type":"chunk"' '"type":"done"' '"type":"error"'
 
 # shellcheck disable=SC2016
 check services/control-api/api/v1/internal.md \
   'POST /internal/v1/runs/{id}/chunks' 'POST /internal/v1/runs/{id}/state' \
-  '`204`' '`409`' 'X-Owner-Id' 'app.owner_id'
+  '`204`' '`409`' '`200 { state, failureReason? }`' 'X-Owner-Id' 'app.owner_id'
 
 # shellcheck disable=SC2016
 check services/credential-broker/api/v1/README.md \

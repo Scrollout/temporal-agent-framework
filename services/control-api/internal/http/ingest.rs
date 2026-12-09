@@ -1,5 +1,7 @@
 //! Ingest API (T053; FR-003, FR-005, FR-006): `POST /internal/v1/runs/{id}/chunks` and
 //! `POST /internal/v1/runs/{id}/state`. Caller: agent-runtime, on the internal network only.
+//! The `state` answer carries the stored final state (T125): agent-runtime ends the workflow
+//! with it, so the workflow result matches what users see.
 //!
 //! Source: `api/v1/internal.md` §2 (copy of contracts/internal-contracts.md §2), data-model.md
 //! ("Run", "OutputChunk", "Data ownership and access control").
@@ -18,10 +20,10 @@ use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{AppState, problem};
-use crate::store::{AppendOutcome, FinalOutcome, FinalState, StoreError};
+use crate::store::{AppendOutcome, FinalOutcome, FinalState, StoreError, StoredRun};
 
 /// Header that names the run's owner (from the workflow input).
 pub(crate) const OWNER_HEADER: &str = "x-owner-id";
@@ -52,6 +54,25 @@ struct ChunkItem {
 pub(crate) struct StateBody {
     state: String,
     failure_reason: Option<String>,
+}
+
+/// Answer of `state` (T125): the final state that control-api holds. It differs from the
+/// request if the run ended before (e.g. a user stop stored `stopped` first).
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StoredStateBody {
+    state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure_reason: Option<String>,
+}
+
+impl From<StoredRun> for StoredStateBody {
+    fn from(run: StoredRun) -> Self {
+        Self {
+            state: run.state.as_str(),
+            failure_reason: run.failure_reason,
+        }
+    }
 }
 
 /// `POST /internal/v1/runs/{id}/chunks` → `204`; duplicate seqs are ignored; `409` after a
@@ -91,8 +112,8 @@ pub(crate) async fn chunks(
     }
 }
 
-/// `POST /internal/v1/runs/{id}/state` → `204`. A final state is written once; later calls
-/// give `204` and change nothing.
+/// `POST /internal/v1/runs/{id}/state` → `200 { state, failureReason? }`: the stored final
+/// state. A final state is written once; later calls change nothing and get the stored state.
 pub(crate) async fn state(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -123,8 +144,8 @@ pub(crate) async fn state(
         .set_final_state(owner_id, &id, &final_state)
         .await
     {
-        Ok(FinalOutcome::Changed(_) | FinalOutcome::Unchanged(_)) => {
-            StatusCode::NO_CONTENT.into_response()
+        Ok(FinalOutcome::Changed(run) | FinalOutcome::Unchanged(run)) => {
+            Json(StoredStateBody::from(run)).into_response()
         }
         Ok(FinalOutcome::NotFound) => problem(StatusCode::NOT_FOUND, NOT_FOUND_DETAIL),
         Err(e) => internal_error(&id, "storing the final state failed", &e),

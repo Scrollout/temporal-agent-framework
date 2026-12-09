@@ -29,4 +29,7 @@ The first four histories have no `delete-sandbox-pod` patch marker (T118); the o
 `us1-report-state-retried` (T120): `reportState` succeeds after more attempts than the old limit of 5.
 To record one case only: append the test name, e.g. `cargo test --test run_workflow -- exhausted_retries_delete_the_pod_before_revoke`.
 US2 (T060): `cargo test --test stop` writes `us2-stop-while-streaming`, `us2-stop-before-sandbox` and `us2-stop-after-completion` with the same switch.
+T124: `us2-stop-and-run-ended-in-one-task`: the stop signal and the end of `executeInSandbox` are in one workflow task; the run ends `stopped`.
+T125: `us2-stop-stored-after-completion`: the `reportState` answer carries the stored state `stopped`; the result is `stopped`.
+Both record with the same switch (`cargo test --test stop`).
 Record only for new cases: never overwrite a committed history. Check the files for `rtk_` and `sk-ant-` (the harness checks too).

@@ -21,7 +21,8 @@
 //!   request) keeps the first text; `Run.last_seq` is the highest stored `seq` and never goes
 //!   down;
 //! - `state`: only final states (`completed`, `stopped`, `failed`) are accepted, anything else
-//!   gives `400`; `failureReason` is stored only with `failed`.
+//!   gives `400`; `failureReason` is stored only with `failed`; the `200` answer is the stored
+//!   final state `{ state, failureReason? }` (T125).
 //!
 //! SQL rule (constitution VIII): all SQL lives in `tests/contract/sql/*.sql` and the shared
 //! files of the access tests. `run_sql` is the single place that loads SQL text.
@@ -311,10 +312,29 @@ impl Env {
 
     /// `POST /internal/v1/runs/{id}/state` as agent-runtime. Returns the status.
     async fn post_state(&self, id: &str, body: serde_json::Value) -> u16 {
-        self.post(AGENT_RUNTIME, id, "state", body)
-            .await
-            .status()
-            .as_u16()
+        self.post_state_answer(id, body).await.0
+    }
+
+    /// As [`post_state`](Self::post_state); also returns the JSON answer (`Null` if none) and
+    /// its `Content-Type`.
+    async fn post_state_answer(
+        &self,
+        id: &str,
+        body: serde_json::Value,
+    ) -> (u16, serde_json::Value, Option<String>) {
+        let resp = self.post(AGENT_RUNTIME, id, "state", body).await;
+        let status = resp.status().as_u16();
+        let content_type = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .map(|v| v.to_str().unwrap_or_default().to_owned());
+        let bytes = resp.bytes().await.expect("answer body");
+        let answer = if bytes.is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_slice(&bytes).expect("JSON answer")
+        };
+        (status, answer, content_type)
     }
 }
 
@@ -455,7 +475,7 @@ async fn chunks_after_a_final_state_set_through_ingest_give_409() {
     assert_eq!(env.post_chunks(&id, &[(1, "one")]).await, 204);
     assert_eq!(
         env.post_state(&id, json!({ "state": "stopped" })).await,
-        204
+        200
     );
 
     assert_eq!(env.post_chunks(&id, &[(2, "late")]).await, 409);
@@ -471,7 +491,7 @@ async fn a_final_state_sets_ended_at() {
     let env = Env::start().await;
     for state in ["completed", "stopped"] {
         let id = env.fixture_run(OWNER, "running", "", &[]).await;
-        assert_eq!(env.post_state(&id, json!({ "state": state })).await, 204);
+        assert_eq!(env.post_state(&id, json!({ "state": state })).await, 200);
         let run = env.run_state(&id).await;
         assert_eq!(run.state, state);
         assert_eq!(run.failure_reason, None, "no failure reason for {state}");
@@ -485,7 +505,7 @@ async fn failed_stores_the_failure_reason() {
     let env = Env::start().await;
     let id = env.fixture_run(OWNER, "running", "", &[]).await;
     let body = json!({ "state": "failed", "failureReason": "renew the credential" });
-    assert_eq!(env.post_state(&id, body).await, 204);
+    assert_eq!(env.post_state(&id, body).await, 200);
     let run = env.run_state(&id).await;
     assert_eq!(run.state, "failed");
     assert_eq!(run.failure_reason.as_deref(), Some("renew the credential"));
@@ -499,22 +519,73 @@ async fn a_final_state_is_written_once() {
     let id = env.fixture_run(OWNER, "running", "", &[]).await;
     assert_eq!(
         env.post_state(&id, json!({ "state": "completed" })).await,
-        204
+        200
     );
     let first = env.run_state(&id).await;
     assert_eq!(first.state, "completed");
     assert!(first.ended_at.is_some());
 
-    // Later calls give 204 and change nothing: not the state, the reason, or ended_at
+    // Later calls give 200 and change nothing: not the state, the reason, or ended_at
     // (data-model.md Run.state "Final states never change", Run.ended_at "first transition").
     for body in [
         json!({ "state": "completed" }),
         json!({ "state": "stopped" }),
         json!({ "state": "failed", "failureReason": "too late" }),
     ] {
-        assert_eq!(env.post_state(&id, body.clone()).await, 204, "{body}");
+        assert_eq!(env.post_state(&id, body.clone()).await, 200, "{body}");
         assert_eq!(env.run_state(&id).await, first, "unchanged after {body}");
     }
+    env.finish().await;
+}
+
+/// T125: the answer is the final state that control-api holds, so agent-runtime can end the
+/// workflow with it.
+#[tokio::test]
+async fn the_answer_carries_the_stored_final_state() {
+    let env = Env::start().await;
+    let id = env.fixture_run(OWNER, "running", "", &[]).await;
+    let (status, answer, content_type) = env
+        .post_state_answer(&id, json!({ "state": "completed" }))
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        answer,
+        json!({ "state": "completed" }),
+        "no failureReason key"
+    );
+    assert_eq!(content_type.as_deref(), Some("application/json"));
+
+    let id = env.fixture_run(OWNER, "running", "", &[]).await;
+    let body = json!({ "state": "failed", "failureReason": "renew the credential" });
+    let (status, answer, _) = env.post_state_answer(&id, body.clone()).await;
+    assert_eq!(status, 200);
+    assert_eq!(answer, body);
+    env.finish().await;
+}
+
+/// T125: a stop stored `stopped` first (e.g. after `executeInSandbox` ended, before the
+/// report). The later report changes nothing, and the answer names the stored state.
+#[tokio::test]
+async fn the_answer_to_a_late_report_is_the_state_stored_first() {
+    let env = Env::start().await;
+    let id = env.fixture_run(OWNER, "stopped", "", &[]).await;
+    let (status, answer, _) = env
+        .post_state_answer(&id, json!({ "state": "completed" }))
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(answer, json!({ "state": "stopped" }));
+
+    let id = env
+        .fixture_run(OWNER, "failed", "renew the credential", &[])
+        .await;
+    let (status, answer, _) = env
+        .post_state_answer(&id, json!({ "state": "stopped" }))
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        answer,
+        json!({ "state": "failed", "failureReason": "renew the credential" })
+    );
     env.finish().await;
 }
 

@@ -8,7 +8,9 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
 - **Workflow type**: `agent-runtime.RunWorkflow`.
 - **Workflow ID**: `run-<run id>`.
 - **Input**: `{ runId, ownerId, prompt }`.
-- **Signal** `stop`: no payload. Cancels the sandbox activity; the final state is `stopped`.
+- **Signal** `stop`: no payload. Cancels the sandbox activity; the final state is `stopped`. If
+  the stop is set when `executeInSandbox` ends (e.g. both reach the workflow in one task), the
+  final state is `stopped`, whatever the activity result.
 - **Query** `state`: returns `{ state, failureReason? }`.
 - **Result**: `{ state, failureReason? }`.
 - **Activities** (all idempotent, keyed by `runId`; each takes one input, a bare `runId` string
@@ -18,6 +20,8 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
   - `executeInSandbox({ runId, ownerId, prompt, secretName })` — creates the pod (name
     `run-<runId>`), follows its log stream, forwards events to control-api (with `X-Owner-Id`),
     heartbeats `lastSeq`. On retry it reattaches to the same pod. On cancel it deletes the pod.
+    If control-api answers `409` to chunks (the run has ended there, e.g. a stored stop), it
+    stops forwarding, deletes the pod, and succeeds.
     Retry policy: at most 3 attempts; a runner `error` line is non-retryable. When attempts
     end, the run ends `failed`.
   - `deleteSandboxPod(runId)` — deletes the pod `run-<runId>`. The workflow calls it once after
@@ -29,8 +33,11 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
   - `revokeRunToken(runId)` — always runs exactly once at the end: after success, stop, or
     failure, and also when `issueRunToken` fails (a token may exist after a lost response;
     revoke is idempotent).
-  - `reportState({ runId, ownerId, state, failureReason? })` — calls the control-api ingest
-    endpoint with `X-Owner-Id`.
+  - `reportState({ runId, ownerId, state, failureReason? })` → `{ state, failureReason? }` or
+    `null` — calls the control-api ingest endpoint with `X-Owner-Id`. Returns the final state
+    that control-api holds (its answer); `null` if the answer has none. Control-api holds the
+    final state: the workflow result and the `state` query take the returned state, e.g.
+    `stopped` if a stop was stored after `executeInSandbox` ended but before the report.
 - **Timeouts and retries**:
   - `executeInSandbox`: start-to-close 30 min (upper bound for one run), heartbeat timeout 30 s.
   - `issueRunToken`, `deleteSandboxPod`, `revokeRunToken`: start-to-close 30 s, at most 5
@@ -48,8 +55,11 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
 
 - `POST /internal/v1/runs/{id}/chunks` body `{ items: [{ seq, text }] }`
   → `204`. Duplicate `seq` values are ignored. After a final state → `409`.
-- `POST /internal/v1/runs/{id}/state` body `{ state, failureReason? }` → `204`. A final state
-  is written once; later calls → `204` without change.
+- `POST /internal/v1/runs/{id}/state` body `{ state, failureReason? }` →
+  `200 { state, failureReason? }`: the final state that control-api holds. A final state is
+  written once; later calls change nothing and get the stored state (e.g. `stopped` from a user
+  stop, not the reported `completed`). An older control-api answered `204` with no body; the
+  caller then keeps the state it reported.
 - Each request carries the header `X-Owner-Id` (the run's owner, from the workflow input);
   control-api sets it as `app.owner_id` for row-level security.
 - Authentication: a service credential from configuration.

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use temporalio_macros::activities;
 use temporalio_sdk::activities::{ActivityContext, ActivityError};
 
-use crate::workflows::run::RunState;
+use crate::workflows::run::{RunOutcome, RunState};
 
 mod broker_client;
 pub mod metrics;
@@ -122,6 +122,10 @@ impl RunActivities {
         let _ = recorder.await;
         match result {
             Ok(ExecuteEnd::Done) => Ok(()),
+            // T124: the run already ended in control-api (a stop stored there first). Not a
+            // failure: the workflow ends `stopped` if a stop was requested, and takes the state
+            // that control-api holds from the `reportState` answer (T125).
+            Ok(ExecuteEnd::RunEnded) => Ok(()),
             Ok(ExecuteEnd::Cancelled) => Err(ActivityError::cancelled()),
             Err(e) => Err(e.into_activity_error()),
         }
@@ -156,7 +160,7 @@ impl RunActivities {
         self: Arc<Self>,
         _ctx: ActivityContext,
         input: ReportStateInput,
-    ) -> Result<(), ActivityError> {
+    ) -> Result<Option<RunOutcome>, ActivityError> {
         self.sandbox
             .report_state(&input)
             .await

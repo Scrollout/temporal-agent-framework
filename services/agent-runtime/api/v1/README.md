@@ -12,7 +12,9 @@ Related: [ingest API](../../../control-api/api/v1/internal.md) (target of `repor
 - **Workflow type**: `agent-runtime.RunWorkflow`.
 - **Workflow ID**: `run-<run id>`.
 - **Input**: `{ runId, ownerId, prompt }`.
-- **Signal** `stop`: no payload. Cancels the sandbox activity; the final state is `stopped`.
+- **Signal** `stop`: no payload. Cancels the sandbox activity; the final state is `stopped`. If
+  the stop is set when `executeInSandbox` ends (e.g. both reach the workflow in one task), the
+  final state is `stopped`, whatever the activity result.
 - **Query** `state`: returns `{ state, failureReason? }`.
 - **Result**: `{ state, failureReason? }`.
 - **Activities** (all idempotent, keyed by `runId`; each takes one input, a bare `runId` string
@@ -22,6 +24,8 @@ Related: [ingest API](../../../control-api/api/v1/internal.md) (target of `repor
   - `executeInSandbox({ runId, ownerId, prompt, secretName })` — creates the pod (name
     `run-<runId>`), follows its log stream, forwards events to control-api (with `X-Owner-Id`),
     heartbeats `lastSeq`. On retry it reattaches to the same pod. On cancel it deletes the pod.
+    If control-api answers `409` to chunks (the run has ended there, e.g. a stored stop), it
+    stops forwarding, deletes the pod, and succeeds.
     Retry policy: at most 3 attempts; a runner `error` line is non-retryable. When attempts
     end, the run ends `failed`.
   - `deleteSandboxPod(runId)` — deletes the pod `run-<runId>`. The workflow calls it once after
@@ -33,8 +37,11 @@ Related: [ingest API](../../../control-api/api/v1/internal.md) (target of `repor
   - `revokeRunToken(runId)` — always runs exactly once at the end: after success, stop, or
     failure, and also when `issueRunToken` fails (a token may exist after a lost response;
     revoke is idempotent).
-  - `reportState({ runId, ownerId, state, failureReason? })` — calls the control-api ingest
-    endpoint with `X-Owner-Id`.
+  - `reportState({ runId, ownerId, state, failureReason? })` → `{ state, failureReason? }` or
+    `null` — calls the control-api ingest endpoint with `X-Owner-Id`. Returns the final state
+    that control-api holds (its answer); `null` if the answer has none. Control-api holds the
+    final state: the workflow result and the `state` query take the returned state, e.g.
+    `stopped` if a stop was stored after `executeInSandbox` ended but before the report.
 - **Timeouts and retries**:
   - `executeInSandbox`: start-to-close 30 min (upper bound for one run), heartbeat timeout 30 s.
   - `issueRunToken`, `deleteSandboxPod`, `revokeRunToken`: start-to-close 30 s, at most 5

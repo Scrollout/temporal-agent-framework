@@ -10,8 +10,11 @@ Related: [agent-runtime workflow](../../../agent-runtime/api/v1/README.md) (the 
 
 - `POST /internal/v1/runs/{id}/chunks` body `{ items: [{ seq, text }] }`
   → `204`. Duplicate `seq` values are ignored. After a final state → `409`.
-- `POST /internal/v1/runs/{id}/state` body `{ state, failureReason? }` → `204`. A final state
-  is written once; later calls → `204` without change.
+- `POST /internal/v1/runs/{id}/state` body `{ state, failureReason? }` →
+  `200 { state, failureReason? }`: the final state that control-api holds. A final state is
+  written once; later calls change nothing and get the stored state (e.g. `stopped` from a user
+  stop, not the reported `completed`). An older control-api answered `204` with no body; the
+  caller then keeps the state it reported.
 - Each request carries the header `X-Owner-Id` (the run's owner, from the workflow input);
   control-api sets it as `app.owner_id` for row-level security.
 - Authentication: a service credential from configuration.

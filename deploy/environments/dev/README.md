@@ -134,7 +134,7 @@ Dev and test only. Prod never gets the mock model (it records credentials).
 3. Apply the dev overlays (`services/*/deploy/overlays/dev`, `apps/ui/deploy/overlays/dev`), with the placeholder
    image pins replaced by the local images, and apply `tools/e2e/mock-model/deploy` (dev and test only).
    Set `AGENT_RUNTIME_SANDBOX_IMAGE` to a digest reference. Tag the runner image `repo@sha256:<digest>` with `k3s ctr images tag`.
-4. Run `tools/e2e/us1_start_stream.sh --context <ctx>`. Reference result (2026-12-09): 37 passed, 0 failed, exit 0.
+4. Run `tools/e2e/us1_start_stream.sh --context <ctx>`. Reference result (2026-12-09, HEAD `010f7dc` plus the Phase 20 working tree): 37 passed, 0 failed, exit 0.
    The script also runs the cluster credential probe (`services/credential-broker/tests/security/credential_probe.rs`).
    The probe test sets a random canary as the broker credential, sets `AGENT_RUNTIME_PROBE_EGRESS_URL` on the agent-runtime
    Deployment (sandbox pods then start in runner probe mode), runs one probe run, and restores both. It needs the OpenTelemetry
@@ -142,18 +142,18 @@ Dev and test only. Prod never gets the mock model (it records credentials).
    Run `tools/e2e/us2_stop.sh --context <ctx>` for stop (US2): scenario 4 and stop of a streaming run.
    The CLI stops the streaming run; a `cli follow` of the run exits 2. `curl` checks the HTTP details.
    The script builds `apps/cli` with `cargo` (or set `E2E_CLI_BIN`).
-   Reference result (2026-12-09, HEAD `9232da1` plus the T123 working tree): 38 passed, 0 failed, exit 0.
+   Reference result (2026-12-09, HEAD `010f7dc` plus the Phase 20 working tree): 38 passed, 0 failed, exit 0.
    Run `tools/e2e/us3_cli.sh --context <ctx>` for the CLI (US3): scenario 5 and the CLI commands `run`, `list`, `follow`,
    `stop`, `get` with their exit codes. The script builds `apps/cli` with `cargo` (or set `E2E_CLI_BIN`).
-   Reference result (2026-12-09, HEAD `2f8c170` plus the US3 working tree): 74 passed, 0 failed, exit 0.
-   Regression on the same stack: `us1_start_stream.sh` 37 passed, `us2_stop.sh` 33 passed, 0 failed each.
+   Reference result (2026-12-09, HEAD `010f7dc` plus the Phase 20 working tree): 74 passed, 0 failed, exit 0.
+   Regression on the same stack: `us1_start_stream.sh` 37 passed, `us2_stop.sh` 38 passed, 0 failed each.
 5. Run the UI browser test against the dev stack. Port-forward `svc/ui` to `8081`, `svc/control-api` to `8080`, and
    `svc/mock-model` to `8089` (the UI config and the CORS setting of the dev overlays use these ports), then run in `apps/ui`:
    `E2E_UI_URL=http://localhost:8081 E2E_MOCK_MODEL_URL=http://127.0.0.1:8089 npx playwright test`.
    Reference result (2026-12-09): `start_stream.spec.ts` and `stop.spec.ts` 2 passed (25 s), exit 0.
    `cross_client.spec.ts` (scenarios 6 and 7) also needs the CLI: build `apps/cli` (`cargo build`), then add
    `E2E_CLI="<repo>/apps/cli/target/debug/cli --api-url http://127.0.0.1:8080"`.
-   Reference result (2026-12-09, HEAD `2f8c170` plus the US3 working tree): all 4 specs passed (45 s), exit 0.
+   Reference result (2026-12-09, HEAD `010f7dc` plus the Phase 20 working tree): all 4 specs passed (44 s), exit 0.
 
 ## Stop and remove
 
@@ -167,6 +167,10 @@ wsl.exe --unregister k3s-dev    # DELETE the distro and its disk
 - The distro shares the WSL VM memory with other distros (15 GiB total on the reference host).
   `.wslconfig` is not changed by this recipe.
 - k3d + Kata fails on rootless and rootful Docker (no systemd) **[tested, fails]**.
+- During a rollout, the old pod shows `Completed` for 1 to 2 s, then the ReplicaSet deletes it.
+  The service drained on SIGTERM and exited 0. This is normal **[verified, T128]**.
+- After `wsl.exe --terminate k3s-dev`, the pods restart in place (RESTARTS + 1). No pod stays `Completed`.
+  agent-runtime can restart twice, because Temporal starts later **[verified, T128]**.
 
 ## Fallback: Hyper-V (or KVM/libvirt) VM **[unverified]**
 

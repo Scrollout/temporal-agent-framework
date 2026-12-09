@@ -162,8 +162,9 @@ and is not lost.
   time, without the credential value.
 - **FR-015**: The system MUST run in dev, test, and prod from one build, with differences only in
   configuration.
-- **FR-016**: Each component MUST emit structured logs, metrics, and traces that correlate to the
-  run, without secrets.
+- **FR-016**: Each framework service and the sandbox runner MUST emit structured logs, metrics,
+  and traces that correlate to the run, without secrets.
+  This requirement does not apply to the clients (the UI and the CLI).
 - **FR-017**: The tracer bullet serves a single user without login. The UI and the interface
   MUST be reachable only from the developer machine in dev and from the internal network in test
   and prod. User sign-in comes in a later feature.

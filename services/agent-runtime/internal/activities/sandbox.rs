@@ -16,8 +16,11 @@
 //!   chunks are skipped by `seq`.
 //! - Heartbeat the last forwarded `seq` after each batch and at least every
 //!   `heartbeat_interval`, also while the pod starts or the runner is silent (rate limit wait).
-//! - `done` → `Ok(())`. `error` → non-retryable failure with the runner's reason. The final state
-//!   is reported by the workflow through `reportState`, not here.
+//! - `done` → [`ExecuteEnd::Done`]. `error` → non-retryable failure with the runner's reason. The
+//!   final state is reported by the workflow through `reportState`, not here.
+//! - Ingest `409` on a chunk batch (the run already has a final state in control-api, e.g. a stop
+//!   stored `stopped` before the cancel arrived) → [`ExecuteEnd::RunEnded`]: forwarding ends, the
+//!   pod is deleted, an info log. Not a failure (T124).
 //!
 //! Pod deletion: `execute` deletes the pod after `Ok` or a fatal error. It cannot see the other
 //! ends (retries used up on a retryable error, a heartbeat timeout, the start-to-close timeout),
@@ -46,6 +49,7 @@ use tracing::Instrument;
 
 use super::{ExecuteInSandboxInput, ReportStateInput};
 use crate::sandbox::pod::{PodRequest, SandboxConfig, build_pod, pod_name};
+use crate::workflows::run::RunOutcome;
 
 /// Required: base URL of the control-api ingest API, e.g. `http://control-api:8080`.
 pub const ENV_INGEST_URL: &str = "AGENT_RUNTIME_INGEST_URL";
@@ -251,6 +255,9 @@ impl ExecuteConfig {
 pub struct SandboxError {
     pub retryable: bool,
     pub message: String,
+    /// control-api answered `409` to chunks: the run has a final state there (T124).
+    /// [`SandboxService::execute`] turns this into [`ExecuteEnd::RunEnded`].
+    run_ended: bool,
 }
 
 impl fmt::Display for SandboxError {
@@ -266,6 +273,7 @@ impl SandboxError {
         Self {
             retryable: true,
             message: message.into(),
+            run_ended: false,
         }
     }
 
@@ -273,6 +281,16 @@ impl SandboxError {
         Self {
             retryable: false,
             message: message.into(),
+            run_ended: false,
+        }
+    }
+
+    fn run_ended(what: &str) -> Self {
+        Self {
+            run_ended: true,
+            ..Self::fatal(format!(
+                "control-api did not accept the run {what}: the run has already ended (HTTP 409)"
+            ))
         }
     }
 
@@ -338,14 +356,15 @@ impl IngestClient {
         })
     }
 
-    /// `POST /internal/v1/runs/{id}/{what}`. `run_id` is checked by the caller.
+    /// `POST /internal/v1/runs/{id}/{what}`. `run_id` is checked by the caller. Returns the
+    /// success response; its body is read only by `state`.
     async fn post(
         &self,
         run_id: &str,
         owner_id: &str,
         what: &str,
         body: &impl Serialize,
-    ) -> Result<(), SandboxError> {
+    ) -> Result<reqwest::Response, SandboxError> {
         let url = format!("{}/internal/v1/runs/{run_id}/{what}", self.base_url);
         let response = self
             .http
@@ -365,13 +384,11 @@ impl IngestClient {
             })?;
         let status = response.status();
         if status.is_success() {
-            return Ok(());
+            return Ok(response);
         }
         let code = status.as_u16();
         Err(match code {
-            409 => SandboxError::fatal(format!(
-                "control-api did not accept the run {what}: the run has already ended (HTTP 409)"
-            )),
+            409 => SandboxError::run_ended(what),
             408 | 425 | 429 | 500..=599 => SandboxError::retryable(format!(
                 "control-api is not available for the run {what} (HTTP {code})"
             )),
@@ -513,6 +530,10 @@ pub enum ExecuteEnd {
     Done,
     /// The activity was cancelled (`stop`): the pod is deleted and forwarding has stopped.
     Cancelled,
+    /// control-api answered `409` to a chunk batch: the run already has a final state there
+    /// (e.g. a stop stored `stopped` before the cancel reached the activity). Forwarding ends,
+    /// the pod is deleted. Not a failure (T124).
+    RunEnded,
 }
 
 /// State of `executeInSandbox` and `reportState`: the pod API of the sandbox namespace and the
@@ -541,26 +562,54 @@ impl SandboxService {
 
     /// `reportState`: `POST /internal/v1/runs/{id}/state`. Idempotent at control-api: a final
     /// state is written once, later calls change nothing.
-    pub async fn report_state(&self, input: &ReportStateInput) -> Result<(), SandboxError> {
+    ///
+    /// Returns the final state that control-api holds (T125): the `200` answer body. It differs
+    /// from the reported state if the run ended there first, e.g. a stop stored `stopped` after
+    /// `executeInSandbox` ended. `None` if the answer carries no final state (an older
+    /// control-api answers `204`): the reported state stands.
+    pub async fn report_state(
+        &self,
+        input: &ReportStateInput,
+    ) -> Result<Option<RunOutcome>, SandboxError> {
         self.report_state_inner(input)
             .instrument(telemetry::run_span(&input.run_id))
             .await
     }
 
-    async fn report_state_inner(&self, input: &ReportStateInput) -> Result<(), SandboxError> {
+    async fn report_state_inner(
+        &self,
+        input: &ReportStateInput,
+    ) -> Result<Option<RunOutcome>, SandboxError> {
         check_run_id(&input.run_id)?;
         let body = StateBody {
             state: input.state,
             failure_reason: input.failure_reason.as_deref(),
         };
-        self.ingest
+        let response = self
+            .ingest
             .post(&input.run_id, &input.owner_id, "state", &body)
             .await?;
-        tracing::info!(run_id = %input.run_id, state = ?input.state, "run state reported");
-        Ok(())
+        // A broken or empty body is not an error: the state is stored; only the answer is lost.
+        let stored = match response.bytes().await {
+            Ok(bytes) if !bytes.is_empty() => serde_json::from_slice::<RunOutcome>(&bytes)
+                .ok()
+                .filter(|o| o.state != crate::workflows::run::RunState::Running),
+            _ => None,
+        };
+        match &stored {
+            Some(s) if s.state != input.state => tracing::info!(
+                run_id = %input.run_id,
+                reported = ?input.state,
+                stored = ?s.state,
+                "run state reported; control-api holds another final state"
+            ),
+            _ => tracing::info!(run_id = %input.run_id, state = ?input.state, "run state reported"),
+        }
+        Ok(stored)
     }
 
-    /// Runs the sandbox for one run until the runner prints `done` or `error`.
+    /// Runs the sandbox for one run until the runner prints `done` or `error`, or control-api
+    /// answers `409` to a chunk batch ([`ExecuteEnd::RunEnded`]).
     /// `after_seq` is the last forwarded `seq` from the heartbeat details of an earlier attempt
     /// (0 on the first attempt).
     pub async fn execute(
@@ -568,13 +617,26 @@ impl SandboxService {
         input: &ExecuteInSandboxInput,
         after_seq: u32,
         heartbeat: &(dyn Fn(u32) + Send + Sync),
-    ) -> Result<(), SandboxError> {
+    ) -> Result<ExecuteEnd, SandboxError> {
         let result = self
             .execute_inner(input, after_seq, heartbeat)
             .instrument(telemetry::run_span(&input.run_id))
             .await;
-        // The run ends `completed` or `failed` after `Ok` or a fatal error. A retryable error
-        // keeps the pod: the next attempt reattaches to it.
+        let result = match result {
+            Ok(()) => Ok(ExecuteEnd::Done),
+            // T124: the run already has a final state in control-api (normally a stop that was
+            // stored before the cancel reached this activity). Forwarding ends here.
+            Err(e) if e.run_ended => {
+                tracing::info!(
+                    run_id = %input.run_id,
+                    "the run has ended in control-api: forwarding stopped"
+                );
+                Ok(ExecuteEnd::RunEnded)
+            }
+            Err(e) => Err(e),
+        };
+        // The run ends after `Ok` or a fatal error. A retryable error keeps the pod: the next
+        // attempt reattaches to it.
         if result.as_ref().is_ok() || result.as_ref().is_err_and(|e| !e.retryable) {
             self.delete_pod(&input.run_id)
                 .instrument(telemetry::run_span(&input.run_id))
@@ -604,7 +666,7 @@ impl SandboxService {
                     .await;
                 Ok(ExecuteEnd::Cancelled)
             }
-            result = self.execute(input, after_seq, heartbeat) => result.map(|()| ExecuteEnd::Done),
+            result = self.execute(input, after_seq, heartbeat) => result,
         }
     }
 

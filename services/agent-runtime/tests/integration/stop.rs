@@ -77,6 +77,22 @@ enum Case {
     BeforeSandbox,
     /// `stop` after the run completed, while the workflow revokes the token.
     AfterCompletion,
+    /// As `AfterCompletion`, but control-api stored the stop first: the `reportState` answer
+    /// carries the stored final state `stopped` (T125).
+    AfterCompletionStoredStopped,
+    /// `stop` and the end of `executeInSandbox` reach the workflow in one workflow task (T124):
+    /// control-api stored `stopped`, the next chunk batch got `409`, and the activity ended
+    /// (`ExecuteEnd::RunEnded` → success) before the cancel reached it.
+    StopAndRunEndedInOneTask,
+}
+
+impl Case {
+    fn stops_after_completion(self) -> bool {
+        matches!(
+            self,
+            Self::AfterCompletion | Self::AfterCompletionStoredStopped
+        )
+    }
 }
 
 /// Behaviour and counters of the mock activities, shared with the test body.
@@ -87,6 +103,8 @@ struct Calls {
     chunks: AtomicUsize,
     /// Set by the test once the `stop` signal is sent.
     stop_sent: AtomicBool,
+    /// `StopAndRunEndedInOneTask`: set by the test to let `executeInSandbox` end.
+    release_execute: AtomicBool,
     reports: Mutex<Vec<ReportStateInput>>,
     revoked_run_ids: Mutex<Vec<String>>,
     deleted_run_ids: Mutex<Vec<String>>,
@@ -99,6 +117,7 @@ impl Calls {
             log: Mutex::new(Vec::new()),
             chunks: AtomicUsize::new(0),
             stop_sent: AtomicBool::new(false),
+            release_execute: AtomicBool::new(false),
             reports: Mutex::new(Vec::new()),
             revoked_run_ids: Mutex::new(Vec::new()),
             deleted_run_ids: Mutex::new(Vec::new()),
@@ -171,7 +190,19 @@ impl MockActivities {
     ) -> Result<(), ActivityError> {
         assert_eq!(input.run_id, RUN_ID);
         self.calls.record("executeInSandbox");
-        if self.calls.case == Case::AfterCompletion {
+        if self.calls.case == Case::StopAndRunEndedInOneTask {
+            self.calls.record("chunk");
+            self.calls.chunks.fetch_add(1, Ordering::SeqCst);
+            self.calls
+                .wait_for("executeInSandbox released", |c| {
+                    c.release_execute.load(Ordering::SeqCst)
+                })
+                .await;
+            // The next batch got `409`: the real activity returns success (T124).
+            self.calls.record("executeInSandbox:run-ended");
+            return Ok(());
+        }
+        if self.calls.case.stops_after_completion() {
             for _ in 0..CHUNKS_BEFORE_STOP {
                 self.calls.record("chunk");
                 self.calls.chunks.fetch_add(1, Ordering::SeqCst);
@@ -216,7 +247,7 @@ impl MockActivities {
     ) -> Result<(), ActivityError> {
         self.calls.record("revokeRunToken");
         self.calls.revoked_run_ids.lock().unwrap().push(run_id);
-        if self.calls.case == Case::AfterCompletion {
+        if self.calls.case.stops_after_completion() {
             // The stop arrives now, after the run completed.
             self.calls
                 .wait_for("stop sent", |c| c.stop_sent.load(Ordering::SeqCst))
@@ -231,10 +262,18 @@ impl MockActivities {
         self: Arc<Self>,
         _ctx: ActivityContext,
         input: ReportStateInput,
-    ) -> Result<(), ActivityError> {
+    ) -> Result<Option<RunOutcome>, ActivityError> {
         self.calls.record("reportState");
         self.calls.reports.lock().unwrap().push(input);
-        Ok(())
+        // The ingest answer: the final state that control-api holds (T125). `None`: an answer
+        // without it (`204` of an older control-api).
+        Ok(match self.calls.case {
+            Case::AfterCompletionStoredStopped => Some(RunOutcome {
+                state: RunState::Stopped,
+                failure_reason: None,
+            }),
+            _ => None,
+        })
     }
 }
 
@@ -318,11 +357,12 @@ async fn run_and_stop(calls: &Arc<Calls>, history_name: &str) -> Finished {
                     .wait_for("issueRunToken started", |c| c.count("issueRunToken") > 0)
                     .await
             }
-            Case::AfterCompletion => {
+            Case::AfterCompletion | Case::AfterCompletionStoredStopped => {
                 calls
                     .wait_for("revokeRunToken started", |c| c.count("revokeRunToken") > 0)
                     .await
             }
+            Case::StopAndRunEndedInOneTask => unreachable!("see run_stop_in_one_task"),
         }
         let stopped_at = Instant::now();
         handle
@@ -491,5 +531,238 @@ async fn stop_after_the_run_completed_changes_nothing() {
     assert_final(&calls, &finished, RunState::Completed);
     assert_eq!(calls.count("executeInSandbox"), 1);
     assert_eq!(calls.count("deleteSandboxPod"), 1);
+    assert_revoked_once(&calls);
+}
+
+/// T125: the stop reached control-api after `executeInSandbox` ended, but before `reportState`.
+/// control-api stored `stopped` and answers the `completed` report with it. Result and query
+/// follow control-api.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_stored_after_the_run_completed_ends_stopped() {
+    let calls = Calls::new(Case::AfterCompletionStoredStopped);
+    let finished = run_and_stop(&calls, "us2-stop-stored-after-completion").await;
+
+    let reports = calls.reports.lock().unwrap().clone();
+    assert_eq!(reports.len(), 1, "one reportState call");
+    assert_eq!(
+        reports[0].state,
+        RunState::Completed,
+        "the workflow reports what it saw"
+    );
+    let stopped = RunOutcome {
+        state: RunState::Stopped,
+        failure_reason: None,
+    };
+    assert_eq!(finished.result, stopped, "the result is the stored state");
+    assert_eq!(finished.queried, stopped, "the query is the stored state");
+    assert_eq!(calls.count("deleteSandboxPod"), 1);
+    assert_revoked_once(&calls);
+}
+
+/// Event types of the Temporal history JSON (`event_type`).
+const WORKFLOW_TASK_STARTED: u64 = 6;
+const ACTIVITY_TASK_COMPLETED: u64 = 12;
+const WORKFLOW_EXECUTION_SIGNALED: u64 = 26;
+
+/// `(event_id, event_type)` of each event of the workflow history.
+fn history_events(handle_json: Vec<u8>) -> Vec<(u64, u64)> {
+    let value: serde_json::Value = serde_json::from_slice(&handle_json).expect("history JSON");
+    value["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .map(|e| {
+            (
+                e["event_id"].as_u64().expect("event_id"),
+                e["event_type"].as_u64().expect("event_type"),
+            )
+        })
+        .collect()
+}
+
+fn workflow_worker(runtime: &Runtime, client: &temporalio_client::Client, queue: &str) -> Worker {
+    let options = WorkerOptions::new(queue)
+        .register_workflow::<RunWorkflow>()
+        .expect("register RunWorkflow")
+        // No cache, no sticky queue: the next workflow task goes to any workflow worker.
+        .max_cached_workflows(0_usize)
+        .build();
+    Worker::new(runtime, client.clone(), options).expect("workflow worker")
+}
+
+/// T124 case: the `stop` signal and the end of `executeInSandbox` land in ONE workflow task.
+/// To make that certain, the workflow worker stops while `executeInSandbox` runs; the signal and
+/// the activity result then wait in history until a second workflow worker starts.
+async fn run_stop_in_one_task(calls: &Arc<Calls>, history_name: &str) -> Finished {
+    let env = WorkflowEnvironment::start_local(
+        LocalWorkflowEnvironmentOptions::builder()
+            .server_executable(server_executable())
+            .startup_timeout(Duration::from_secs(30))
+            .build(),
+    )
+    .await
+    .expect("start the Temporal dev server");
+    let client = env.client().clone();
+    let task_queue = format!("agent-runtime-stop-one-task-{}", std::process::id());
+
+    let runtime = Runtime::from_current_tokio(Default::default()).expect("runtime");
+    let activity_options = WorkerOptions::new(task_queue.as_str())
+        .register_activities(MockActivities {
+            calls: calls.clone(),
+        })
+        .max_heartbeat_throttle_interval(HEARTBEAT_THROTTLE_INTERVAL)
+        .build();
+    let mut activity_worker =
+        Worker::new(&runtime, client.clone(), activity_options).expect("activity worker");
+    let stop_activity_worker = activity_worker.shutdown_handle();
+    let mut first = workflow_worker(&runtime, &client, &task_queue);
+    let stop_first = first.shutdown_handle();
+    let (first_done, first_stopped) = tokio::sync::oneshot::channel::<()>();
+    let first_run = async {
+        let result = first.run().await;
+        let _ = first_done.send(());
+        result
+    };
+
+    let body = async {
+        let handle = client
+            .start_workflow(
+                RunWorkflow::run,
+                RunInput {
+                    run_id: RUN_ID.to_owned(),
+                    owner_id: OWNER_ID.to_owned(),
+                    prompt: PROMPT.to_owned(),
+                },
+                WorkflowStartOptions::new(task_queue.as_str(), format!("run-{RUN_ID}")).build(),
+            )
+            .await
+            .expect("start RunWorkflow");
+        calls
+            .wait_for("executeInSandbox started", |c| {
+                c.count("executeInSandbox") > 0
+            })
+            .await;
+        // No workflow worker from now on: new events wait for the next workflow task.
+        stop_first();
+        first_stopped.await.expect("first workflow worker stopped");
+
+        let stopped_at = Instant::now();
+        handle
+            .signal(RunWorkflow::stop, (), WorkflowSignalOptions::default())
+            .await
+            .expect("send stop");
+        calls.stop_sent.store(true, Ordering::SeqCst);
+        calls.release_execute.store(true, Ordering::SeqCst);
+        // Wait until history holds both the signal and the activity result.
+        let deadline = Instant::now() + WAIT_LIMIT;
+        let events = loop {
+            let json = handle
+                .fetch_history(Default::default())
+                .to_json()
+                .await
+                .expect("history");
+            let events = history_events(json);
+            let count = |t| events.iter().filter(|(_, et)| *et == t).count();
+            // The first completed activity is `issueRunToken`; the second `executeInSandbox`.
+            if count(ACTIVITY_TASK_COMPLETED) >= 2 && count(WORKFLOW_EXECUTION_SIGNALED) == 1 {
+                break events;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "signal and activity result in history"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        let id_of = |t| {
+            events
+                .iter()
+                .filter(|(_, et)| *et == t)
+                .map(|(id, _)| *id)
+                .max()
+                .unwrap()
+        };
+        let last_task_started = events
+            .iter()
+            .filter(|(_, et)| *et == WORKFLOW_TASK_STARTED)
+            .map(|(id, _)| *id)
+            .max()
+            .unwrap();
+        assert!(
+            last_task_started < id_of(ACTIVITY_TASK_COMPLETED)
+                && last_task_started < id_of(WORKFLOW_EXECUTION_SIGNALED),
+            "both events wait for the same workflow task: {events:?}"
+        );
+
+        let mut second = workflow_worker(&runtime, &client, &task_queue);
+        let stop_second = second.shutdown_handle();
+        let outcome = async {
+            let result = tokio::time::timeout(
+                RESULT_TIMEOUT,
+                handle.get_result(WorkflowGetResultOptions::default()),
+            )
+            .await
+            .expect("workflow result within the time limit")
+            .expect("workflow completes with a result");
+            let stop_latency = stopped_at.elapsed();
+            let queried = handle
+                .query(RunWorkflow::state, (), WorkflowQueryOptions::default())
+                .await
+                .expect("query state");
+            if let Ok(dir) = std::env::var(RECORD_DIR_VAR) {
+                let json = handle
+                    .fetch_history(Default::default())
+                    .to_json()
+                    .await
+                    .expect("fetch the workflow history as JSON");
+                std::fs::write(
+                    std::path::Path::new(&dir).join(format!("{history_name}.json")),
+                    json,
+                )
+                .expect("write the history file");
+            }
+            stop_second();
+            stop_activity_worker();
+            Finished {
+                result,
+                queried,
+                stop_latency,
+            }
+        };
+        let (finished, second_result) = tokio::join!(outcome, second.run());
+        second_result.expect("second workflow worker stops cleanly");
+        finished
+    };
+    let (finished, first_result, activity_result) =
+        tokio::join!(body, first_run, activity_worker.run());
+    first_result.expect("first workflow worker stops cleanly");
+    activity_result.expect("activity worker stops cleanly");
+    env.shutdown().await.expect("stop the Temporal dev server");
+    finished
+}
+
+/// T124: a stop and a `409`-ended `executeInSandbox` in one workflow task give `stopped`, never
+/// `completed` or `failed`.
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_and_run_ended_in_one_task_end_stopped() {
+    let calls = Calls::new(Case::StopAndRunEndedInOneTask);
+    let finished = run_stop_in_one_task(&calls, "us2-stop-and-run-ended-in-one-task").await;
+
+    assert_eq!(
+        calls.count("executeInSandbox:run-ended"),
+        1,
+        "{:?}",
+        calls.log()
+    );
+    let reports = calls.reports.lock().unwrap().clone();
+    assert_eq!(reports.len(), 1, "one reportState call");
+    assert_eq!(
+        reports[0].state,
+        RunState::Stopped,
+        "the workflow itself reports stopped"
+    );
+    assert_final(&calls, &finished, RunState::Stopped);
+    assert_eq!(calls.count("deleteSandboxPod"), 1);
+    assert_before(&calls, "deleteSandboxPod", "revokeRunToken");
+    assert_before(&calls, "revokeRunToken", "reportState");
     assert_revoked_once(&calls);
 }

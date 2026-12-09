@@ -285,7 +285,8 @@ impl Env {
             .expect("end run");
     }
 
-    /// Ingest API call (internal.md), used to drive live SSE events. Expects `204`.
+    /// Ingest API call (internal.md), used to drive live SSE events. Expects success: `204`
+    /// for chunks, `200` with the stored state for state (T125).
     async fn ingest(&self, id: &str, what: &str, body: serde_json::Value) {
         let resp = self
             .client
@@ -296,7 +297,8 @@ impl Env {
             .send()
             .await
             .expect("ingest request");
-        assert_eq!(resp.status(), 204, "ingest {what} status");
+        let expected = if what == "state" { 200 } else { 204 };
+        assert_eq!(resp.status(), expected, "ingest {what} status");
     }
 
     /// Opens `GET /v1/runs/{id}/events`, optionally with `Last-Event-ID`.

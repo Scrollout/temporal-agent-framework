@@ -7,7 +7,16 @@
 //! until the activity has handled the cancellation (it deletes the pod and stops forwarding,
 //! T063), so no chunk reaches control-api after `reportState(stopped)`. Then it deletes the pod,
 //! revokes the token and reports as on every other path. A stop during `issueRunToken` skips the
-//! sandbox. A stop after `executeInSandbox` ended changes nothing.
+//! sandbox. If `stop` is set when `executeInSandbox` ends (e.g. both in one workflow task, or the
+//! activity ended because control-api answered `409` to a chunk batch after it stored the stop),
+//! the run ends `stopped`, whatever the activity result (T124). A stop that the workflow sees
+//! only after `executeInSandbox` ended changes nothing here.
+//!
+//! Final state (T125): control-api holds the state users see. The `reportState` answer carries
+//! the final state stored there; the result and the `state` query take it. So a stop stored in
+//! control-api after `executeInSandbox` ended, but before `reportState`, gives `stopped` here
+//! too. Without that answer (an older control-api, or a non-retryable report error) the
+//! workflow's own state stands.
 use std::pin::pin;
 use std::time::Duration;
 
@@ -223,7 +232,8 @@ impl RunWorkflow {
                         execute_options(),
                     ));
                     let mut stop = pin!(ctx.wait_condition(|w| w.stop_requested));
-                    // Biased: if the activity ended in the same task as the stop, it wins.
+                    // Biased: if the activity ended in the same task as the stop, its branch runs;
+                    // the stop still decides the outcome below (T124).
                     select! {
                         result = execute.as_mut() => Some(result),
                         _ = stop.as_mut() => {
@@ -234,6 +244,8 @@ impl RunWorkflow {
                         }
                     }
                 };
+                // T124: a stop that is set when the activity ends wins over its result.
+                let stopped = ctx.state(|w| w.stop_requested);
                 // Delete the pod once, whatever the outcome. `executeInSandbox` cannot delete it
                 // when its retries end on a retryable error or a timeout. A failed delete does
                 // not change the run state.
@@ -246,7 +258,8 @@ impl RunWorkflow {
                         )
                         .await;
                 }
-                match executed {
+                // `None`: stopped (the stop cancelled the activity, or was set when it ended).
+                match executed.filter(|_| !stopped) {
                     None => RunOutcome {
                         state: RunState::Stopped,
                         failure_reason: None,
@@ -277,8 +290,8 @@ impl RunWorkflow {
 
         // Report the final state once. Retries until control-api accepts it (T120); only a
         // non-retryable error ends the retries, and then the result and the query still hold the
-        // state.
-        let _ = ctx
+        // state. The answer is the final state that control-api holds (T125); it wins.
+        let reported = ctx
             .execute_activity(
                 RunActivities::report_state,
                 ReportStateInput {
@@ -290,6 +303,12 @@ impl RunWorkflow {
                 report_options(),
             )
             .await;
+        let outcome = match reported {
+            Ok(Some(stored)) if stored.state != RunState::Running => stored,
+            _ => outcome,
+        };
+        let outcome_for_query = outcome.clone();
+        ctx.state_mut(|w| w.outcome = outcome_for_query);
         Ok(outcome)
     }
 
