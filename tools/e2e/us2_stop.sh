@@ -61,6 +61,18 @@ repo="$(cd "$(dirname "$0")/../.." && pwd)"
 tmp="$(mktemp -d)"
 pids=()
 
+# The port-forward PIDs go to a file: `forward` runs in `$(...)`, a subshell, so `pids+=` there
+# would not reach cleanup().
+stop_forwards() { # kill the port-forwards; return 1 if one still runs
+  local p left=0
+  for p in $(cat "$tmp/pf-pids" 2>/dev/null || true); do kill "$p" 2>/dev/null || true; done
+  for p in $(cat "$tmp/pf-pids" 2>/dev/null || true); do
+    for _ in $(seq 1 25); do kill -0 "$p" 2>/dev/null || break; sleep 0.2; done
+    if kill -0 "$p" 2>/dev/null; then echo "FAIL  port-forward $p still runs after cleanup" >&2; left=1; fi
+  done
+  return "$left"
+}
+
 cleanup() {
   local rc=$?
   for p in "${pids[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done
@@ -69,6 +81,8 @@ cleanup() {
   for id in $(cat "$tmp/run-ids" 2>/dev/null || true); do
     curl -s -o /dev/null -X POST "${api:-}/v1/runs/$id/stop" 2>/dev/null || true
   done
+  # Last: the run stops above go through the port-forwards.
+  stop_forwards || rc=1
   rm -rf "$tmp"
   exit "$rc"
 }
@@ -94,7 +108,7 @@ forward() { # forward <service> <remote-port> -> prints URL; bound to 127.0.0.1 
   local svc="$1" rport="$2" lport
   lport="$(free_port)"
   "${kn[@]}" port-forward --address 127.0.0.1 "svc/$svc" "$lport:$rport" >"$tmp/pf-$svc.log" 2>&1 &
-  pids+=("$!")
+  echo "$!" >>"$tmp/pf-pids"
   for _ in $(seq 1 50); do
     if curl -s -o /dev/null "http://127.0.0.1:$lport/" 2>/dev/null; then break; fi
     sleep 0.2
