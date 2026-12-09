@@ -1,0 +1,18 @@
+# dev overlay: environment values only (constitution VIII).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: agents
+resources:
+  - ../../base
+configMapGenerator:
+  - name: ui-config
+    literals:
+      # The dev UI (port-forward 8081) calls control-api on its port-forward 8080 (T057); control-api allows this origin via CORS (T103).
+      - config.json={"apiBaseUrl":"http://localhost:8080"}
+generatorOptions:
+  disableNameSuffixHash: true
+# Image pin: CI or promotion replaces newName and digest (same digest in every environment, SC-007).
+images:
+  - name: ui
+    newName: registry.invalid/ui # PLACEHOLDER: ${IMAGE_REGISTRY}/ui
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000 # PLACEHOLDER

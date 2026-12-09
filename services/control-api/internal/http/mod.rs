@@ -15,6 +15,7 @@ use serde::Serialize;
 use crate::store::RunStore;
 use crate::{ControlApiConfig, WorkflowStarter};
 
+pub mod cors;
 pub mod ingest;
 pub mod runs;
 pub mod runs_read;
@@ -28,11 +29,18 @@ pub(crate) struct AppState {
 
 /// All routes of the service.
 pub(crate) fn router(state: Arc<AppState>) -> axum::Router {
-    axum::Router::new()
+    let public = axum::Router::new()
         .route("/v1/runs", post(runs::start))
         .route("/v1/runs/{id}", get(runs_read::get))
         .route("/v1/runs/{id}/output", get(runs_read::output))
         .route("/v1/runs/{id}/events", get(runs_read::events))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            cors::layer,
+        ));
+    // The ingest routes get no CORS layer: only agent-runtime calls them, never a browser.
+    axum::Router::new()
+        .merge(public)
         .route("/internal/v1/runs/{id}/chunks", post(ingest::chunks))
         .route("/internal/v1/runs/{id}/state", post(ingest::state))
         .with_state(state)

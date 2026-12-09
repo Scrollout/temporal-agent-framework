@@ -27,6 +27,9 @@ pub struct ControlApiConfig {
     pub max_running_runs: u32,
     /// Service credential of the ingest API. Callers send `Authorization: Bearer <value>`.
     pub ingest_token: String,
+    /// Origins allowed to call the public API (`/v1`) from a browser (CORS). Empty: no CORS
+    /// headers. The ingest API (`/internal/v1`) never gets CORS headers.
+    pub cors_allowed_origins: Vec<String>,
 }
 
 /// Input of `agent-runtime.RunWorkflow` (contracts/internal-contracts.md §1): JSON

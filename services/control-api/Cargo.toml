@@ -56,3 +56,7 @@ path = "tests/integration/run_store.rs"
 [[test]]
 name = "workflow_starter"
 path = "tests/integration/workflow_starter.rs"
+
+[[test]]
+name = "cors"
+path = "tests/contract/cors.rs"

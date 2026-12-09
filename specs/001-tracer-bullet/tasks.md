@@ -126,7 +126,7 @@ workflow skeleton. No user story starts before this phase is complete.
 - [X] T054 [US1] Implement `executeInSandbox` (create the pod only, never a prompt Secret; follow the log stream, batch-forward chunks, heartbeat data-model.md Run.last_seq) and `reportState` in `services/agent-runtime/internal/activities/sandbox.rs`
 - [X] T055 [US1] Implement the control-api entry point, Kustomize base and overlays in `services/control-api/cmd/control-api/main.rs` and `services/control-api/deploy/` Also implement the `migrate` argument for the T026 Job: apply the embedded `migrations/` with `sqlx::migrate!` using `DATABASE_URL` (migration login from Secret `<svc>-db-migrate`), then exit 0; the service itself connects only with the `<db>_app` login from Secret `<svc>-db-app` (research R10 "Logins").
 - [X] T056 [P] [US1] Implement the UI start form and run view (live stream via EventSource; readable failure reason per data-model.md Run.failure_reason) in `apps/ui/src/views/start.ts` and `apps/ui/src/views/run.ts`
-- [ ] T057 [P] [US1] Write the UI container (static files) and its Kustomize manifests in `apps/ui/Containerfile` and `apps/ui/deploy/`
+- [X] T057 [P] [US1] Write the UI container (static files) and its Kustomize manifests in `apps/ui/Containerfile` and `apps/ui/deploy/`
 - [ ] T058 [US1] End-to-end scenarios 2, 10, 11, and 12, two concurrent runs that proceed independently, and a negative access check (API and UI unreachable from outside the allowed network, FR-017), against the mock model in `tools/e2e/us1_start_stream.sh`
 
 **Checkpoint**: MVP — a run starts in the UI and streams to completion.
@@ -279,3 +279,8 @@ T056, T057               # UI and its container, while T050–T055 proceed
 ## Phase 12: Convergence
 
 - [X] T102 CRITICAL: Add unit tests for `apps/ui/src/main.ts` in `apps/ui/tests/main.test.ts`: `loadBaseUrl` (uses `apiBaseUrl`, trims a trailing slash; falls back to the origin if `/config.json` is missing, not JSON, or has no `apiBaseUrl`), `routeRunId` (`#/` → none, `#/runs/{id}` → decoded id), and `start` (start view at `#/`; run view after `onStarted` and after a reload on `#/runs/{id}`; the previous run view is disposed on `hashchange`) per Constitution VII, US1/AC1, FR-015 (missing)
+
+## Phase 13: Convergence
+
+- [X] T103 Let the dev UI call control-api across origins: in dev the UI is port-forwarded on `http://localhost:8081` and control-api on `http://localhost:8080` (`deploy/environments/dev/network/access.yaml`), and control-api sends no CORS headers, so the browser blocks `POST /v1/runs`, `GET /v1/runs/{id}`, and the SSE `events` stream; add an allow-list of origins from configuration (e.g. `CONTROL_API_CORS_ALLOWED_ORIGINS`; empty by default → no CORS headers) to `services/control-api/internal/http/`, set it to `http://localhost:8081` only in `services/control-api/deploy/overlays/dev/`, and add a contract test (allowed origin → `Access-Control-Allow-Origin`; other origin → none; `/internal/v1` → never) per US1/AC1, FR-015, FR-017 (missing)
+- [X] T104 Fix the comment in `apps/ui/deploy/overlays/dev/kustomization.yaml`: it says "Empty apiBaseUrl: the UI calls its own origin" above `{"apiBaseUrl":"http://localhost:8080"}`; state that the dev UI (port-forward 8081) calls control-api on its port-forward 8080 per T057 (partial)

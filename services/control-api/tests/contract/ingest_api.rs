@@ -183,6 +183,7 @@ impl Env {
             max_prompt_chars: 100,
             max_running_runs: 10,
             ingest_token: INGEST_TOKEN.to_string(),
+            cors_allowed_origins: vec![],
         };
         let router = control_api::app(config, db.runtime_pool().await, Arc::new(NoStarter));
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");

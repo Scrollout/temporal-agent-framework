@@ -1,0 +1,59 @@
+# ui: static files served by unprivileged nginx on port 8080 (research R9). No Secret, no database.
+# /config.json comes from ConfigMap ui-config (key: config.json) and sets the API base URL.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ui
+  labels:
+    app.kubernetes.io/name: ui
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ui
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ui
+        app.kubernetes.io/component: service
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: ui
+          image: ui
+          ports:
+            - { name: http, containerPort: 8080 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - {
+                name: config,
+                mountPath: /usr/share/nginx/html/config.json,
+                subPath: config.json,
+                readOnly: true,
+              }
+            - { name: tmp, mountPath: /tmp }
+          readinessProbe:
+            httpGet: { path: /index.html, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /index.html, port: http }
+            periodSeconds: 20
+          resources:
+            # INITIAL values (R13).
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+      volumes:
+        - name: config
+          configMap:
+            name: ui-config
+        - name: tmp
+          emptyDir: { medium: Memory, sizeLimit: 16Mi }

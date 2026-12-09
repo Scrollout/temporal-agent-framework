@@ -1,0 +1,16 @@
+# ClusterIP only (FR-017): no NodePort, no LoadBalancer. Caller: the edge (prod/test IngressRoute,
+# dev port-forward), allowed by NetworkPolicy edge-ingress.
+apiVersion: v1
+kind: Service
+metadata:
+  name: ui
+  labels:
+    app.kubernetes.io/name: ui
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: ui
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

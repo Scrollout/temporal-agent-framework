@@ -15,6 +15,7 @@ pub const ENV_OWNER_ID: &str = "CONTROL_API_OWNER_ID";
 pub const ENV_MAX_PROMPT_CHARS: &str = "CONTROL_API_MAX_PROMPT_CHARS";
 pub const ENV_MAX_RUNNING_RUNS: &str = "CONTROL_API_MAX_RUNNING_RUNS";
 pub const ENV_INGEST_TOKEN_FILE: &str = "CONTROL_API_INGEST_TOKEN_FILE";
+pub const ENV_CORS_ALLOWED_ORIGINS: &str = "CONTROL_API_CORS_ALLOWED_ORIGINS";
 pub const ENV_TEMPORAL_ADDRESS: &str = "CONTROL_API_TEMPORAL_ADDRESS";
 pub const ENV_TEMPORAL_NAMESPACE: &str = "CONTROL_API_TEMPORAL_NAMESPACE";
 pub const ENV_TASK_QUEUE_PREFIX: &str = "CONTROL_API_TASK_QUEUE_PREFIX";
@@ -140,6 +141,33 @@ fn positive<T: std::str::FromStr + PartialOrd + Default>(
     })
 }
 
+/// Parses the optional comma-separated origin list. Each entry is `scheme://host[:port]`: no
+/// wildcard, path, query, or credentials. Unset or blank gives an empty list (no CORS).
+fn parse_origins(raw: Option<String>, invalid: &mut Vec<String>) -> Vec<String> {
+    let Some(raw) = raw else { return vec![] };
+    let mut origins = Vec::new();
+    for entry in raw.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+        let ok = temporalio_client::Url::parse(entry).is_ok_and(|u| {
+            matches!(u.scheme(), "http" | "https")
+                && u.host_str().is_some()
+                && matches!(u.path(), "" | "/")
+                && u.query().is_none()
+                && u.fragment().is_none()
+                && u.username().is_empty()
+                && !entry.ends_with('/')
+        });
+        if ok {
+            origins.push(entry.to_owned());
+        } else {
+            invalid.push(format!(
+                "{ENV_CORS_ALLOWED_ORIGINS} must hold http(s)://host[:port] origins, comma-separated"
+            ));
+            return vec![];
+        }
+    }
+    origins
+}
+
 impl ServeConfig {
     /// Loads from the process environment and the ingest credential file.
     pub fn from_env() -> Result<Self, ConfigError> {
@@ -211,6 +239,8 @@ impl ServeConfig {
                 None
             }
         });
+        let cors_allowed_origins =
+            parse_origins(non_blank(&lookup, ENV_CORS_ALLOWED_ORIGINS), &mut invalid);
         err.invalid = invalid;
 
         match (
@@ -250,6 +280,7 @@ impl ServeConfig {
                     max_prompt_chars,
                     max_running_runs,
                     ingest_token,
+                    cors_allowed_origins,
                 },
             }),
             _ => Err(err),
@@ -395,6 +426,37 @@ mod tests {
             vec![ENV_DATABASE_URL.to_owned()]
         );
         assert!(migrate_database_url(|_| Some("postgres://x".into())).is_ok());
+    }
+
+    #[test]
+    fn cors_origins_default_to_none_and_parse_a_list() {
+        let c = load(&env(&[]), TOKEN).expect("valid");
+        assert!(c.api.cors_allowed_origins.is_empty());
+        let c = load(
+            &env(&[(
+                ENV_CORS_ALLOWED_ORIGINS,
+                "http://localhost:8081, https://ui.example.com",
+            )]),
+            TOKEN,
+        )
+        .expect("valid");
+        assert_eq!(
+            c.api.cors_allowed_origins,
+            ["http://localhost:8081", "https://ui.example.com"]
+        );
+    }
+
+    #[test]
+    fn cors_origins_reject_wildcards_and_paths() {
+        for bad in [
+            "*",
+            "http://localhost:8081/x",
+            "localhost:8081",
+            "http://h/",
+        ] {
+            let e = failed(load(&env(&[(ENV_CORS_ALLOWED_ORIGINS, bad)]), TOKEN));
+            assert_eq!(e.invalid.len(), 1, "{bad}");
+        }
     }
 
     #[test]
