@@ -206,7 +206,7 @@ and is not lost.
 
 ## Dependencies
 
-- The platform decisions in the architecture bundle (`knowledge/`), ADR-0001 to ADR-0012.
+- The architecture decisions in the OKF bundle [`knowledge/`](../../knowledge/index.md), read with the `okf-consume` skill.
 - A valid Claude credential for each environment.
 
 ## Out of Scope
