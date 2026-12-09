@@ -4,7 +4,7 @@ title: "8. Cross-cutting Concepts"
 description: "arc42 section 8: practices, patterns, regulations, and solution ideas that apply across multiple building blocks."
 tags: [arc42, architecture, arc42-section-08]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-09T13:00:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-09T20:45:00Z" }
 sources:
   - id: arc42-section-8
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/08_concepts.adoc
@@ -25,6 +25,12 @@ sources:
   - id: adr-0017
     resource: /architecture/decisions/adr-0017-data-ownership-rls-cls.md
     title: "ADR-0017: Data ownership, row-level security, and column-level security"
+  - id: constitution-v3-0-1
+    resource: "repository file .specify/memory/constitution.md at commit 1efef05 (outside the bundle)"
+    title: "Project constitution v3.0.1"
+  - id: adr-0018
+    resource: /architecture/decisions/adr-0018-components-and-telemetry-scope.md
+    title: "ADR-0018: Components and the scope of telemetry"
 ---
 
 This section describes crosscutting concepts: practices, patterns, regulations, or solution ideas. Such concepts are often related to multiple building blocks.[^arc42-section-8]
@@ -66,7 +72,9 @@ branch on an environment name. One build artifact runs in each environment.[^con
 ## Observability
 
 Each component emits structured logs, metrics, and traces, correlated across agents. Telemetry
-contains no secrets.[^constitution]
+contains no secrets.[^constitution] A component is a deployable framework service or the sandbox
+runner; the UI and the CLI are not components.[^constitution-v3-0-1] The sandbox runner exports no
+telemetry itself: agent-runtime emits its events as logs, metrics, and spans of the run.[^adr-0018]
 
 * The shared library `libs/telemetry` exports all three signals over OTLP/HTTP and redacts them
   before export.[^adr-0013]
@@ -103,3 +111,5 @@ hardening) is in the extracted draft. It is not in force and waits for specs.[^c
 [^adr-0013]: ADR-0013: Telemetry export and OpenTelemetry Collector
 [^adr-0016]: ADR-0016: Verus for formal verification of security-critical Rust logic
 [^adr-0017]: ADR-0017: Data ownership, row-level security, and column-level security
+[^constitution-v3-0-1]: Project constitution v3.0.1
+[^adr-0018]: ADR-0018: Components and the scope of telemetry

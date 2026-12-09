@@ -34,6 +34,6 @@ Important, expensive, large-scale, or risky architecture decisions, including th
 | [ADR-0015](decisions/adr-0015-runner-backends-per-environment.md) | Sandbox runner with two model backends. |
 | [ADR-0016](decisions/adr-0016-verus-formal-verification.md) | Verus for formal verification of security-critical Rust logic. |
 | [ADR-0017](decisions/adr-0017-data-ownership-rls-cls.md) | Data ownership, row-level security, and column-level security. |
+| [ADR-0018](decisions/adr-0018-components-and-telemetry-scope.md) | Components and the scope of telemetry. |
 
 [^arc42-section-9]: arc42 template (EN), section 9: Architecture Decisions
-

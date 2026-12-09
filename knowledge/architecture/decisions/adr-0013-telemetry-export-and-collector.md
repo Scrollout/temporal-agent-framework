@@ -4,7 +4,7 @@ title: "ADR-0013: Telemetry export and OpenTelemetry Collector"
 description: "Services export redacted traces, logs, and metrics over OTLP/HTTP to a pinned OpenTelemetry Collector in namespace platform that prints them with a debug exporter; there is no telemetry backend yet."
 tags: [adr, telemetry, opentelemetry, observability]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-09T09:15:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-09T20:45:00Z" }
 sources:
   - id: research-r15
     resource: "repository file specs/001-tracer-bullet/research.md, R15, at commit 363ceea (outside the bundle)"
@@ -31,6 +31,9 @@ sources:
   - id: jaeger-apis
     resource: "https://www.jaegertracing.io/docs/latest/architecture/apis/"
     title: "Jaeger: APIs (quoted in research R15)"
+  - id: adr-0018
+    resource: /architecture/decisions/adr-0018-components-and-telemetry-scope.md
+    title: "ADR-0018: Components and the scope of telemetry"
 ---
 
 Services export redacted traces, logs, and metrics over OTLP/HTTP to a pinned OpenTelemetry
@@ -40,7 +43,9 @@ backend yet.
 ## Context
 
 Each component must emit structured logs, metrics, and traces, correlated across agents, and
-telemetry must not contain secrets.[^constitution] The constitution and the spec require emission;
+telemetry must not contain secrets.[^constitution] A component is a deployable framework service or
+the sandbox runner; the UI and the CLI are not components, and the sandbox runner meets the rule
+through agent-runtime, not by its own export.[^adr-0018] The constitution and the spec require emission;
 they name no backend, retention, or query UI.[^research-r15]
 
 ## Decision
@@ -105,3 +110,4 @@ The chart "requires that `mode` is set".[^otel-helm-collector]
 [^service-metrics]: Service metrics (task T099)
 [^otel-helm-collector]: OpenTelemetry: Collector Helm chart (quoted in research R15)
 [^jaeger-apis]: Jaeger: APIs (quoted in research R15)
+[^adr-0018]: ADR-0018: Components and the scope of telemetry

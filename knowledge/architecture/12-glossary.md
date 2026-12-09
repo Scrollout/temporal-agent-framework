@@ -4,7 +4,7 @@ title: "12. Glossary"
 description: "arc42 section 12: the most important domain and technical terms that stakeholders use when discussing the system."
 tags: [arc42, architecture, arc42-section-12]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-09T13:00:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-09T20:45:00Z" }
 sources:
   - id: arc42-section-12
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/12_glossary.adoc
@@ -25,6 +25,9 @@ sources:
   - id: adr-0017
     resource: /architecture/decisions/adr-0017-data-ownership-rls-cls.md
     title: "ADR-0017: Data ownership, row-level security, and column-level security"
+  - id: constitution-v3-0-1
+    resource: "repository file .specify/memory/constitution.md at commit 1efef05 (outside the bundle)"
+    title: "Project constitution v3.0.1"
 ---
 
 The most important domain and technical terms that stakeholders use when discussing the system. The glossary can also serve as the source for translations in multi-language teams.[^arc42-section-12]
@@ -38,6 +41,7 @@ The most important domain and technical terms that stakeholders use when discuss
 | Transfer | One or more agents receive a task and report their results back.[^constitution-extract] |
 | Subagent | A child agent that a parent agent starts, with a narrower tool set, budget, and context.[^constitution-extract] |
 | Durable execution | Execution that survives failures and resumes from its last durable step.[^constitution] |
+| Component | A deployable framework service, or the sandbox runner. The UI and the CLI are clients, not components.[^constitution-v3-0-1] |
 | Temporal | The durable-execution platform of the project.[^temporal] |
 | Verus | A static verifier for Rust that proves code meets its specification, with no run-time checks.[^verus-guide-overview] |
 | Row-level security (RLS) | A PostgreSQL policy that limits the rows a role can read or write; here by `owner_id`.[^adr-0017] |
@@ -53,3 +57,4 @@ The most important domain and technical terms that stakeholders use when discuss
 [^temporal]: Temporal
 [^verus-guide-overview]: Verus guide: overview
 [^adr-0017]: ADR-0017: Data ownership, row-level security, and column-level security
+[^constitution-v3-0-1]: Project constitution v3.0.1
