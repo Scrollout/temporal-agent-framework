@@ -98,6 +98,9 @@ interface Runs {
   // FR-007: output so far, from a sequence number
   @summary("Get run output from a sequence number")
   @get @route("/{id}/output") output(@path id: string, @query afterSeq?: int64): OutputPage | {
+    @statusCode _: 400; // afterSeq not a whole number
+    @body problem: Problem;
+  } | {
     @statusCode _: 500; // the output could not be read; try again
     @body problem: Problem;
   };

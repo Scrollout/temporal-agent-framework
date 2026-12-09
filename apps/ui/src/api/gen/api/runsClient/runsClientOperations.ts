@@ -123,6 +123,9 @@ export async function output(
   if (+response.status === 200 && response.headers["content-type"]?.includes("application/json")) {
     return jsonOutputPageToApplicationTransform(response.body)!;
   }
+  if (+response.status === 400 && response.headers["content-type"]?.includes("application/json")) {
+    return jsonProblemToApplicationTransform(response.body)!;
+  }
   if (+response.status === 500 && response.headers["content-type"]?.includes("application/json")) {
     return jsonProblemToApplicationTransform(response.body)!;
   }

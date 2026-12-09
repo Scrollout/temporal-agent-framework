@@ -18,6 +18,7 @@
 //!   `GET /v1/runs/{id}`; `GET /v1/runs/{id}/output` declares no `404`, so a run of another
 //!   owner gives `200` with no items;
 //! - a store failure gives the declared `500` Problem on every public operation (T134);
+//! - an `afterSeq` that is not a whole number gives the declared `400` Problem (T137);
 //! - SSE: a `chunk` event has `id: <seq>` and data `{seq, text}`; a `state` event has data
 //!   `{state, failureReason?}`; the server closes the stream after the final `state` event;
 //! - the ingest API takes `Authorization: Bearer <ingest_token>` and `X-Owner-Id`.
@@ -900,6 +901,20 @@ async fn get_whose_store_fails_gives_500() {
 async fn output_whose_store_fails_gives_500() {
     let id = uuid::Uuid::now_v7();
     assert_read_gives_500(&format!("/v1/runs/{id}/output"), "/v1/runs/{id}/output").await;
+}
+
+/// `afterSeq` that is not a whole number: the declared `400` Problem (T137). The query is
+/// checked before the store is read, so the failing store does not matter.
+#[tokio::test]
+async fn output_with_after_seq_not_a_whole_number_gives_400() {
+    let id = uuid::Uuid::now_v7();
+    for bad in ["abc", "1.5", "-", "99999999999999999999"] {
+        let (base, _starter) = serve_with_failing_store().await;
+        let resp = reqwest::get(format!("{base}/v1/runs/{id}/output?afterSeq={bad}"))
+            .await
+            .expect("get request");
+        assert_problem(resp, "get", "/v1/runs/{id}/output", 400).await;
+    }
 }
 
 #[tokio::test]
