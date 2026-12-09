@@ -3,7 +3,7 @@
 -- $1 id (UUID text), $2 owner_id, $3 prompt.
 -- Timestamps are returned as UTC ISO 8601 text (API field createdAt).
 INSERT INTO runs (id, owner_id, prompt, state, created_at)
-VALUES ($1::uuid, $2, $3, 'running', now())
+VALUES ($1::text::uuid, $2, $3, 'running', now())
 RETURNING
     id::text AS "id!",
     prompt,

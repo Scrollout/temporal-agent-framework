@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Reads the stored chunks of a run after a sequence number, in seq order (FR-007: output so\n-- far; SSE replay after Last-Event-ID). RLS returns nothing for another owner's run.\n-- Uses the primary key (run_id, seq). $1 run id (UUID text), $2 after_seq (0 = from the start).\nSELECT seq, text\nFROM output_chunks\nWHERE run_id = $1::text::uuid AND seq > $2::int4\nORDER BY seq\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "seq",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "output_chunks",
+            "name": "seq"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "text",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "output_chunks",
+            "name": "text"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "87a81b29d59cccdfe218df1f78109679d108c505c8f9a900afc0d0642a64e4ed"
+}

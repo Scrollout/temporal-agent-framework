@@ -3,5 +3,5 @@
 -- Uses the primary key (run_id, seq). $1 run id (UUID text), $2 after_seq (0 = from the start).
 SELECT seq, text
 FROM output_chunks
-WHERE run_id = $1::uuid AND seq > $2::int4
+WHERE run_id = $1::text::uuid AND seq > $2::int4
 ORDER BY seq

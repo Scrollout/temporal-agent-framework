@@ -11,7 +11,7 @@
 WITH run AS (
     SELECT id, owner_id
     FROM runs
-    WHERE id = $1::uuid AND state = 'running'
+    WHERE id = $1::text::uuid AND state = 'running'
     FOR UPDATE
 ),
 items AS (

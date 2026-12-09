@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Sets the owner for row-level security for the current transaction only (is_local = true).\n-- Run it first in each transaction (data-model.md Run.owner_id, OutputChunk.owner_id).\n-- $1 owner_id.\nSELECT set_config('app.owner_id', $1, true) AS \"owner_id!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "owner_id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "14c994ec9d4ee7083e52e8d96d6256fea54e65281d31cf950fca3fd68a0d615b"
+}

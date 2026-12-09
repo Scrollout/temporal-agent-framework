@@ -38,3 +38,7 @@ path = "tests/contract/runs_api.rs"
 [[test]]
 name = "ingest_api"
 path = "tests/contract/ingest_api.rs"
+
+[[test]]
+name = "run_store"
+path = "tests/integration/run_store.rs"

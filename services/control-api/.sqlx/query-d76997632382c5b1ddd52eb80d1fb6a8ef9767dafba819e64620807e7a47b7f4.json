@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Serializes run starts of one owner until the transaction ends, so \"count running, then insert\"\n-- cannot exceed the configured maximum when two starts arrive together (FR-007b).\n-- Order in one transaction: session/set_owner.sql, this lock, count_running.sql, insert.sql.\n-- $1 owner_id.\nSELECT 1 AS \"locked!\"\nFROM pg_advisory_xact_lock(hashtextextended('control-api/run-start/' || $1::text, 0))\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "locked!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d76997632382c5b1ddd52eb80d1fb6a8ef9767dafba819e64620807e7a47b7f4"
+}

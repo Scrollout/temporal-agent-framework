@@ -8,7 +8,7 @@ SET
     state = $2,
     failure_reason = CASE WHEN $2 = 'failed' THEN $3 END,
     ended_at = now()
-WHERE id = $1::uuid
+WHERE id = $1::text::uuid
   AND state = 'running'
   AND $2 IN ('completed', 'stopped', 'failed')
 RETURNING id::text AS "id!"

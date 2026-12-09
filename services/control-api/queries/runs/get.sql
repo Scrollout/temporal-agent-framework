@@ -10,4 +10,4 @@ SELECT
     to_char(ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS ended_at,
     last_seq
 FROM runs
-WHERE id = $1::uuid
+WHERE id = $1::text::uuid

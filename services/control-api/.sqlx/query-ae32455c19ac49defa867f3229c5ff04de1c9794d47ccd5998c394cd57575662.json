@@ -1,0 +1,56 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Creates a run in state running (data-model.md Run; FR-001). The service validates the prompt\n-- and makes the UUID v7 id. RLS rejects an owner_id other than app.owner_id.\n-- $1 id (UUID text), $2 owner_id, $3 prompt.\n-- Timestamps are returned as UTC ISO 8601 text (API field createdAt).\nINSERT INTO runs (id, owner_id, prompt, state, created_at)\nVALUES ($1::text::uuid, $2, $3, 'running', now())\nRETURNING\n    id::text AS \"id!\",\n    prompt,\n    state,\n    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS \"created_at!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "prompt",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "prompt"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "created_at!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "ae32455c19ac49defa867f3229c5ff04de1c9794d47ccd5998c394cd57575662"
+}

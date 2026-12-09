@@ -7,6 +7,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+pub mod store;
+
 /// Service settings (constitution VIII: all from configuration). No `Debug`: holds the ingest
 /// credential.
 #[derive(Clone)]
