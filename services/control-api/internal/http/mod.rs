@@ -2,7 +2,7 @@
 //! (`api/v1/internal.md`).
 //!
 //! T051 adds `POST /v1/runs`; T052 the read endpoints and the event stream; T053 the ingest
-//! endpoints under `/internal/v1`; T064 `POST /v1/runs/{id}/stop`.
+//! endpoints under `/internal/v1`; T064 `POST /v1/runs/{id}/stop`; T070 `GET /v1/runs`.
 
 use std::sync::Arc;
 
@@ -20,6 +20,7 @@ pub mod cors;
 pub mod ingest;
 pub mod metrics;
 pub mod runs;
+pub mod runs_list;
 pub mod runs_read;
 pub mod stop;
 
@@ -34,7 +35,7 @@ pub(crate) struct AppState {
 /// All routes of the service.
 pub(crate) fn router(state: Arc<AppState>) -> axum::Router {
     let public = axum::Router::new()
-        .route("/v1/runs", post(runs::start))
+        .route("/v1/runs", post(runs::start).get(runs_list::list))
         .route("/v1/runs/{id}", get(runs_read::get))
         .route("/v1/runs/{id}/output", get(runs_read::output))
         .route("/v1/runs/{id}/events", get(runs_read::events))

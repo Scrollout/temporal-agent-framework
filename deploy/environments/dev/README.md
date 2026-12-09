@@ -141,10 +141,17 @@ Dev and test only. Prod never gets the mock model (it records credentials).
    Collector (`install.sh` installs it), `cargo`, and `node`. Never set `AGENT_RUNTIME_PROBE_EGRESS_URL` in prod.
    Run `tools/e2e/us2_stop.sh --context <ctx>` for stop (US2): scenario 4 and stop of a streaming run through the API.
    Reference result (2026-12-09): 33 passed, 0 failed, exit 0.
+   Run `tools/e2e/us3_cli.sh --context <ctx>` for the CLI (US3): scenario 5 and the CLI commands `run`, `list`, `follow`,
+   `stop`, `get` with their exit codes. The script builds `apps/cli` with `cargo` (or set `E2E_CLI_BIN`).
+   Reference result (2026-12-09, HEAD `2f8c170` plus the US3 working tree): 74 passed, 0 failed, exit 0.
+   Regression on the same stack: `us1_start_stream.sh` 37 passed, `us2_stop.sh` 33 passed, 0 failed each.
 5. Run the UI browser test against the dev stack. Port-forward `svc/ui` to `8081`, `svc/control-api` to `8080`, and
    `svc/mock-model` to `8089` (the UI config and the CORS setting of the dev overlays use these ports), then run in `apps/ui`:
    `E2E_UI_URL=http://localhost:8081 E2E_MOCK_MODEL_URL=http://127.0.0.1:8089 npx playwright test`.
    Reference result (2026-12-09): `start_stream.spec.ts` and `stop.spec.ts` 2 passed (25 s), exit 0.
+   `cross_client.spec.ts` (scenarios 6 and 7) also needs the CLI: build `apps/cli` (`cargo build`), then add
+   `E2E_CLI="<repo>/apps/cli/target/debug/cli --api-url http://127.0.0.1:8080"`.
+   Reference result (2026-12-09, HEAD `2f8c170` plus the US3 working tree): all 4 specs passed (45 s), exit 0.
 
 ## Stop and remove
 

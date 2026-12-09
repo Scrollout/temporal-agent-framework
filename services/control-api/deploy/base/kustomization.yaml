@@ -16,6 +16,8 @@ configMapGenerator:
       # The one fixed owner until sign-in exists (data-model.md Run.owner_id). Row-level security
       # keys on it: a new value hides every earlier run.
       - CONTROL_API_OWNER_ID=single-user
+      # Most runs in one page of GET /v1/runs; also the page size if the client sends no limit.
+      - CONTROL_API_MAX_PAGE_SIZE=100   # INITIAL
       # Run reconciler (T121): starts the workflow of a running run that has none. The minimum age
       # must exceed the 10 s workflow start timeout.
       - CONTROL_API_RECONCILE_INTERVAL_SECS=60   # INITIAL

@@ -196,6 +196,7 @@ impl Env {
             owner_id: OWNER.to_string(),
             max_prompt_chars: 100,
             max_running_runs: 10,
+            max_page_size: 50,
             ingest_token: INGEST_TOKEN.to_string(),
             cors_allowed_origins: vec![],
         };

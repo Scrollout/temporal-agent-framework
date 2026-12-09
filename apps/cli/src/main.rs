@@ -1,9 +1,566 @@
-mod client;
+//! Command-line client of the control API (T071; US3, FR-001, FR-003, FR-004, FR-007, FR-007a,
+//! FR-008, FR-009). Contract: specs/001-tracer-bullet/contracts/internal-contracts.md §5.
+//!
+//! Commands: `run`, `list`, `follow`, `stop`, `get`. Each uses the generated client
+//! (`client.rs`), so the CLI and the UI share one public interface.
+//!
+//! Configuration: the API base URL comes from `--api-url` or `CONTROL_API_URL` (the flag
+//! wins). There is no default host. The public API has no client credential: the control API
+//! acts as its configured owner, the same as for the UI.
+//!
+//! Output: text by default; `--output json` prints JSON (one value) or JSON lines (`run`,
+//! `follow`). In text mode stdout holds only the run's text (or the table, the state); status
+//! lines go to stderr.
+//!
+//! Exit codes: `0` completed (also `list`, and `get` of a running run), `2` stopped, `3` failed,
+//! `1` usage, configuration, API, or connection error.
 
-fn main() {}
+mod client;
+mod sse;
+
+use std::io::{IsTerminal, Write};
+use std::process::ExitCode;
+use std::time::Duration;
+
+use clap::{Parser, Subcommand, ValueEnum};
+use futures_util::StreamExt;
+use serde_json::{Value, json};
+
+use client::Client;
+use client::types::{Problem, Run, RunState, StartRun};
+use sse::{SseEvent, SseParser};
+
+/// Environment variable with the API base URL.
+const URL_ENV: &str = "CONTROL_API_URL";
+/// Connect timeout of each request.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// Total timeout of a plain (not streamed) request.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// The event stream sends a keep-alive comment every 15 s; a longer silence means a lost stream.
+const STREAM_READ_TIMEOUT: Duration = Duration::from_secs(60);
+/// Stream reconnects in a row without new events before `follow` gives up.
+const MAX_RECONNECTS: u32 = 3;
+/// Wait before reconnect n is n times this.
+const RECONNECT_BACKOFF: Duration = Duration::from_millis(250);
+
+const EXIT_ERROR: u8 = 1;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "cli",
+    version,
+    about = "Start, follow, list, get, and stop agent runs through the control API.",
+    after_help = "Exit codes: 0 completed, 2 stopped, 3 failed, 1 usage or connection error."
+)]
+struct Cli {
+    /// Base URL of the control API, e.g. http://localhost:8080.
+    #[arg(long, global = true, value_name = "URL", env = URL_ENV, hide_env_values = true)]
+    api_url: Option<String>,
+
+    /// Output format.
+    #[arg(long, global = true, value_enum, default_value_t = Format::Text)]
+    output: Format,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Format {
+    /// Text for people.
+    Text,
+    /// JSON, or JSON lines for streams.
+    Json,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Start a run, then print its output until it ends.
+    Run {
+        /// The prompt.
+        prompt: String,
+    },
+    /// List runs, newest first (one page).
+    List {
+        /// Cursor of the page, from the previous page.
+        #[arg(long)]
+        cursor: Option<String>,
+        /// Maximum number of runs on the page.
+        #[arg(long)]
+        limit: Option<i32>,
+    },
+    /// Print the output of a run from the start until it ends.
+    Follow {
+        /// Run ID.
+        id: String,
+    },
+    /// Stop a run and print its final state.
+    Stop {
+        /// Run ID.
+        id: String,
+    },
+    /// Print the state of a run and its output so far.
+    Get {
+        /// Run ID.
+        id: String,
+    },
+}
+
+/// An error that ends the CLI with exit code 1. The message goes to stderr.
+#[derive(Debug)]
+struct CliError(String);
+
+impl From<std::io::Error> for CliError {
+    fn from(e: std::io::Error) -> Self {
+        Self(format!("Cannot write the output: {e}"))
+    }
+}
+
+type CliResult<T> = Result<T, CliError>;
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> ExitCode {
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(e) => {
+            let _ = e.print();
+            // clap uses 0 for --help and --version and 2 for usage errors; the contract uses 1.
+            return ExitCode::from(if e.exit_code() == 0 { 0 } else { EXIT_ERROR });
+        }
+    };
+    match execute(cli).await {
+        Ok(code) => ExitCode::from(code),
+        Err(CliError(message)) => {
+            eprintln!("error: {message}");
+            ExitCode::from(EXIT_ERROR)
+        }
+    }
+}
+
+/// Runs the command and returns the exit code.
+async fn execute(cli: Cli) -> CliResult<u8> {
+    let api = Api::from_config(cli.api_url.as_deref())?;
+    let mut out = Printer::new(cli.output);
+    match cli.command {
+        Command::Run { prompt } => run(&api, &mut out, prompt).await,
+        Command::List { cursor, limit } => list(&api, &mut out, cursor, limit).await,
+        Command::Follow { id } => follow(&api, &mut out, &id).await,
+        Command::Stop { id } => stop(&api, &mut out, &id).await,
+        Command::Get { id } => get(&api, &mut out, &id).await,
+    }
+}
+
+/// Exit code for a run state.
+fn exit_code(state: RunState) -> u8 {
+    match state {
+        RunState::Running | RunState::Completed => 0,
+        RunState::Stopped => 2,
+        RunState::Failed => 3,
+    }
+}
+
+/// The two generated clients: one with a total timeout, one for the event stream.
+struct Api {
+    url: String,
+    requests: Client,
+    stream: Client,
+}
+
+impl Api {
+    fn from_config(url: Option<&str>) -> CliResult<Self> {
+        let url = url.map(str::trim).filter(|u| !u.is_empty()).ok_or_else(|| {
+            CliError(format!(
+                "No API base URL. Set {URL_ENV} or pass --api-url, e.g. --api-url http://localhost:8080."
+            ))
+        })?;
+        let parsed = reqwest::Url::parse(url)
+            .map_err(|e| CliError(format!("The API base URL \"{url}\" is not valid: {e}.")))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(CliError(format!(
+                "The API base URL \"{url}\" must start with http:// or https://."
+            )));
+        }
+        let url = url.trim_end_matches('/').to_owned();
+        let build = |builder: reqwest::ClientBuilder| {
+            builder
+                .connect_timeout(CONNECT_TIMEOUT)
+                .build()
+                .map_err(|e| CliError(format!("Cannot create the HTTP client: {e}")))
+        };
+        let requests = build(reqwest::Client::builder().timeout(REQUEST_TIMEOUT))?;
+        let stream = build(reqwest::Client::builder().read_timeout(STREAM_READ_TIMEOUT))?;
+        Ok(Self {
+            requests: Client::new_with_client(&url, requests),
+            stream: Client::new_with_client(&url, stream),
+            url,
+        })
+    }
+
+    /// A readable message for a failed API call.
+    async fn error<E: AsProblem + std::fmt::Debug>(
+        &self,
+        e: progenitor_client::Error<E>,
+    ) -> CliError {
+        use progenitor_client::Error;
+        let message = match e {
+            Error::CommunicationError(e)
+            | Error::InvalidUpgrade(e)
+            | Error::ResponseBodyError(e) => {
+                format!("Cannot reach the API at {}: {}", self.url, error_chain(&e))
+            }
+            Error::ErrorResponse(response) => {
+                let status = response.status();
+                match response.into_inner().problem() {
+                    Some(p) => problem_message(status.as_u16(), p),
+                    None => format!("The API answered {status}."),
+                }
+            }
+            Error::UnexpectedResponse(response) => {
+                let status = response.status();
+                match response.json::<Problem>().await {
+                    Ok(p) => problem_message(status.as_u16(), &p),
+                    Err(_) => format!("The API answered {status}."),
+                }
+            }
+            other => format!("The API call failed: {other}"),
+        };
+        CliError(message)
+    }
+}
+
+fn problem_message(status: u16, p: &Problem) -> String {
+    match &p.detail {
+        Some(detail) => format!("{detail} ({status} {})", p.title),
+        None => format!("{} ({status})", p.title),
+    }
+}
+
+/// The error and its sources, e.g. "error sending request: connection refused".
+fn error_chain(e: &dyn std::error::Error) -> String {
+    let mut text = e.to_string();
+    let mut source = e.source();
+    while let Some(s) = source {
+        text.push_str(": ");
+        text.push_str(&s.to_string());
+        source = s.source();
+    }
+    text
+}
+
+/// The error body types of the generated client: `Problem`, or `()` if none is declared.
+trait AsProblem {
+    fn problem(&self) -> Option<&Problem>;
+}
+
+impl AsProblem for Problem {
+    fn problem(&self) -> Option<&Problem> {
+        Some(self)
+    }
+}
+
+impl AsProblem for () {
+    fn problem(&self) -> Option<&Problem> {
+        None
+    }
+}
+
+/// Writes results to stdout and status lines to stderr.
+struct Printer {
+    format: Format,
+    stdout: std::io::Stdout,
+    /// Text mode: the last byte written to stdout, if any.
+    last_byte: Option<u8>,
+}
+
+impl Printer {
+    fn new(format: Format) -> Self {
+        Self {
+            format,
+            stdout: std::io::stdout(),
+            last_byte: None,
+        }
+    }
+
+    fn json(&self) -> bool {
+        self.format == Format::Json
+    }
+
+    /// Writes text to stdout as is and flushes it, so the user sees each part as it arrives.
+    fn text(&mut self, text: &str) -> CliResult<()> {
+        let mut lock = self.stdout.lock();
+        lock.write_all(text.as_bytes())?;
+        lock.flush()?;
+        if let Some(&b) = text.as_bytes().last() {
+            self.last_byte = Some(b);
+        }
+        Ok(())
+    }
+
+    /// Writes one JSON value as one line.
+    fn json_line(&mut self, value: &Value) -> CliResult<()> {
+        let line = serde_json::to_string(value).expect("a JSON value serializes");
+        self.text(&format!("{line}\n"))
+    }
+
+    /// Writes a status line to stderr. In a terminal, it starts on a new line after the text.
+    fn status(&mut self, line: &str) {
+        if self.last_byte.is_some_and(|b| b != b'\n') && self.stdout.is_terminal() {
+            eprintln!();
+        }
+        eprintln!("{line}");
+    }
+}
+
+fn to_value<T: serde::Serialize>(value: &T) -> Value {
+    serde_json::to_value(value).expect("an API type serializes")
+}
+
+/// Writes the final state: a JSON line, or a status line in text mode.
+fn print_state(out: &mut Printer, state: RunState, reason: Option<&str>) -> CliResult<()> {
+    if out.json() {
+        let mut line = json!({ "type": "state", "state": state });
+        if let Some(reason) = reason {
+            line["failureReason"] = json!(reason);
+        }
+        return out.json_line(&line);
+    }
+    out.status(&format!("state: {state}"));
+    if let Some(reason) = reason {
+        out.status(&format!("failure reason: {reason}"));
+    }
+    Ok(())
+}
+
+/// `run "<prompt>"`: start, then follow until a final state.
+async fn run(api: &Api, out: &mut Printer, prompt: String) -> CliResult<u8> {
+    let run = match api
+        .requests
+        .runs_start()
+        .body(StartRun { prompt })
+        .send()
+        .await
+    {
+        Ok(run) => run.into_inner(),
+        Err(e) => return Err(api.error(e).await),
+    };
+    if out.json() {
+        let mut line = to_value(&run);
+        line["type"] = json!("run");
+        out.json_line(&line)?;
+    } else {
+        out.status(&format!("run {} started", run.id));
+    }
+    follow(api, out, &run.id).await
+}
+
+/// `follow <id>`: print the output from the start until the run ends. Reconnects with
+/// `Last-Event-ID` if the stream ends early; each chunk is printed once (by `seq`).
+async fn follow(api: &Api, out: &mut Printer, id: &str) -> CliResult<u8> {
+    let mut last_seq: i64 = 0;
+    let mut failures: u32 = 0;
+    loop {
+        let mut request = api.stream.runs_events().id(id);
+        if last_seq > 0 {
+            request = request.last_event_id(last_seq.to_string());
+        }
+        let mut progress = false;
+        let lost = match request.send().await {
+            Ok(response) => {
+                let mut stream = response.into_inner();
+                let mut parser = SseParser::default();
+                let mut events = Vec::new();
+                loop {
+                    match stream.next().await {
+                        Some(Ok(bytes)) => {
+                            parser.push(&bytes, &mut events);
+                            for event in events.drain(..) {
+                                match handle_event(out, &event, &mut last_seq)? {
+                                    Step::Final(code) => return Ok(code),
+                                    Step::Chunk => progress = true,
+                                    Step::Ignored => {}
+                                }
+                            }
+                        }
+                        Some(Err(e)) => break error_chain(&e),
+                        None => break "the stream ended before the run ended".to_owned(),
+                    }
+                }
+            }
+            Err(e) if retryable(&e) => api.error(e).await.0,
+            Err(e) => return Err(api.error(e).await),
+        };
+        failures = if progress { 0 } else { failures + 1 };
+        if failures > MAX_RECONNECTS {
+            return Err(CliError(format!(
+                "The live output of run {id} stopped before the run ended ({lost}). \
+                 Run `cli follow {id}` to try again."
+            )));
+        }
+        tokio::time::sleep(RECONNECT_BACKOFF * failures.max(1)).await;
+    }
+}
+
+/// A lost connection or a server error may pass; a declared error response (404) does not.
+fn retryable<E>(e: &progenitor_client::Error<E>) -> bool {
+    use progenitor_client::Error;
+    match e {
+        Error::CommunicationError(_) | Error::ResponseBodyError(_) => true,
+        Error::UnexpectedResponse(r) => r.status().is_server_error(),
+        _ => false,
+    }
+}
+
+enum Step {
+    Chunk,
+    Final(u8),
+    Ignored,
+}
+
+/// Prints a `chunk` event (if new) or a final `state` event. Other events are ignored.
+fn handle_event(out: &mut Printer, event: &SseEvent, last_seq: &mut i64) -> CliResult<Step> {
+    let Ok(data) = serde_json::from_str::<Value>(&event.data) else {
+        return Ok(Step::Ignored);
+    };
+    match event.event.as_str() {
+        "chunk" => {
+            let (Some(seq), Some(text)) = (data["seq"].as_i64(), data["text"].as_str()) else {
+                return Ok(Step::Ignored);
+            };
+            if seq <= *last_seq {
+                return Ok(Step::Ignored);
+            }
+            *last_seq = seq;
+            if out.json() {
+                out.json_line(&json!({ "type": "chunk", "seq": seq, "text": text }))?;
+            } else {
+                out.text(text)?;
+            }
+            Ok(Step::Chunk)
+        }
+        "state" => {
+            let Some(state) = data["state"]
+                .as_str()
+                .and_then(|s| s.parse::<RunState>().ok())
+            else {
+                return Ok(Step::Ignored);
+            };
+            if state == RunState::Running {
+                return Ok(Step::Ignored);
+            }
+            print_state(out, state, data["failureReason"].as_str())?;
+            Ok(Step::Final(exit_code(state)))
+        }
+        _ => Ok(Step::Ignored),
+    }
+}
+
+/// `list`: one page of runs, newest first.
+async fn list(
+    api: &Api,
+    out: &mut Printer,
+    cursor: Option<String>,
+    limit: Option<i32>,
+) -> CliResult<u8> {
+    let mut request = api.requests.runs_list();
+    if let Some(cursor) = cursor {
+        request = request.cursor(cursor);
+    }
+    if let Some(limit) = limit {
+        request = request.limit(limit);
+    }
+    let page = match request.send().await {
+        Ok(page) => page.into_inner(),
+        Err(e) => return Err(api.error(e).await),
+    };
+    if out.json() {
+        out.json_line(&to_value(&page))?;
+        return Ok(0);
+    }
+    let width = page
+        .items
+        .iter()
+        .map(|r| r.id.len())
+        .chain([2])
+        .max()
+        .unwrap_or(2);
+    let mut table = format!("{:<width$}  {:<9}  CREATED\n", "ID", "STATE");
+    for run in &page.items {
+        table.push_str(&format!(
+            "{:<width$}  {:<9}  {}\n",
+            run.id,
+            run.state.to_string(),
+            run.created_at
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+        ));
+    }
+    out.text(&table)?;
+    if let Some(next) = page.next_cursor {
+        out.status(&format!("More runs: cli list --cursor {next}"));
+    }
+    Ok(0)
+}
+
+/// `stop <id>`: stop the run and print its final state.
+async fn stop(api: &Api, out: &mut Printer, id: &str) -> CliResult<u8> {
+    let run = match api.requests.runs_stop().id(id).send().await {
+        Ok(run) => run.into_inner(),
+        Err(e) => return Err(api.error(e).await),
+    };
+    if out.json() {
+        out.json_line(&to_value(&run))?;
+    } else {
+        out.text(&format!("{}\n", run.state))?;
+        if let Some(reason) = &run.failure_reason {
+            out.status(&format!("failure reason: {reason}"));
+        }
+    }
+    Ok(exit_code(run.state))
+}
+
+/// `get <id>`: the state of the run and its output so far.
+async fn get(api: &Api, out: &mut Printer, id: &str) -> CliResult<u8> {
+    let run: Run = match api.requests.runs_get().id(id).send().await {
+        Ok(run) => run.into_inner(),
+        Err(e) => return Err(api.error(e).await),
+    };
+    let page = match api.requests.runs_output().id(id).send().await {
+        Ok(page) => page.into_inner(),
+        Err(e) => return Err(api.error(e).await),
+    };
+    let output: String = page.items.iter().map(|c| c.text.as_str()).collect();
+    if out.json() {
+        let mut value = to_value(&run);
+        value["output"] = json!(output);
+        out.json_line(&value)?;
+        return Ok(exit_code(run.state));
+    }
+    let secs = chrono::SecondsFormat::Secs;
+    let mut text = format!("id: {}\nstate: {}\n", run.id, run.state);
+    if let Some(reason) = &run.failure_reason {
+        text.push_str(&format!("failure reason: {reason}\n"));
+    }
+    text.push_str(&format!(
+        "created: {}\n",
+        run.created_at.to_rfc3339_opts(secs, true)
+    ));
+    if let Some(ended) = run.ended_at {
+        text.push_str(&format!("ended: {}\n", ended.to_rfc3339_opts(secs, true)));
+    }
+    text.push_str(&format!("prompt: {}\n", run.prompt));
+    if !output.is_empty() {
+        text.push('\n');
+        text.push_str(&output);
+        if !output.ends_with('\n') {
+            text.push('\n');
+        }
+    }
+    out.text(&text)?;
+    Ok(exit_code(run.state))
+}
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::client::{Client, types::StartRun};
     use httpmock::prelude::*;
 
@@ -34,5 +591,23 @@ mod tests {
 
         mock.assert();
         assert_eq!(run.id, "r1");
+    }
+
+    #[test]
+    fn exit_codes_follow_the_contract() {
+        assert_eq!(exit_code(RunState::Completed), 0);
+        assert_eq!(exit_code(RunState::Running), 0);
+        assert_eq!(exit_code(RunState::Stopped), 2);
+        assert_eq!(exit_code(RunState::Failed), 3);
+    }
+
+    #[test]
+    fn the_api_url_is_required_and_must_be_http() {
+        assert!(Api::from_config(None).is_err());
+        assert!(Api::from_config(Some("  ")).is_err());
+        assert!(Api::from_config(Some("ftp://x")).is_err());
+        assert!(Api::from_config(Some("not a url")).is_err());
+        let api = Api::from_config(Some("http://localhost:8080/")).expect("valid url");
+        assert_eq!(api.url, "http://localhost:8080");
     }
 }

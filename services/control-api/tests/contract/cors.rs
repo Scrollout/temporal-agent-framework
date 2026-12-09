@@ -33,6 +33,7 @@ async fn serve(origins: Vec<String>) -> String {
         owner_id: "o".into(),
         max_prompt_chars: 10,
         max_running_runs: 1,
+        max_page_size: 50,
         ingest_token: "t".into(),
         cors_allowed_origins: origins,
     };

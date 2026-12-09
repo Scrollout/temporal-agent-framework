@@ -1,7 +1,7 @@
 //! control-api library.
 //!
 //! Store (T050), public API (T051–T052), ingest API (T053), configuration and Temporal
-//! starter (T055), stop (T064). Entry point: `cmd/control-api/main.rs`.
+//! starter (T055), stop (T064), list (T070). Entry point: `cmd/control-api/main.rs`.
 //! Contracts: `api/v1/main.tsp` (public), `api/v1/internal.md` (ingest).
 
 use std::future::Future;
@@ -26,6 +26,9 @@ pub struct ControlApiConfig {
     pub max_prompt_chars: usize,
     /// Maximum number of runs in state `running` (FR-007b). A start at this count gets `429`.
     pub max_running_runs: u32,
+    /// Most runs in one page of `GET /v1/runs`, also the page size if the client sends no
+    /// `limit`. A larger `limit` gets this many.
+    pub max_page_size: u32,
     /// Service credential of the ingest API. Callers send `Authorization: Bearer <value>`.
     pub ingest_token: String,
     /// Origins allowed to call the public API (`/v1`) from a browser (CORS). Empty: no CORS

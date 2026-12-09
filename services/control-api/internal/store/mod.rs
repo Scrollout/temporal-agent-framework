@@ -103,6 +103,22 @@ pub struct StoredChunk {
     pub text: String,
 }
 
+/// One run of a list (`RunSummary` in the API).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedRun {
+    pub id: String,
+    pub state: RunState,
+    pub created_at: String,
+}
+
+/// One page of runs, newest first. `next_cursor` is set only if older runs follow: the id of
+/// the last run of the page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunList {
+    pub runs: Vec<ListedRun>,
+    pub next_cursor: Option<String>,
+}
+
 /// A running run older than the reconcile age (T121): what restarting its workflow needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StaleRun {
@@ -282,6 +298,46 @@ impl RunStore {
         let run = get_in(&mut tx, owner_id, id).await?;
         tx.commit().await?;
         Ok(run)
+    }
+
+    /// Up to `limit` runs of the owner, newest first by id (FR-007a), older than the run
+    /// `cursor` if given. The caller checks `cursor` with [`is_uuid`] and `limit >= 1`.
+    pub async fn list_newest(
+        &self,
+        owner_id: &str,
+        cursor: Option<&str>,
+        limit: u32,
+    ) -> StoreResult<RunList> {
+        let page_size = usize::try_from(limit).unwrap_or(usize::MAX);
+        // One row more than the page tells if older runs follow.
+        let mut tx = self.begin(owner_id).await?;
+        let rows = sqlx::query_file!(
+            "queries/runs/list_newest.sql",
+            owner_id,
+            cursor,
+            i64::from(limit) + 1,
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let more = rows.len() > page_size;
+        let runs = rows
+            .into_iter()
+            .take(page_size)
+            .map(|r| {
+                Ok(ListedRun {
+                    id: r.id,
+                    state: parse_state(&r.state)?,
+                    created_at: r.created_at,
+                })
+            })
+            .collect::<StoreResult<Vec<_>>>()?;
+        let next_cursor = if more {
+            runs.last().map(|r| r.id.clone())
+        } else {
+            None
+        };
+        Ok(RunList { runs, next_cursor })
     }
 
     /// Listens for changes of one run (research R5). Open it before the first read, so no

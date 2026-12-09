@@ -1,17 +1,20 @@
 // @vitest-environment jsdom
 //
-// Unit tests for the entry point (T102): runtime config, hash routing, view switching.
-// Source: Constitution VII, spec.md US1/AC1, FR-015.
+// Unit tests for the entry point (T102, T072): runtime config, hash routing, view switching,
+// navigation links.
+// Source: Constitution VII, spec.md US1/AC1, US3, FR-007a (open a run from the list), FR-015.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type StartDeps = { onStarted: (run: { id: string }) => void };
 type RunDeps = { baseUrl: string };
 const mountStartView = vi.fn<(root: HTMLElement, deps: StartDeps) => void>();
 const mountRunView = vi.fn<(root: HTMLElement, id: string, deps: RunDeps) => unknown>();
+const mountListView = vi.fn<(root: HTMLElement, deps: unknown) => unknown>();
 vi.mock("../src/views/start.js", () => ({ mountStartView }));
 vi.mock("../src/views/run.js", () => ({ mountRunView }));
+vi.mock("../src/views/list.js", () => ({ mountListView }));
 
-const { loadBaseUrl, routeRunId, start } = await import("../src/main.js");
+const { isListRoute, loadBaseUrl, routeRunId, start } = await import("../src/main.js");
 
 const ORIGIN = "http://ui.test";
 
@@ -79,6 +82,19 @@ describe("routeRunId", () => {
   });
 });
 
+describe("isListRoute", () => {
+  it("matches #/runs with or without a trailing slash", () => {
+    expect(isListRoute("#/runs")).toBe(true);
+    expect(isListRoute("#/runs/")).toBe(true);
+  });
+
+  it("does not match the start route or a run", () => {
+    expect(isListRoute("")).toBe(false);
+    expect(isListRoute("#/")).toBe(false);
+    expect(isListRoute("#/runs/abc")).toBe(false);
+  });
+});
+
 // Resolves after jsdom fires the hashchange event for the new hash.
 async function navigate(hash: string): Promise<void> {
   if (window.location.hash === hash) return;
@@ -98,6 +114,7 @@ describe("start", () => {
     root = document.createElement("div");
     mountStartView.mockReset();
     mountRunView.mockReset().mockReturnValue({ dispose });
+    mountListView.mockReset().mockReturnValue({ dispose });
     dispose.mockReset();
     await navigate("#/");
     const add = window.addEventListener.bind(window);
@@ -145,5 +162,45 @@ describe("start", () => {
     await navigate("#/");
     expect(dispose).toHaveBeenCalledTimes(1);
     expect(mountStartView).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the run list at #/runs", async () => {
+    await navigate("#/runs");
+    await start(root);
+    expect(mountListView).toHaveBeenCalledTimes(1);
+    expect(mountStartView).not.toHaveBeenCalled();
+    expect(mountRunView).not.toHaveBeenCalled();
+  });
+
+  it("disposes the list view on hashchange", async () => {
+    await navigate("#/runs");
+    await start(root);
+    await navigate("#/runs/abc");
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(mountRunView.mock.calls[0]?.[1]).toBe("abc");
+  });
+
+  it("shows links to the start form and the run list on every view", async () => {
+    await start(root);
+    const nav = root.querySelector("nav");
+    const links = Array.from(nav?.querySelectorAll("a") ?? []).map((a) => [
+      a.textContent?.trim(),
+      a.getAttribute("href"),
+    ]);
+    expect(links).toEqual([
+      ["New run", "#/"],
+      ["Runs", "#/runs"],
+    ]);
+    await navigate("#/runs/abc");
+    expect(root.querySelector("nav")).toBe(nav);
+  });
+
+  it("mounts the views below the navigation, not over it", async () => {
+    await start(root);
+    const viewRoot = mountStartView.mock.calls[0]?.[0];
+    expect(viewRoot).toBeDefined();
+    expect(viewRoot).not.toBe(root);
+    expect(root.contains(viewRoot ?? null)).toBe(true);
+    expect(viewRoot?.contains(root.querySelector("nav"))).toBe(false);
   });
 });

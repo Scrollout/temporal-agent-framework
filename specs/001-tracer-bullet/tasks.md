@@ -165,16 +165,16 @@ workflow skeleton. No user story starts before this phase is complete.
 
 ### Tests for User Story 3
 
-- [ ] T067 [P] [US3] Contract tests for `GET /v1/runs` (newest first by data-model.md Run.id; cursor paging; only the session owner's runs) in `services/control-api/tests/contract/list_api.rs`
-- [ ] T068 [P] [US3] CLI tests (`run`, `list`, `follow`, `stop`, `get`; `--output json`; exit codes 0/1/2/3) in `apps/cli/tests/cli.rs`
-- [ ] T069 [P] [US3] Browser tests (Playwright) for quickstart scenarios 6 and 7: start a run with the CLI, open it from the UI list (same output and state); start a run with the CLI, stop it in the UI (both show `stopped`, CLI exits 2), in `apps/ui/tests/e2e/cross_client.spec.ts`
+- [X] T067 [P] [US3] Contract tests for `GET /v1/runs` (newest first by data-model.md Run.id; cursor paging; only the session owner's runs) in `services/control-api/tests/contract/list_api.rs`
+- [X] T068 [P] [US3] CLI tests (`run`, `list`, `follow`, `stop`, `get`; `--output json`; exit codes 0/1/2/3) in `apps/cli/tests/cli.rs`
+- [X] T069 [P] [US3] Browser tests (Playwright) for quickstart scenarios 6 and 7: start a run with the CLI, open it from the UI list (same output and state); start a run with the CLI, stop it in the UI (both show `stopped`, CLI exits 2), in `apps/ui/tests/e2e/cross_client.spec.ts`
 
 ### Implementation for User Story 3
 
-- [ ] T070 [US3] Write the list query in `services/control-api/queries/runs/list_newest.sql` and implement `GET /v1/runs` in `services/control-api/internal/http/runs_list.rs`
-- [ ] T071 [US3] Implement the CLI commands with the generated client (API base URL only from configuration) in `apps/cli/src/main.rs`
-- [ ] T072 [P] [US3] Add the run list view to `apps/ui/src/views/list.ts`
-- [ ] T073 [US3] End-to-end scenario 5 in `tools/e2e/us3_cli.sh`
+- [X] T070 [US3] Write the list query in `services/control-api/queries/runs/list_newest.sql` and implement `GET /v1/runs` in `services/control-api/internal/http/runs_list.rs`
+- [X] T071 [US3] Implement the CLI commands with the generated client (API base URL only from configuration) in `apps/cli/src/main.rs`
+- [X] T072 [P] [US3] Add the run list view to `apps/ui/src/views/list.ts`
+- [X] T073 [US3] End-to-end scenario 5 in `tools/e2e/us3_cli.sh`
 
 **Checkpoint**: UI and CLI parity proven.
 

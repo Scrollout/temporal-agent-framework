@@ -16,6 +16,7 @@ pub const ENV_DB_POOL_SIZE: &str = "CONTROL_API_DB_POOL_SIZE";
 pub const ENV_OWNER_ID: &str = "CONTROL_API_OWNER_ID";
 pub const ENV_MAX_PROMPT_CHARS: &str = "CONTROL_API_MAX_PROMPT_CHARS";
 pub const ENV_MAX_RUNNING_RUNS: &str = "CONTROL_API_MAX_RUNNING_RUNS";
+pub const ENV_MAX_PAGE_SIZE: &str = "CONTROL_API_MAX_PAGE_SIZE";
 pub const ENV_INGEST_TOKEN_FILE: &str = "CONTROL_API_INGEST_TOKEN_FILE";
 pub const ENV_CORS_ALLOWED_ORIGINS: &str = "CONTROL_API_CORS_ALLOWED_ORIGINS";
 pub const ENV_TEMPORAL_ADDRESS: &str = "CONTROL_API_TEMPORAL_ADDRESS";
@@ -198,6 +199,7 @@ impl ServeConfig {
         let owner_id = get(ENV_OWNER_ID);
         let max_prompt = get(ENV_MAX_PROMPT_CHARS);
         let max_running = get(ENV_MAX_RUNNING_RUNS);
+        let max_page = get(ENV_MAX_PAGE_SIZE);
         let token_file = get(ENV_INGEST_TOKEN_FILE);
         let address = get(ENV_TEMPORAL_ADDRESS);
         let namespace = get(ENV_TEMPORAL_NAMESPACE);
@@ -213,6 +215,7 @@ impl ServeConfig {
         });
         let max_prompt_chars = positive::<usize>(max_prompt, ENV_MAX_PROMPT_CHARS, &mut invalid);
         let max_running_runs = positive::<u32>(max_running, ENV_MAX_RUNNING_RUNS, &mut invalid);
+        let max_page_size = positive::<u32>(max_page, ENV_MAX_PAGE_SIZE, &mut invalid);
         let reconcile_interval = positive::<u64>(
             reconcile_interval,
             ENV_RECONCILE_INTERVAL_SECS,
@@ -278,6 +281,7 @@ impl ServeConfig {
             owner_id,
             max_prompt_chars,
             max_running_runs,
+            max_page_size,
             ingest_token,
             address,
             namespace,
@@ -292,6 +296,7 @@ impl ServeConfig {
                 Some(owner_id),
                 Some(max_prompt_chars),
                 Some(max_running_runs),
+                Some(max_page_size),
                 Some(ingest_token),
                 Some(address),
                 Some(namespace),
@@ -311,6 +316,7 @@ impl ServeConfig {
                     owner_id,
                     max_prompt_chars,
                     max_running_runs,
+                    max_page_size,
                     ingest_token,
                     cors_allowed_origins,
                 },
@@ -339,6 +345,7 @@ mod tests {
             (ENV_OWNER_ID, "owner-1"),
             (ENV_MAX_PROMPT_CHARS, "20000"),
             (ENV_MAX_RUNNING_RUNS, "5"),
+            (ENV_MAX_PAGE_SIZE, "50"),
             (ENV_INGEST_TOKEN_FILE, "/var/run/ingest/token"),
             (
                 ENV_TEMPORAL_ADDRESS,
@@ -377,6 +384,7 @@ mod tests {
         assert_eq!(c.api.owner_id, "owner-1");
         assert_eq!(c.api.max_prompt_chars, 20000);
         assert_eq!(c.api.max_running_runs, 5);
+        assert_eq!(c.api.max_page_size, 50);
         assert_eq!(c.pool_size, DEFAULT_DB_POOL_SIZE);
         assert_eq!(
             c.temporal.address,
@@ -407,6 +415,7 @@ mod tests {
             ENV_OWNER_ID,
             ENV_MAX_PROMPT_CHARS,
             ENV_MAX_RUNNING_RUNS,
+            ENV_MAX_PAGE_SIZE,
             ENV_INGEST_TOKEN_FILE,
             ENV_TEMPORAL_ADDRESS,
             ENV_TEMPORAL_NAMESPACE,
