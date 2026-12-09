@@ -1,0 +1,24 @@
+# dev overlay: environment values only (constitution VIII). Values marked INITIAL come from no spec; tune them here.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: agents
+resources:
+  - ../../base
+configMapGenerator:
+  - name: control-api-config
+    behavior: merge
+    literals:
+      # Temporal frontend (namespace platform) and the Temporal namespace created by the platform install.
+      - CONTROL_API_TEMPORAL_ADDRESS=temporal-frontend.platform.svc.cluster.local:7233
+      - CONTROL_API_TEMPORAL_NAMESPACE=default
+      # MUST equal AGENT_RUNTIME_TASK_QUEUE_PREFIX of agent-runtime: workflows go to <prefix>.runs.
+      - CONTROL_API_TASK_QUEUE_PREFIX=agent-runtime
+      - CONTROL_API_MAX_PROMPT_CHARS=20000   # INITIAL (data-model.md Run.prompt)
+      - CONTROL_API_MAX_RUNNING_RUNS=4   # INITIAL (FR-007b)
+      - TELEMETRY_OTLP_ENDPOINT=http://otel-collector.platform.svc.cluster.local:4318
+      - TELEMETRY_LOG_LEVEL=debug
+# Image pin: CI or promotion replaces newName and digest (same digest as the migrate Job, same digest in every environment, SC-007).
+images:
+  - name: control-api
+    newName: registry.invalid/control-api   # PLACEHOLDER: ${IMAGE_REGISTRY}/control-api
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000   # PLACEHOLDER

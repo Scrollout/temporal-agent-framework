@@ -1,7 +1,6 @@
 # Database migrations for control-api (factor XII: admin process, same image and release as the service).
 # Runs the service image with the `migrate` argument; it applies migrations/ (embedded at build
-# time with sqlx::migrate!) to database control_api. NOTE: the `migrate` argument is implemented by a later
-# service task; until then this Job fails. See tasks.md note in the T026 report.
+# time with sqlx::migrate!) to database control_api, then exits 0 (T055).
 # Login: `control_api` (database owner, member of control_api_migrator). The service itself uses `control_api_app`.
 # Secret control-api-db-migrate (namespace agents) comes from create-postgres-secret.sh. Never in git.
 # ArgoCD: PreSync hook, so migrations finish before the Deployment rolls out.

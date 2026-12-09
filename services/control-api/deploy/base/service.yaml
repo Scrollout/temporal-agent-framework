@@ -1,0 +1,16 @@
+# ClusterIP only (FR-017): no NodePort, no LoadBalancer. Callers: agent-runtime (ingest), allowed by
+# NetworkPolicy control-api; the edge (prod/test IngressRoute, dev port-forward), allowed by edge-ingress.
+apiVersion: v1
+kind: Service
+metadata:
+  name: control-api
+  labels:
+    app.kubernetes.io/name: control-api
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: control-api
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

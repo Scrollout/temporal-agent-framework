@@ -1,4 +1,21 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+# Namespace agents is set here; the NetworkPolicies select pods by app.kubernetes.io/name=control-api.
+namespace: agents
 resources:
   - migrate-job.yaml
+  - deployment.yaml
+  - service.yaml
+configMapGenerator:
+  - name: control-api-config
+    literals:
+      - CONTROL_API_LISTEN_ADDR=0.0.0.0:8080
+      - CONTROL_API_INGEST_TOKEN_FILE=/var/run/ingest/token
+      # Each open event stream holds one connection (LISTEN): the pool also bounds open streams.
+      - CONTROL_API_DB_POOL_SIZE=20   # INITIAL
+      # The one fixed owner until sign-in exists (data-model.md Run.owner_id). Row-level security
+      # keys on it: a new value hides every earlier run.
+      - CONTROL_API_OWNER_ID=single-user
+      - TELEMETRY_SERVICE_NAME=control-api
+generatorOptions:
+  disableNameSuffixHash: true

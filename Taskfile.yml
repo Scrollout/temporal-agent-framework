@@ -40,7 +40,7 @@ tasks:
 
   shellcheck:
     desc: Lint project shell scripts (not the vendored .specify/)
-    cmd: shellcheck tools/*.sh tools/checks/*.sh deploy/environments/*/*.sh
+    cmd: shellcheck tools/*.sh tools/checks/*.sh deploy/environments/*/*.sh services/*/deploy/*.sh
 
   knowledge:
     desc: Validate the OKF knowledge bundle in knowledge/ (warnings fail). Needs PyYAML (tools/knowledge-requirements.txt)

@@ -6,7 +6,7 @@
 # overlays via ConfigMap agent-runtime-config. The run tokens are never in this pod's env.
 # The ServiceAccount token stays mounted: the worker calls the Kubernetes API (rbac.yaml).
 # The control-api ingest credential is a mounted file (Secret control-api-ingest, key token), never
-# an env value. control-api mounts the same Secret (T055 creates it).
+# an env value. control-api mounts the same Secret (services/control-api/deploy/create-ingest-secret.sh creates it).
 apiVersion: apps/v1
 kind: Deployment
 metadata:

@@ -1,14 +1,17 @@
 //! control-api library.
 //!
-//! Store (T050), public API (T051–T052), ingest API (T053); entry point in T055.
+//! Store (T050), public API (T051–T052), ingest API (T053), configuration and Temporal
+//! starter (T055). Entry point: `cmd/control-api/main.rs`.
 //! Contracts: `api/v1/main.tsp` (public), `api/v1/internal.md` (ingest).
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+pub mod config;
 pub mod http;
 pub mod store;
+pub mod temporal;
 
 /// Service settings (constitution VIII: all from configuration). No `Debug`: holds the ingest
 /// credential.
@@ -26,8 +29,10 @@ pub struct ControlApiConfig {
     pub ingest_token: String,
 }
 
-/// Input of `agent-runtime.RunWorkflow` (contracts/internal-contracts.md §1).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Input of `agent-runtime.RunWorkflow` (contracts/internal-contracts.md §1): JSON
+/// `{ runId, ownerId, prompt }`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RunWorkflowInput {
     pub run_id: String,
     pub owner_id: String,
@@ -37,8 +42,8 @@ pub struct RunWorkflowInput {
 /// Boxed future returned by [`WorkflowStarter`] (keeps the trait object-safe).
 pub type StartFuture<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
 
-/// Starts `RunWorkflow` with workflow ID `run-<runId>`. The Temporal client implements it in
-/// production (T055); tests use a fake.
+/// Starts `RunWorkflow` with workflow ID `run-<runId>`. [`temporal::TemporalStarter`] implements
+/// it in production; tests use a fake.
 pub trait WorkflowStarter: Send + Sync + 'static {
     fn start_run(&self, input: RunWorkflowInput) -> StartFuture<'_>;
 }

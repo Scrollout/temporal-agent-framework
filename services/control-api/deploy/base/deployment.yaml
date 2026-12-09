@@ -1,0 +1,75 @@
+# control-api service: public API (/v1, from the edge) and ingest API (/internal/v1, from agent-runtime).
+# Environment values (limits, Temporal, telemetry) come from the overlays via ConfigMap control-api-config.
+# Secret control-api-db-app (key: password, login control_api_app) comes from create-postgres-secret.sh.
+#   The service never uses the migration login (research R10 "Logins").
+# Secret control-api-ingest (key: token) comes from ../create-ingest-secret.sh. Never in git.
+#   agent-runtime mounts the same Secret. It is a mounted file, never an env value.
+# No HTTP health endpoint exists: probes check the TCP port. The port opens only after the
+# database and Temporal connections are ready.
+# Graceful stop: the process drains open requests for 10 s (event streams never end by themselves),
+# below terminationGracePeriodSeconds.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: control-api
+  labels:
+    app.kubernetes.io/name: control-api
+spec:
+  # One replica: single user (FR-017). The running-runs limit and live fan-out work through the
+  # database, so more replicas need no code change.
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: control-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: control-api
+        app.kubernetes.io/component: service
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        # Group of the mounted ingest Secret file, so user 65532 can read it.
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: control-api
+          image: control-api
+          args: [serve]
+          ports:
+            - {name: http, containerPort: 8080}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          envFrom:
+            - configMapRef: {name: control-api-config}
+          env:
+            # DB_PASSWORD must come first: Kubernetes expands $(DB_PASSWORD) only for earlier entries.
+            - name: DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: control-api-db-app, key: password}}
+            - name: DATABASE_URL
+              value: postgres://control_api_app:$(DB_PASSWORD)@postgres.platform.svc.cluster.local:5432/control_api
+          volumeMounts:
+            - {name: ingest, mountPath: /var/run/ingest, readOnly: true}
+          readinessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: http}
+            # Startup retries the database and Temporal up to 10 times, 3 s apart.
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          resources:
+            # INITIAL values (R13: budgets come from the eval harness, T077).
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+      volumes:
+        - name: ingest
+          secret:
+            secretName: control-api-ingest
+            defaultMode: 0440
