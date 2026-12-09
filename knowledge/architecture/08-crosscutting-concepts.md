@@ -4,7 +4,7 @@ title: "8. Cross-cutting Concepts"
 description: "arc42 section 8: practices, patterns, regulations, and solution ideas that apply across multiple building blocks."
 tags: [arc42, architecture, arc42-section-08]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-08T16:19:38Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-09T09:15:00Z" }
 sources:
   - id: arc42-section-8
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/08_concepts.adoc
@@ -16,6 +16,9 @@ sources:
   - id: constitution-extract
     resource: "repository file specs/_backlog/constitution-extract.md at commit 073a38a (outside the bundle; not in force)"
     title: "Extracted constitution detail (draft v2.1.0, not in force)"
+  - id: adr-0013
+    resource: /architecture/decisions/adr-0013-telemetry-export-and-collector.md
+    title: "ADR-0013: Telemetry export and OpenTelemetry Collector"
 ---
 
 This section describes crosscutting concepts: practices, patterns, regulations, or solution ideas. Such concepts are often related to multiple building blocks.[^arc42-section-8]
@@ -46,6 +49,15 @@ branch on an environment name. One build artifact runs in each environment.[^con
 Each component emits structured logs, metrics, and traces, correlated across agents. Telemetry
 contains no secrets.[^constitution]
 
+* The shared library `libs/telemetry` exports all three signals over OTLP/HTTP and redacts them
+  before export.[^adr-0013]
+* One OpenTelemetry Collector in namespace `platform` receives them and prints them with a debug
+  exporter. There is no telemetry backend and no retention yet.[^adr-0013]
+* Metric attributes are bounded and hold no run ID; traces and logs carry the correlation to the
+  run.[^adr-0013]
+
+Detail: [ADR-0013](decisions/adr-0013-telemetry-export-and-collector.md).
+
 ## Testing
 
 Tests are written before the implementation and fail first. Tests do not depend on live model
@@ -59,3 +71,4 @@ hardening) is in the extracted draft. It is not in force and waits for specs.[^c
 [^arc42-section-8]: arc42 template (EN), section 8: Cross-cutting Concepts
 [^constitution]: Project constitution v3.0.0
 [^constitution-extract]: Extracted constitution detail (draft v2.1.0, not in force)
+[^adr-0013]: ADR-0013: Telemetry export and OpenTelemetry Collector

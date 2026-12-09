@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2026-12-09
+* **Creation**: Added draft [ADR-0013](architecture/decisions/adr-0013-telemetry-export-and-collector.md) (telemetry export and OpenTelemetry Collector), [ADR-0014](architecture/decisions/adr-0014-prompt-delivery-as-env-var.md) (prompt delivery as `RUN_PROMPT`), and [ADR-0015](architecture/decisions/adr-0015-runner-backends-per-environment.md) (runner backends) from research R3, R4, R14, and R15; updated [9](architecture/09-architecture-decisions.md).
+* **Update**: Added the telemetry export and collector summary to Observability in [8](architecture/08-crosscutting-concepts.md).
+
 ## 2026-12-08
 * **Update**: Recorded the kernel 7.0.0-38 pin on both nodes (AppArmor signal denial on 7.0.0-42) in [ADR-0012](architecture/decisions/adr-0012-k3s-hosting-and-environment-mapping.md).
 * **Update**: Recorded that ArgoCD on k3s-apps has k3s-ci registered in [ADR-0012](architecture/decisions/adr-0012-k3s-hosting-and-environment-mapping.md).
