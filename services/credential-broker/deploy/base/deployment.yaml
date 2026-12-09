@@ -25,6 +25,8 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
+        # Group of the mounted credential Secret file, so user 65532 can read it (mode 0440).
+        fsGroup: 65532
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: credential-broker
@@ -59,4 +61,4 @@ spec:
         - name: credential
           secret:
             secretName: credential-broker-credential
-            defaultMode: 0400
+            defaultMode: 0440

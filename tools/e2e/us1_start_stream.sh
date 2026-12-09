@@ -105,6 +105,8 @@ start_run() { # start_run <prompt> -> prints "<http-status> <body-file>"
   code="$(curl -sS -o "$out" -w '%{http_code}' -X POST "$api/v1/runs" \
     -H 'content-type: application/json' \
     --data "$(jq -cn --arg p "$1" '{prompt:$p}')")"
+  # Track every created run: GET /v1/runs (list) arrives with US3 (T070).
+  if [ "$code" = 201 ]; then jq -r .id "$out" >>"$tmp/run-ids"; fi
   echo "$code $out"
 }
 
@@ -127,7 +129,8 @@ run_text() { # run_text <id> -> concatenated output text
 mock_reset() { curl -fsS -X DELETE "$mock/_mock/behavior" >/dev/null; }
 
 echo "Stack: api=$api ui=$ui mock=$mock namespace=$ns max_runs=$max_runs"
-check "control-api answers" curl -fsS -o /dev/null "$api/v1/runs"
+# No list endpoint yet (US3): an unknown run id answers 404 when the service is up.
+check "control-api answers" test "$(curl -s -o /dev/null -w '%{http_code}' "$api/v1/runs/00000000-0000-0000-0000-000000000000")" = 404
 check "mock model is healthy" curl -fsS -o /dev/null "$mock/healthz"
 mock_reset
 curl -fsS -X DELETE "$mock/_mock/requests" >/dev/null
@@ -221,7 +224,7 @@ else
   unset canary
   hits=0
   # Output of every run created by this script, through the public API.
-  ids="$(curl -fsS "$api/v1/runs?limit=100" | jq -r '.items[].id')"
+  ids="$(cat "$tmp/run-ids" 2>/dev/null || true)"
   for id in $ids; do
     { run_text "$id"; curl -fsS "$api/v1/runs/$id"; } | grep -qFf "$tmp/canary" && hits=$((hits + 1)) || true
   done
@@ -258,20 +261,78 @@ for svc in control-api ui; do
   type="$("${kn[@]}" get svc "$svc" -o jsonpath='{.spec.type}')"
   check "service $svc is ClusterIP (no NodePort or LoadBalancer)" test "$type" = ClusterIP
 done
-routes="$("${kn[@]}" get ingress,ingressroute.traefik.io,ingressroute.traefik.containo.us -o json 2>/dev/null \
-  | jq -r '[.items[] | tostring | select(test("control-api|\"ui\""))] | length' 2>/dev/null || echo 0)"
+# Count Ingress and IngressRoute objects that point at control-api or ui. Each kind is queried
+# alone. A missing CRD counts as zero routes for that kind. Any other kubectl error fails the check.
+count_routes() { # count_routes <kind> -> prints the count; returns 1 on an unexpected error
+  local kind="$1" out err
+  if ! out="$("${kn[@]}" get "$kind" -o json 2>"$tmp/routes.err")"; then
+    err="$(cat "$tmp/routes.err")"
+    case "$err" in
+      *"doesn't have a resource type"*|*"no matches for kind"*)
+        echo 0; return 0 ;;
+    esac
+    echo "kubectl get $kind failed: $err" >&2
+    return 1
+  fi
+  printf '%s' "$out" | jq -r '[.items[] | tostring | select(test("control-api|\"ui\""))] | length'
+}
 if [ "${E2E_ALLOW_ROUTES:-0}" = 1 ]; then
   echo "SKIP  edge routes check: E2E_ALLOW_ROUTES=1 (test and prod route from the internal network)."
 else
-  check "no Ingress or IngressRoute exposes control-api or ui" test "${routes:-0}" = 0
-fi
-# A pod outside the namespace MUST NOT reach the API or the UI (NetworkPolicy).
-for target in "control-api.$ns.svc.cluster.local:8080" "ui.$ns.svc.cluster.local:8080"; do
-  if "${kc[@]}" -n "$other_ns" run "$probe_pod" --rm -i --restart=Never --image="$probe_image" \
-       --command -- curl -sS --max-time 5 -o /dev/null "http://$target/" >/dev/null 2>&1; then
-    bad "pod in namespace $other_ns reached $target"
+  routes_ok=1
+  routes=0
+  for kind in ingress ingressroute.traefik.io ingressroute.traefik.containo.us; do
+    if n="$(count_routes "$kind")"; then routes=$((routes + n)); else routes_ok=0; fi
+  done
+  if [ "$routes_ok" = 1 ]; then
+    check "no Ingress or IngressRoute exposes control-api or ui" test "$routes" = 0
   else
-    ok "pod in namespace $other_ns cannot reach $target"
+    bad "edge routes check: a kubectl query failed (see the message above)"
+  fi
+fi
+
+# A pod outside the namespace cannot reach the API or the UI (NetworkPolicy). Fail closed:
+# the check passes only if the pod ran, the positive control (DNS lookup of the service name
+# from the same pod and image) worked, and curl failed at connect: exit 28 (timeout, a DROP
+# policy) or exit 7 (refused, a REJECT policy; k3s kube-router rejects). The services answer
+# in-namespace (checked above), so exit 7 here comes from the policy. Any other exit fails,
+# e.g. 0 (reached), 6 (DNS failure), or an HTTP answer.
+probe_outside() { # probe_outside <host> <port>; returns 0 only on a proven block
+  local host="$1" port="$2" phase="" logs rc_ctrl rc_curl
+  "${kc[@]}" -n "$other_ns" delete pod "$probe_pod" --ignore-not-found --wait=true >/dev/null 2>&1 || true
+  if ! "${kc[@]}" -n "$other_ns" run "$probe_pod" --restart=Never --image="$probe_image" \
+       --command -- sh -c "nslookup $host >/dev/null 2>&1; echo CTRL=\$?; curl -sS --max-time 5 -o /dev/null http://$host:$port/ >/dev/null 2>&1; echo CURL=\$?" \
+       >/dev/null 2>"$tmp/probe.err"; then
+    echo "probe pod did not start: $(cat "$tmp/probe.err")" >&2
+    return 1
+  fi
+  for _ in $(seq 1 90); do
+    phase="$("${kc[@]}" -n "$other_ns" get pod "$probe_pod" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+    case "$phase" in Succeeded|Failed) break ;; esac
+    sleep 1
+  done
+  case "$phase" in
+    Succeeded) ;;
+    *) echo "probe pod did not finish (phase '${phase:-unknown}'): image pull or start error" >&2; return 1 ;;
+  esac
+  logs="$("${kc[@]}" -n "$other_ns" logs "$probe_pod" 2>/dev/null || true)"
+  rc_ctrl="$(printf '%s\n' "$logs" | sed -n 's/^CTRL=//p' | tail -1)"
+  rc_curl="$(printf '%s\n' "$logs" | sed -n 's/^CURL=//p' | tail -1)"
+  if [ "$rc_ctrl" != 0 ]; then
+    echo "positive control failed for $host (DNS lookup exit '${rc_ctrl:-none}')" >&2
+    return 1
+  fi
+  if [ "$rc_curl" != 28 ] && [ "$rc_curl" != 7 ]; then
+    echo "expected curl exit 28 (timeout) or 7 (refused) for $host:$port, got '${rc_curl:-none}'" >&2
+    return 1
+  fi
+  return 0
+}
+for target in "control-api.$ns.svc.cluster.local:8080" "ui.$ns.svc.cluster.local:8080"; do
+  if probe_outside "${target%:*}" "${target##*:}"; then
+    ok "pod in namespace $other_ns cannot reach $target (connect blocked after a working DNS lookup)"
+  else
+    bad "pod in namespace $other_ns: blocked access to $target is not proven"
   fi
   "${kc[@]}" -n "$other_ns" delete pod "$probe_pod" --ignore-not-found --wait=false >/dev/null 2>&1 || true
 done

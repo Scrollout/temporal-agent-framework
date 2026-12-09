@@ -16,7 +16,7 @@ names below match the contracts.
 1. Start the `k3s-dev` distro and install the platform: Temporal v1.32.3 and PostgreSQL 16.6
    (`deploy/environments/dev/`).
 2. Check Kata: run the Kata test pod (research R6).
-3. Deploy the services with the dev overlays.
+3. Deploy the services with the dev overlays. Also apply `tools/e2e/mock-model/deploy` (dev and test only; never prod).
 
 ## 2. Scenarios
 

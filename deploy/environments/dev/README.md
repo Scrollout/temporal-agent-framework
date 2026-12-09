@@ -121,6 +121,21 @@ the PVC, the Secret and the namespace.
 
 Reference memory (2026-12-08): pods use about 240 MiB in total (`kubectl top`; metrics-server is on).
 
+## Services and mock model (US1 end-to-end) **[verified]**
+
+Dev and test only. Prod never gets the mock model (it records credentials).
+
+1. Build the images (`control-api`, `agent-runtime`, `credential-broker`, `agent-runner`, `ui`, `mock-model`)
+   from their `Containerfile` (the Rust builds need `--secret id=gh_token,src=<token-file>`).
+   Import them into k3s without a registry: `docker save <image> | wsl.exe -d k3s-dev -u root -- k3s ctr images import -`.
+   Do not push to a remote registry for this.
+2. Create the Secrets: `services/control-api/deploy/create-ingest-secret.sh` and
+   `services/credential-broker/deploy/create-credential-secret.sh` (a random dummy value is enough for the mock model).
+3. Apply the dev overlays (`services/*/deploy/overlays/dev`, `apps/ui/deploy/overlays/dev`), with the placeholder
+   image pins replaced by the local images, and apply `tools/e2e/mock-model/deploy` (dev and test only).
+   Set `AGENT_RUNTIME_SANDBOX_IMAGE` to a digest reference. Tag the runner image `repo@sha256:<digest>` with `k3s ctr images tag`.
+4. Run `tools/e2e/us1_start_stream.sh --context <ctx>`. Reference result (2026-12-09): 24 passed, 0 failed, exit 0.
+
 ## Stop and remove
 
 ```bash
