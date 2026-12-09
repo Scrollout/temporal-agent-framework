@@ -15,6 +15,7 @@ use crate::workflows::run::RunState;
 
 mod broker_client;
 pub mod metrics;
+pub mod sandbox;
 pub mod token;
 
 use token::{TokenError, TokenService};

@@ -1,0 +1,757 @@
+//! Tests of the `executeInSandbox` activity (T046).
+//!
+//! Source: specs/001-tracer-bullet/contracts/internal-contracts.md section 1 (`executeInSandbox`:
+//! creates pod `run-<runId>`, follows its log stream, forwards to control-api with `X-Owner-Id`,
+//! heartbeats `lastSeq`, reattaches on retry, a runner `error` line is non-retryable), section 2
+//! (ingest API), section 4 (runner JSON lines, `429`/`529` retries inside the runner, exit code);
+//! spec.md "Edge Cases" (rate limit: waits and retries within its limits, then completes or fails
+//! with a readable reason; a sandbox that cannot start ends `failed` with a readable reason);
+//! research.md R5 (log stream, batches, heartbeat, reattach), R14 (no prompt Secret).
+//!
+//! Approach: no cluster, no Temporal server (same as `token.rs`). `SandboxService::execute` runs
+//! against two axum fakes on ephemeral ports:
+//! - a Kubernetes API fake (pods: create, get, log, delete), with a real `kube::Client` pointed
+//!   at it. Its log endpoint plays a scripted runner output (JSON lines and pauses);
+//! - a control-api ingest fake that records every request.
+//!
+//! The provider rate limit is handled by the runner (contract section 4; tested in
+//! `runner/tests/runner.test.ts`). Here it shows as the runner seen from the activity: a silent
+//! pause while it waits, then more chunks and `done`, or an `error` line once its limits are used.
+//!
+//! Assumptions for T054, because the contract does not fix them:
+//! - the activity waits for the pod by polling `GET pods/{name}` (no watch; `kube-runtime` is
+//!   not a dependency) and reads the log with `follow=true`, container `runner`;
+//! - a pod that stays `Pending` past `pod_start_timeout`, or whose container waits with a reason
+//!   such as `ErrImagePull`, fails the activity with a message that says the sandbox did not
+//!   start and names the Kubernetes reason;
+//! - the activity does not call the ingest `state` endpoint: the workflow reports the final
+//!   state through `reportState`;
+//! - an ingest `5xx` gives a retryable failure (the retry reattaches and continues).
+//!
+//! Until T054 lands these tests fail with "not yet implemented: T054: executeInSandbox".
+
+use std::{
+    convert::Infallible,
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use agent_runtime::{
+    activities::{
+        ExecuteInSandboxInput,
+        sandbox::{ExecuteConfig, SandboxError, SandboxService},
+    },
+    sandbox::pod::{PodRequest, RunnerBackend, SandboxConfig, build_pod, pod_name},
+};
+use axum::{
+    Json, Router,
+    body::{Body, Bytes},
+    extract::{Path, Query, State},
+    http::{HeaderMap, Method, StatusCode, Uri},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use serde_json::{Value, json};
+
+const NS: &str = "sandbox-ns";
+const RUN_ID: &str = "0b5d6d52-6d0e-4a1f-9a55-3b1c0a0f7e11";
+const OWNER_ID: &str = "owner-a";
+const PROMPT: &str = "say hello to the sandbox";
+const SECRET_NAME: &str = "run-0b5d6d52-6d0e-4a1f-9a55-3b1c0a0f7e11-token";
+const INGEST_TOKEN: &str = "ingest-test-token";
+const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+const POD_START_TIMEOUT: Duration = Duration::from_secs(2);
+/// A new pod is `Pending` for this long, then `Running` (unless the script says otherwise).
+const PENDING_FOR: Duration = Duration::from_millis(200);
+const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(100);
+/// Upper bound for one `execute` call; a hang fails the test.
+const EXECUTE_TIMEOUT: Duration = Duration::from_secs(20);
+
+// ---------- Kubernetes API fake ----------
+
+/// How the pod starts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Start {
+    /// `Pending` for `PENDING_FOR`, then `Running`.
+    Runs,
+    /// `Pending` forever; the container waits with this reason.
+    Waiting(&'static str),
+    /// `Pending` forever with no reason (e.g. no node fits).
+    Never,
+}
+
+/// One step of the scripted runner output.
+#[derive(Clone)]
+enum Step {
+    Line(String),
+    Pause(Duration),
+}
+
+fn chunk(seq: u32, text: &str) -> Step {
+    Step::Line(json!({"type": "chunk", "seq": seq, "text": text}).to_string())
+}
+
+fn done() -> Step {
+    Step::Line(json!({"type": "done"}).to_string())
+}
+
+fn error_line(reason: &str) -> Step {
+    Step::Line(json!({"type": "error", "reason": reason}).to_string())
+}
+
+struct Kube {
+    start: Start,
+    steps: Vec<Step>,
+    exit_code: i32,
+    /// Status for `POST pods`; `None` = normal behaviour.
+    create_status: Option<u16>,
+    /// The stored pod and when it was created.
+    pod: Option<(Value, Instant)>,
+    /// The log stream was played to the end: the runner process has exited.
+    exited: bool,
+    created: Vec<Value>,
+    requests: Vec<String>,
+}
+
+impl Kube {
+    fn new(start: Start, steps: Vec<Step>, exit_code: i32) -> Self {
+        Self {
+            start,
+            steps,
+            exit_code,
+            create_status: None,
+            pod: None,
+            exited: false,
+            created: Vec::new(),
+            requests: Vec::new(),
+        }
+    }
+
+    fn running(&self) -> bool {
+        match (&self.pod, self.start) {
+            (Some((_, at)), Start::Runs) => at.elapsed() >= PENDING_FOR,
+            _ => false,
+        }
+    }
+}
+
+type SharedKube = Arc<Mutex<Kube>>;
+
+fn status_body(code: u16, reason: &str, message: &str) -> Json<Value> {
+    Json(json!({
+        "kind": "Status", "apiVersion": "v1", "metadata": {}, "status": "Failure",
+        "message": message, "reason": reason, "code": code
+    }))
+}
+
+fn container_status(state: Value) -> Value {
+    json!({
+        "name": "runner", "ready": false, "restartCount": 0,
+        "image": format!("registry.example.test/runner@{DIGEST}"), "imageID": "",
+        "state": state
+    })
+}
+
+async fn pod_create(
+    State(s): State<SharedKube>,
+    Path(ns): Path<String>,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    let mut k = s.lock().unwrap();
+    k.requests.push(format!("POST pods {ns}"));
+    k.created.push(body.clone());
+    if let Some(code) = k.create_status {
+        return (
+            StatusCode::from_u16(code).unwrap(),
+            status_body(code, "Forbidden", "pods is forbidden"),
+        );
+    }
+    if k.pod.is_some() {
+        return (
+            StatusCode::CONFLICT,
+            status_body(409, "AlreadyExists", "pod already exists"),
+        );
+    }
+    k.pod = Some((body.clone(), Instant::now()));
+    (StatusCode::CREATED, Json(body))
+}
+
+async fn pod_get(
+    State(s): State<SharedKube>,
+    Path((ns, name)): Path<(String, String)>,
+) -> (StatusCode, Json<Value>) {
+    let mut k = s.lock().unwrap();
+    k.requests.push(format!("GET pod {ns} {name}"));
+    let Some((pod, _)) = k.pod.clone() else {
+        return (
+            StatusCode::NOT_FOUND,
+            status_body(404, "NotFound", "pod not found"),
+        );
+    };
+    let status = if k.exited {
+        let phase = if k.exit_code == 0 {
+            "Succeeded"
+        } else {
+            "Failed"
+        };
+        json!({"phase": phase, "containerStatuses": [container_status(
+            json!({"terminated": {"exitCode": k.exit_code, "reason": "Completed"}})
+        )]})
+    } else if k.running() {
+        json!({"phase": "Running", "containerStatuses": [container_status(
+            json!({"running": {"startedAt": "2026-12-09T10:00:00Z"}})
+        )]})
+    } else {
+        match k.start {
+            Start::Waiting(reason) => json!({"phase": "Pending", "containerStatuses": [
+                container_status(json!({"waiting": {"reason": reason, "message": "fake"}}))
+            ]}),
+            _ => json!({"phase": "Pending"}),
+        }
+    };
+    let mut pod = pod;
+    pod["status"] = status;
+    (StatusCode::OK, Json(pod))
+}
+
+async fn pod_delete(
+    State(s): State<SharedKube>,
+    Path((ns, name)): Path<(String, String)>,
+) -> (StatusCode, Json<Value>) {
+    let mut k = s.lock().unwrap();
+    k.requests.push(format!("DELETE pod {ns} {name}"));
+    let Some((pod, _)) = k.pod.take() else {
+        return (
+            StatusCode::NOT_FOUND,
+            status_body(404, "NotFound", "pod not found"),
+        );
+    };
+    (StatusCode::OK, Json(pod))
+}
+
+#[derive(serde::Deserialize)]
+struct LogQuery {
+    follow: Option<bool>,
+    container: Option<String>,
+}
+
+/// Plays the script. Like the real API: `400` while the container has not started.
+async fn pod_log(
+    State(s): State<SharedKube>,
+    Path((ns, name)): Path<(String, String)>,
+    Query(q): Query<LogQuery>,
+) -> Response {
+    let steps = {
+        let mut k = s.lock().unwrap();
+        k.requests.push(format!(
+            "GET log {ns} {name} follow={} container={}",
+            q.follow.unwrap_or(false),
+            q.container.as_deref().unwrap_or("")
+        ));
+        if k.pod.is_none() {
+            return (
+                StatusCode::NOT_FOUND,
+                status_body(404, "NotFound", "pod not found"),
+            )
+                .into_response();
+        }
+        if !k.running() && !k.exited {
+            return (
+                StatusCode::BAD_REQUEST,
+                status_body(
+                    400,
+                    "BadRequest",
+                    "container \"runner\" is waiting to start",
+                ),
+            )
+                .into_response();
+        }
+        k.steps.clone()
+    };
+    let stream = futures::stream::unfold(
+        (steps.into_iter(), s.clone()),
+        |(mut steps, s)| async move {
+            loop {
+                match steps.next() {
+                    Some(Step::Pause(d)) => tokio::time::sleep(d).await,
+                    Some(Step::Line(line)) => {
+                        let bytes = Bytes::from(format!("{line}\n"));
+                        return Some((Ok::<_, Infallible>(bytes), (steps, s)));
+                    }
+                    None => {
+                        s.lock().unwrap().exited = true;
+                        return None;
+                    }
+                }
+            }
+        },
+    );
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "text/plain")
+        .body(Body::from_stream(stream))
+        .unwrap()
+}
+
+async fn kube_other(State(s): State<SharedKube>, method: Method, uri: Uri) -> StatusCode {
+    s.lock()
+        .unwrap()
+        .requests
+        .push(format!("UNEXPECTED {method} {uri}"));
+    StatusCode::NOT_FOUND
+}
+
+// ---------- control-api ingest fake ----------
+
+#[derive(Debug, Clone)]
+struct IngestCall {
+    path: String,
+    authorization: Option<String>,
+    owner: Option<String>,
+    body: Value,
+}
+
+#[derive(Default)]
+struct Ingest {
+    /// Status for every call; `None` = 204.
+    status: Option<u16>,
+    calls: Vec<IngestCall>,
+}
+
+type SharedIngest = Arc<Mutex<Ingest>>;
+
+async fn ingest_any(
+    State(s): State<SharedIngest>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> StatusCode {
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .map(|v| v.to_str().unwrap_or_default().to_owned())
+    };
+    let mut i = s.lock().unwrap();
+    i.calls.push(IngestCall {
+        path: uri.path().to_owned(),
+        authorization: header("authorization"),
+        owner: header("x-owner-id"),
+        body: serde_json::from_slice(&body).unwrap_or(Value::Null),
+    });
+    StatusCode::from_u16(i.status.unwrap_or(204)).unwrap()
+}
+
+// ---------- fixture ----------
+
+async fn serve(app: Router) -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    addr
+}
+
+fn sandbox_config() -> SandboxConfig {
+    SandboxConfig {
+        namespace: NS.to_owned(),
+        image: format!("registry.example.test/runner@{DIGEST}"),
+        runtime_class: "kata-qemu-runtime-rs".to_owned(),
+        cpu_request: "100m".to_owned(),
+        cpu_limit: "1".to_owned(),
+        memory_request: "128Mi".to_owned(),
+        memory_limit: "512Mi".to_owned(),
+        anthropic_base_url: "http://broker.test:8080".to_owned(),
+        model: "test-model".to_owned(),
+        backend: RunnerBackend::MessagesApi,
+        run_as_user: 65532,
+    }
+}
+
+fn input() -> ExecuteInSandboxInput {
+    ExecuteInSandboxInput {
+        run_id: RUN_ID.to_owned(),
+        owner_id: OWNER_ID.to_owned(),
+        prompt: PROMPT.to_owned(),
+        secret_name: SECRET_NAME.to_owned(),
+    }
+}
+
+struct Fixture {
+    service: SandboxService,
+    kube: SharedKube,
+    ingest: SharedIngest,
+    heartbeats: Arc<Mutex<Vec<u32>>>,
+}
+
+impl Fixture {
+    async fn new(kube: Kube) -> Self {
+        let kube = Arc::new(Mutex::new(kube));
+        let ingest = Arc::new(Mutex::new(Ingest::default()));
+        let kube_addr = serve(
+            Router::new()
+                .route("/api/v1/namespaces/{ns}/pods", post(pod_create))
+                .route(
+                    "/api/v1/namespaces/{ns}/pods/{name}",
+                    get(pod_get).delete(pod_delete),
+                )
+                .route("/api/v1/namespaces/{ns}/pods/{name}/log", get(pod_log))
+                .fallback(kube_other)
+                .with_state(kube.clone()),
+        )
+        .await;
+        let ingest_addr = serve(
+            Router::new()
+                .fallback(ingest_any)
+                .with_state(ingest.clone()),
+        )
+        .await;
+        let mut kube_config = kube::Config::new(format!("http://{kube_addr}").parse().unwrap());
+        // The kube client retries 429, 503 and 504 by default; the tests count calls.
+        kube_config.default_retry = false;
+        let client = kube::Client::try_from(kube_config).unwrap();
+        let execute = ExecuteConfig {
+            ingest_url: format!("http://{ingest_addr}"),
+            ingest_token: INGEST_TOKEN.to_owned(),
+            pod_start_timeout: POD_START_TIMEOUT,
+            pod_poll_interval: Duration::from_millis(50),
+            batch_max_chunks: 2,
+            batch_max_delay: Duration::from_millis(100),
+            heartbeat_interval: HEARTBEAT_INTERVAL,
+        };
+        Self {
+            service: SandboxService::new(sandbox_config(), execute, client).unwrap(),
+            kube,
+            ingest,
+            heartbeats: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    /// Adds the pod of an earlier attempt, already running.
+    fn with_existing_pod(self) -> Self {
+        let pod = build_pod(
+            &sandbox_config(),
+            &PodRequest {
+                run_id: RUN_ID.to_owned(),
+                token_secret_name: SECRET_NAME.to_owned(),
+                prompt: PROMPT.to_owned(),
+            },
+        );
+        let started = Instant::now() - Duration::from_secs(10);
+        self.kube.lock().unwrap().pod = Some((serde_json::to_value(pod).unwrap(), started));
+        self
+    }
+
+    async fn execute(&self, after_seq: u32) -> Result<(), SandboxError> {
+        let beats = self.heartbeats.clone();
+        let heartbeat = move |seq: u32| beats.lock().unwrap().push(seq);
+        tokio::time::timeout(
+            EXECUTE_TIMEOUT,
+            self.service.execute(&input(), after_seq, &heartbeat),
+        )
+        .await
+        .expect("executeInSandbox must not hang")
+    }
+
+    fn ingest_calls(&self) -> Vec<IngestCall> {
+        self.ingest.lock().unwrap().calls.clone()
+    }
+
+    /// All forwarded chunks as `(seq, text)`, in the order they arrived.
+    fn forwarded(&self) -> Vec<(u64, String)> {
+        self.ingest_calls()
+            .iter()
+            .filter(|c| c.path.ends_with("/chunks"))
+            .flat_map(|c| c.body["items"].as_array().cloned().unwrap_or_default())
+            .map(|item| {
+                (
+                    item["seq"].as_u64().expect("seq"),
+                    item["text"].as_str().expect("text").to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    fn heartbeats(&self) -> Vec<u32> {
+        self.heartbeats.lock().unwrap().clone()
+    }
+
+    fn kube_requests(&self) -> Vec<String> {
+        self.kube.lock().unwrap().requests.clone()
+    }
+}
+
+fn expected(chunks: &[(u64, &str)]) -> Vec<(u64, String)> {
+    chunks.iter().map(|(s, t)| (*s, (*t).to_owned())).collect()
+}
+
+/// Every ingest call targets this run's chunks, with the service credential and the owner.
+fn assert_ingest_calls_are_authenticated(f: &Fixture) {
+    for call in f.ingest_calls() {
+        assert_eq!(
+            call.path,
+            format!("/internal/v1/runs/{RUN_ID}/chunks"),
+            "only the chunks endpoint; the workflow reports the state"
+        );
+        assert_eq!(
+            call.authorization.as_deref(),
+            Some(format!("Bearer {INGEST_TOKEN}").as_str())
+        );
+        assert_eq!(call.owner.as_deref(), Some(OWNER_ID), "X-Owner-Id");
+    }
+}
+
+fn assert_non_decreasing(values: &[u32]) {
+    assert!(
+        values.windows(2).all(|w| w[0] <= w[1]),
+        "heartbeat lastSeq never goes down: {values:?}"
+    );
+}
+
+fn env_of(pod: &Value, name: &str) -> Value {
+    pod["spec"]["containers"][0]["env"]
+        .as_array()
+        .expect("env")
+        .iter()
+        .find(|e| e["name"] == name)
+        .cloned()
+        .unwrap_or_else(|| panic!("env {name} is set"))
+}
+
+// ---------- happy path ----------
+
+#[tokio::test]
+async fn forwards_chunks_in_order_and_completes() {
+    let pause = Step::Pause(Duration::from_millis(30));
+    let f = Fixture::new(Kube::new(
+        Start::Runs,
+        vec![
+            chunk(1, "Hel"),
+            chunk(2, "lo "),
+            pause.clone(),
+            chunk(3, "from "),
+            chunk(4, "the "),
+            pause,
+            chunk(5, "sandbox"),
+            done(),
+        ],
+        0,
+    ))
+    .await;
+
+    f.execute(0).await.expect("runner printed done: completed");
+
+    assert_eq!(
+        f.forwarded(),
+        expected(&[
+            (1, "Hel"),
+            (2, "lo "),
+            (3, "from "),
+            (4, "the "),
+            (5, "sandbox")
+        ]),
+        "every chunk forwarded once, in seq order"
+    );
+    assert_ingest_calls_are_authenticated(&f);
+    let beats = f.heartbeats();
+    assert_non_decreasing(&beats);
+    assert_eq!(beats.last(), Some(&5), "the last heartbeat carries lastSeq");
+
+    // One pod, from the pod builder, with the prompt as a literal and the token by reference.
+    let created = f.kube.lock().unwrap().created.clone();
+    assert_eq!(created.len(), 1, "one pod create");
+    let pod = &created[0];
+    assert_eq!(pod["metadata"]["name"], pod_name(RUN_ID));
+    assert_eq!(pod["metadata"]["namespace"], NS);
+    assert_eq!(env_of(pod, "RUN_PROMPT")["value"], PROMPT);
+    assert_eq!(
+        env_of(pod, "ANTHROPIC_API_KEY")["valueFrom"]["secretKeyRef"]["name"],
+        SECRET_NAME
+    );
+    let requests = f.kube_requests();
+    assert!(
+        requests
+            .iter()
+            .any(|r| r.contains("GET log") && r.contains("follow=true") && r.contains("runner")),
+        "follows the runner log: {requests:?}"
+    );
+    assert!(
+        !requests.iter().any(|r| r.contains("UNEXPECTED")),
+        "no other Kubernetes call (no prompt Secret): {requests:?}"
+    );
+}
+
+// ---------- provider rate limit ----------
+
+#[tokio::test]
+async fn waits_while_the_runner_retries_a_rate_limit_then_completes() {
+    // The runner got 429, waits, and retries (contract section 4). It prints nothing meanwhile.
+    let f = Fixture::new(Kube::new(
+        Start::Runs,
+        vec![
+            chunk(1, "first "),
+            Step::Pause(Duration::from_millis(1200)),
+            chunk(2, "second"),
+            done(),
+        ],
+        0,
+    ))
+    .await;
+
+    f.execute(0).await.expect("completes after the wait");
+
+    assert_eq!(f.forwarded(), expected(&[(1, "first "), (2, "second")]));
+    assert_ingest_calls_are_authenticated(&f);
+    let beats = f.heartbeats();
+    assert_non_decreasing(&beats);
+    let during_wait = beats.iter().filter(|&&s| s == 1).count();
+    assert!(
+        during_wait >= 3,
+        "keeps heartbeating while the runner is silent (every {HEARTBEAT_INTERVAL:?}): {beats:?}"
+    );
+    assert_eq!(beats.last(), Some(&2));
+}
+
+#[tokio::test]
+async fn rate_limit_beyond_the_runner_limits_fails_with_its_reason() {
+    let reason = "the model provider is rate limiting requests; gave up after 5 attempts in 40 s";
+    let f = Fixture::new(Kube::new(
+        Start::Runs,
+        vec![
+            chunk(1, "partial"),
+            Step::Pause(Duration::from_millis(300)),
+            error_line(reason),
+        ],
+        1,
+    ))
+    .await;
+
+    let err = f.execute(0).await.expect_err("runner printed error");
+    assert!(!err.retryable, "a runner error line is non-retryable");
+    assert!(
+        err.message.contains(reason),
+        "readable reason from the runner: {err}"
+    );
+    assert!(!err.message.contains(PROMPT), "no prompt in the reason");
+    assert!(!err.message.contains(SECRET_NAME), "no Secret name");
+
+    assert_eq!(
+        f.forwarded(),
+        expected(&[(1, "partial")]),
+        "output before the error is kept"
+    );
+    assert_ingest_calls_are_authenticated(&f);
+    assert_eq!(f.heartbeats().last(), Some(&1));
+}
+
+// ---------- sandbox cannot start ----------
+
+#[tokio::test]
+async fn a_container_that_cannot_start_fails_with_a_readable_reason() {
+    let f = Fixture::new(Kube::new(Start::Waiting("ErrImagePull"), vec![done()], 0)).await;
+
+    let started = Instant::now();
+    let err = f.execute(0).await.expect_err("the sandbox did not start");
+    assert!(
+        started.elapsed() < POD_START_TIMEOUT + Duration::from_secs(3),
+        "fails within the start timeout"
+    );
+    let text = err.message.to_lowercase();
+    assert!(text.contains("sandbox"), "says the sandbox failed: {err}");
+    assert!(text.contains("start"), "says it did not start: {err}");
+    assert!(
+        err.message.contains("ErrImagePull"),
+        "names the reason: {err}"
+    );
+    assert!(!err.message.contains(PROMPT), "no prompt in the reason");
+    assert!(f.forwarded().is_empty(), "nothing forwarded");
+}
+
+#[tokio::test]
+async fn a_pod_that_stays_pending_fails_after_the_start_timeout() {
+    let f = Fixture::new(Kube::new(Start::Never, vec![done()], 0)).await;
+
+    let started = Instant::now();
+    let err = f.execute(0).await.expect_err("the sandbox did not start");
+    let took = started.elapsed();
+    assert!(
+        took >= POD_START_TIMEOUT,
+        "waits the configured start timeout: {took:?}"
+    );
+    assert!(
+        took < POD_START_TIMEOUT + Duration::from_secs(3),
+        "then fails: {took:?}"
+    );
+    let text = err.message.to_lowercase();
+    assert!(
+        text.contains("sandbox") && text.contains("start"),
+        "readable: {err}"
+    );
+    assert!(f.forwarded().is_empty(), "nothing forwarded");
+}
+
+#[tokio::test]
+async fn a_rejected_pod_create_fails_with_a_readable_reason() {
+    let mut kube = Kube::new(Start::Runs, vec![done()], 0);
+    kube.create_status = Some(403);
+    let f = Fixture::new(kube).await;
+
+    let err = f.execute(0).await.expect_err("pod create rejected");
+    let text = err.message.to_lowercase();
+    assert!(
+        text.contains("sandbox") && text.contains("start"),
+        "readable: {err}"
+    );
+    assert!(!err.message.contains(PROMPT), "no prompt in the reason");
+    assert!(f.forwarded().is_empty(), "nothing forwarded");
+}
+
+// ---------- retry ----------
+
+#[tokio::test]
+async fn a_retry_reattaches_and_forwards_only_chunks_after_the_heartbeat() {
+    // The log of a restarted follow replays the whole output.
+    let f = Fixture::new(Kube::new(
+        Start::Runs,
+        vec![
+            chunk(1, "one "),
+            chunk(2, "two "),
+            chunk(3, "three"),
+            done(),
+        ],
+        0,
+    ))
+    .await
+    .with_existing_pod();
+
+    f.execute(2)
+        .await
+        .expect("reattached to the existing pod and completed");
+
+    assert_eq!(
+        f.forwarded(),
+        expected(&[(3, "three")]),
+        "chunks up to the heartbeat lastSeq are not sent again"
+    );
+    assert_ingest_calls_are_authenticated(&f);
+    assert_eq!(f.heartbeats().last(), Some(&3));
+    let requests = f.kube_requests();
+    assert!(
+        !requests.iter().any(|r| r.starts_with("DELETE")),
+        "the existing pod is kept: {requests:?}"
+    );
+    assert!(
+        f.kube.lock().unwrap().created.len() <= 1,
+        "at most one create attempt (it gets 409)"
+    );
+}
+
+#[tokio::test]
+async fn an_unavailable_control_api_is_retryable() {
+    let f = Fixture::new(Kube::new(Start::Runs, vec![chunk(1, "one"), done()], 0)).await;
+    f.ingest.lock().unwrap().status = Some(503);
+
+    let err = f.execute(0).await.expect_err("chunks not accepted");
+    assert!(err.retryable, "a retry reattaches and continues: {err}");
+    assert!(!err.message.contains(INGEST_TOKEN), "no ingest credential");
+}
