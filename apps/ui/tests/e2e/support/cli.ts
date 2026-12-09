@@ -14,7 +14,8 @@
 // - `{"type":"chunk","seq":N,"text":"..."}`: an output chunk (`seq` orders chunks, drops repeats);
 // - `{"type":"state","state":"...","failureReason"?}`: a state; the last one is the final state.
 //   `follow` of a running run prints a `running` state line first.
-// Exit codes: 0 completed, 2 stopped, 3 failed, 1 usage or connection error.
+// Exit codes: 0 completed (also list, and get of a running run), 2 stopped, 3 failed,
+// 1 usage, configuration, API, or connection error (contracts/internal-contracts.md §5).
 import { spawn, type ChildProcess } from "node:child_process";
 
 export function cliCommand(): string[] {

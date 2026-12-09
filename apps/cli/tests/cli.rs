@@ -6,8 +6,8 @@
 //!
 //! Follow tests mock `GET /v1/runs/{id}` too: `follow` reads the run before the stream (T147).
 //!
-//! Exit codes: `0` completed (and success of `list`, or `get` of a running run), `2` stopped,
-//! `3` failed, `1` usage or connection error.
+//! Exit codes: `0` completed (also `list`, and `get` of a running run), `2` stopped, `3` failed,
+//! `1` usage, configuration, API, or connection error.
 
 use std::process::{Command, Output};
 

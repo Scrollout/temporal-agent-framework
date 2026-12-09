@@ -58,7 +58,7 @@ const ALREADY_ENDED: &str = "The run already ended. Its state does not change.";
     name = "cli",
     version,
     about = "Start, follow, list, get, and stop agent runs through the control API.",
-    after_help = "Exit codes: 0 completed, 2 stopped, 3 failed, 1 usage or connection error."
+    after_help = "Exit codes: 0 completed (also list, and get of a running run), 2 stopped, 3 failed, 1 usage, configuration, API, or connection error."
 )]
 struct Cli {
     /// Base URL of the control API, e.g. http://localhost:8080.

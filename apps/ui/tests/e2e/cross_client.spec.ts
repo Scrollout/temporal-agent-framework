@@ -16,13 +16,12 @@
 // role="status", the answer in role="log", messages in role="alert", and a button "Stop".
 // The list also has a field "Run ID" and a button "Open run" (open by id). The start form has
 // <textarea name="prompt"> and a submit button; after a start the URL is "#/runs/{id}".
-// Assumptions (not fixed elsewhere):
-// - `cli run --output json` prints the Run first, so the test learns the run id before the end;
-//   the JSON line shapes are in tests/e2e/support/cli.ts;
-// - the CLI prints the stored text before the final state, so after `stopped` the CLI text and
-//   the UI text are the same (FR-005);
-// - `cli follow <id> --output json` replays the output from the start, so it may begin after
-//   the UI started the run; it prints a `running` state line first while the run runs.
+// CLI output (contracts/internal-contracts.md §5): `cli run --output json` prints the `run` line
+// first, so the test learns the run id before the end; `cli follow <id>` replays the output from
+// the start, so it may begin after the UI started the run, and prints a `running` state line
+// first while the run runs. tests/e2e/support/cli.ts reads these lines.
+// Assumption (not in the contract): the CLI prints the stored text before the final state, so
+// after `stopped` the CLI text and the UI text are the same (FR-005).
 import { expect, test, type Page } from "@playwright/test";
 import { CliProcess, runCli } from "./support/cli.js";
 import { MockModel, type MockReply } from "./support/mock-model.js";
