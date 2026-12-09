@@ -784,3 +784,292 @@ fn an_unreachable_api_is_a_connection_error_exit_1() {
         assert!(!stderr(&out).is_empty(), "{args:?}: an error message");
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// State running in text mode (T145; US1/AC1 from the CLI, SC-004)
+// ---------------------------------------------------------------------------------------------
+
+/// The stderr lines that are equal to `line`.
+fn count_lines(text: &str, line: &str) -> usize {
+    text.lines().filter(|l| *l == line).count()
+}
+
+fn mock_start(server: &MockServer) -> httpmock::Mock<'_> {
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/runs");
+        then.status(201)
+            .header("content-type", "application/json")
+            .json_body(run_body("running"));
+    })
+}
+
+#[test]
+fn run_text_shows_state_running_on_stderr_before_the_final_state() {
+    let server = MockServer::start();
+    mock_start(&server);
+    mock_events(
+        &server,
+        &format!("{}{}", chunk(1, "Hello"), state("completed", None)),
+    );
+
+    let out = cli(&server.base_url(), &["run", "hi"]);
+
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    assert_eq!(stdout(&out), "Hello", "stdout holds the answer text only");
+    let err = stderr(&out);
+    let lines: Vec<&str> = err.lines().collect();
+    let running = lines.iter().position(|l| *l == "state: running");
+    let completed = lines.iter().position(|l| *l == "state: completed");
+    assert!(running.is_some(), "stderr shows state: running: {err}");
+    assert!(running < completed, "running before completed: {err}");
+    assert_eq!(count_lines(&err, "state: running"), 1, "{err}");
+}
+
+#[test]
+fn run_text_shows_state_running_once_if_the_stream_also_sends_it() {
+    let server = MockServer::start();
+    mock_start(&server);
+    mock_events(
+        &server,
+        &format!(
+            "{}{}{}",
+            state("running", None),
+            chunk(1, "x"),
+            state("completed", None)
+        ),
+    );
+
+    let out = cli(&server.base_url(), &["run", "hi"]);
+
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    assert_eq!(stdout(&out), "x");
+    assert_eq!(count_lines(&stderr(&out), "state: running"), 1);
+}
+
+#[test]
+fn follow_text_shows_state_running_once_if_the_stream_sends_it_first() {
+    let server = MockServer::start();
+    mock_events(
+        &server,
+        &format!(
+            "{}{}{}{}",
+            state("running", None),
+            chunk(1, "x"),
+            state("running", None),
+            state("stopped", None)
+        ),
+    );
+
+    let out = cli(&server.base_url(), &["follow", RUN_ID]);
+
+    assert_eq!(out.status.code(), Some(2), "stderr: {}", stderr(&out));
+    assert_eq!(stdout(&out), "x");
+    let err = stderr(&out);
+    assert_eq!(count_lines(&err, "state: running"), 1, "{err}");
+    assert_eq!(count_lines(&err, "state: stopped"), 1, "{err}");
+}
+
+#[test]
+fn json_mode_keeps_stdout_and_writes_nothing_on_stderr_for_state_running() {
+    let server = MockServer::start();
+    mock_start(&server);
+    mock_events(
+        &server,
+        &format!(
+            "{}{}{}",
+            state("running", None),
+            chunk(1, "x"),
+            state("completed", None)
+        ),
+    );
+
+    let out = cli(&server.base_url(), &["--output", "json", "run", "hi"]);
+
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    let lines = json_lines(&out);
+    assert_eq!(lines.len(), 3, "run, chunk, state: {lines:?}");
+    assert_eq!(lines[0]["type"], "run");
+    assert_eq!(lines[1], json!({ "type": "chunk", "seq": 1, "text": "x" }));
+    assert_eq!(lines[2], json!({ "type": "state", "state": "completed" }));
+    assert_eq!(stderr(&out), "", "no status lines in JSON mode");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Errors as JSON with --output json (T146; FR-009, internal-contracts §5)
+// ---------------------------------------------------------------------------------------------
+
+/// The one stderr line of a failed JSON-mode command, parsed. Stdout must be empty.
+fn json_error(out: &Output) -> Value {
+    assert_eq!(out.status.code(), Some(1), "stderr: {}", stderr(out));
+    assert_eq!(stdout(out), "", "no stdout on an error");
+    let err = stderr(out);
+    let lines: Vec<&str> = err.lines().collect();
+    assert_eq!(lines.len(), 1, "one stderr line: {err}");
+    assert!(
+        lines[0].starts_with(r#"{"type":"error","#),
+        "type first: {err}"
+    );
+    let value: Value = serde_json::from_str(lines[0]).expect("the stderr line is JSON");
+    assert_eq!(value["type"], "error", "{value}");
+    assert!(
+        value["detail"].as_str().is_some_and(|d| !d.is_empty()),
+        "{value}"
+    );
+    value
+}
+
+/// Mocks one API answer with a Problem body.
+fn mock_problem<'a>(
+    server: &'a MockServer,
+    method: httpmock::Method,
+    path: &str,
+    status: u16,
+    detail: &str,
+) -> httpmock::Mock<'a> {
+    let path = path.to_owned();
+    let body = problem(status, detail);
+    server.mock(|when, then| {
+        when.method(method).path(path);
+        then.status(status)
+            .header("content-type", "application/json")
+            .json_body(body);
+    })
+}
+
+#[test]
+fn json_mode_writes_an_api_error_as_one_json_line_on_stderr() {
+    let stop_path = format!("/v1/runs/{RUN_ID}/stop");
+    let get_path = format!("/v1/runs/{RUN_ID}");
+    let cases: Vec<(Vec<&str>, httpmock::Method, String, u16, &str)> = vec![
+        (vec!["run", ""], POST, "/v1/runs".into(), 400, EMPTY_PROMPT),
+        (
+            vec!["run", "hi"],
+            POST,
+            "/v1/runs".into(),
+            429,
+            "Too many running runs. Wait for one to end.",
+        ),
+        (
+            vec!["follow", RUN_ID],
+            GET,
+            events_path(),
+            404,
+            "The run does not exist. Check the run id.",
+        ),
+        (
+            vec!["get", RUN_ID],
+            GET,
+            get_path,
+            404,
+            "The run does not exist. Check the run id.",
+        ),
+        (
+            vec!["stop", RUN_ID],
+            POST,
+            stop_path,
+            500,
+            "The run could not be stopped. Try again.",
+        ),
+        (
+            vec!["list", "--cursor", "x"],
+            GET,
+            "/v1/runs".into(),
+            400,
+            "The cursor is not valid.",
+        ),
+    ];
+    for (args, method, path, status, detail) in cases {
+        let server = MockServer::start();
+        mock_problem(&server, method, &path, status, detail);
+        let mut full = vec!["--output", "json"];
+        full.extend(&args);
+
+        let out = cli(&server.base_url(), &full);
+
+        let error = json_error(&out);
+        assert_eq!(
+            error,
+            json!({ "type": "error", "status": status, "detail": detail }),
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn json_mode_writes_a_connection_error_without_status() {
+    for args in [
+        vec!["list"],
+        vec!["run", "hi"],
+        vec!["follow", RUN_ID],
+        vec!["stop", RUN_ID],
+        vec!["get", RUN_ID],
+    ] {
+        let mut full = vec!["--output", "json"];
+        full.extend(&args);
+
+        let out = cli("http://127.0.0.1:9", &full);
+
+        let error = json_error(&out);
+        assert!(error.get("status").is_none(), "{args:?}: {error}");
+        assert!(
+            error["detail"].as_str().unwrap().contains("127.0.0.1:9"),
+            "{args:?}: {error}"
+        );
+    }
+}
+
+#[test]
+fn json_mode_writes_a_lost_stream_as_an_error_line_without_status() {
+    let server = MockServer::start();
+    mock_events(&server, &chunk(1, "x"));
+
+    let out = cli(&server.base_url(), &["--output", "json", "follow", RUN_ID]);
+
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        json_lines(&out),
+        vec![json!({ "type": "chunk", "seq": 1, "text": "x" })],
+        "stdout keeps the chunk lines"
+    );
+    let err = stderr(&out);
+    assert_eq!(err.lines().count(), 1, "{err}");
+    let error: Value = serde_json::from_str(err.trim_end()).expect("JSON error line");
+    assert_eq!(error["type"], "error");
+    assert!(error.get("status").is_none(), "{error}");
+    assert!(
+        error["detail"].as_str().unwrap().contains(RUN_ID),
+        "{error}"
+    );
+}
+
+#[test]
+fn json_mode_writes_a_configuration_error_as_json() {
+    let out = cli_without_config(&["--output", "json", "list"]);
+
+    let error = json_error(&out);
+    assert!(error.get("status").is_none(), "{error}");
+    assert!(
+        error["detail"].as_str().unwrap().contains(URL_ENV),
+        "{error}"
+    );
+}
+
+#[test]
+fn text_mode_keeps_the_error_prefix() {
+    let server = MockServer::start();
+    mock_problem(
+        &server,
+        POST,
+        "/v1/runs",
+        429,
+        "Too many running runs. Wait for one to end.",
+    );
+
+    let out = cli(&server.base_url(), &["run", "hi"]);
+
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        stderr(&out),
+        "error: Too many running runs. Wait for one to end. (429 Error)\n"
+    );
+}

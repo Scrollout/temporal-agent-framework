@@ -112,5 +112,16 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
 | `<cli> get <id>` | state and output so far | text |
 
 - `--output json` on each command: JSON / JSON lines (FR-009).
+- Stdout holds only results: the answer text, the table, the state, or the JSON lines.
+- Text mode: status lines go to stderr, e.g. `run <id> started`, `state: running` (once), `state: completed`.
+- `stop` of an ended run: stderr says so in both formats.
+- Errors go to stderr, one per command; the exit code is `1`.
+  - Text mode: `error: <text>`.
+  - `--output json`: one JSON line, e.g. `{"type":"error","status":429,"detail":"Too many running runs. Wait for one to end."}`.
+  - `type`: always `"error"`.
+  - `status`: the HTTP status of the API answer that caused the error, e.g. `404`, or the last `5xx` of the `follow` reconnects.
+  - If no API answer caused the error (connection, lost stream, configuration): `status` is absent.
+  - `detail`: the Problem `detail` (else its `title`), or the CLI text of the error.
+  - Usage errors (bad command or flag): the argument parser text in both formats.
 - The API base URL comes from configuration (environment or flag), never a default host name.
 - Exit codes: `0` completed, `2` stopped, `3` failed, `1` usage or connection error.
