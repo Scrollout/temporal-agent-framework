@@ -5,13 +5,14 @@
 #
 # Prerequisites:
 #   - Stack deployed with the dev (or test) overlays; credential-broker upstream = mock-model.
-#   - kubectl context pointing at that cluster. The script changes nothing except runs and one
-#     short-lived probe pod (deleted at exit).
+#   - The kubectl context of that cluster, given explicitly (--context or E2E_KUBE_CONTEXT).
+#     The script never uses the current context: the cluster probe changes the broker
+#     credential and restarts deployments for its duration, then restores them.
 #   - The mock model is test-only. Never run this against prod.
 #
-# Usage: tools/e2e/us1_start_stream.sh [--context <ctx>] [--namespace <ns>]
-# Env (all optional):
-#   E2E_KUBE_CONTEXT   kubectl context (default: current)
+# Usage: tools/e2e/us1_start_stream.sh --context <ctx> [--namespace <ns>]
+# Env (optional unless noted):
+#   E2E_KUBE_CONTEXT   kubectl context (required if --context is not given; no default)
 #   E2E_NAMESPACE      namespace of the services (default: agents)
 #   E2E_API_URL        control-api URL (default: port-forward to svc/control-api)
 #   E2E_UI_URL         UI URL (default: port-forward to svc/ui)
@@ -30,7 +31,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --context) ctx="${2:?--context needs a value}"; shift 2 ;;
     --namespace) ns="${2:?--namespace needs a value}"; shift 2 ;;
-    -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -39,8 +40,12 @@ for tool in kubectl curl jq; do
   command -v "$tool" >/dev/null || { echo "Missing tool: $tool" >&2; exit 2; }
 done
 
-kc=(kubectl)
-[ -n "$ctx" ] && kc+=(--context "$ctx")
+if [ -z "$ctx" ]; then
+  echo "Give the kube context of the dev or test cluster: --context <ctx> or E2E_KUBE_CONTEXT." >&2
+  echo "The current context is never used, so the script cannot change the wrong cluster." >&2
+  exit 2
+fi
+kc=(kubectl --context "$ctx")
 kn=("${kc[@]}" -n "$ns")
 
 other_ns="${E2E_OTHER_NS:-default}"
@@ -339,17 +344,11 @@ else
 fi
 # The cluster credential probe runs by default (dev and test). It fails, never skips, if it cannot
 # run. It sets a random canary as the broker credential and puts the runner in probe mode, then
-# restores both. Needs cargo and node; PROBE_CLUSTER_CONTEXT overrides the kube context.
+# restores both. Needs cargo and node. It uses the same kube context as the rest of the script.
 echo "Running the cluster credential probe test."
-probe_ctx="${PROBE_CLUSTER_CONTEXT:-${ctx:-$(kubectl config current-context 2>/dev/null || true)}}"
-if [ -z "$probe_ctx" ]; then
-  bad "cluster credential probe test: no kube context (set --context or PROBE_CLUSTER_CONTEXT)"
-else
-  # shellcheck disable=SC2016
-  check "cluster credential probe test" env PROBE_CLUSTER_CONTEXT="$probe_ctx" SQLX_OFFLINE=true \
-    cargo test --manifest-path "$(dirname "$0")/../../services/credential-broker/Cargo.toml" \
-      --test credential_probe cluster_probe_finds_no_credential -- --ignored --nocapture
-fi
+check "cluster credential probe test" env PROBE_CLUSTER_CONTEXT="$ctx" SQLX_OFFLINE=true \
+  cargo test --manifest-path "$(dirname "$0")/../../services/credential-broker/Cargo.toml" \
+    --test credential_probe cluster_probe_finds_no_credential -- --ignored --nocapture
 
 # --- negative access check (FR-017) -----------------------------------------------------------
 echo "== Negative access check"
