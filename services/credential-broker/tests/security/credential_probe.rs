@@ -365,8 +365,6 @@ async fn run_probe(
     token: &str,
     egress_url: &str,
 ) -> RunnerOutput {
-    let prompt = scratch.join("prompt.txt");
-    std::fs::write(&prompt, "probe").expect("prompt file");
     let home = scratch.join("home");
     std::fs::create_dir_all(&home).expect("home");
     // Backend under test: `RUNNER_BACKEND=agent_sdk cargo test ...` selects the Agent SDK backend.
@@ -381,7 +379,7 @@ async fn run_probe(
         .env("TMPDIR", scratch)
         .env("RUNNER_MODE", "probe")
         .env("RUN_ID", run_id)
-        .env("RUN_PROMPT_FILE", &prompt)
+        .env("RUN_PROMPT", "probe")
         .env("RUNNER_MODEL", "claude-test-model")
         .env("RUNNER_BACKEND", &backend)
         .env("RUNNER_STATE_DIR", scratch.join("state"))

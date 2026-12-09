@@ -9,7 +9,6 @@ import {
   contractEnv,
   messagesRequests,
   parseObject,
-  promptFile,
   runRunner,
   startStack,
   tempDir,
@@ -44,7 +43,7 @@ function lastLine(r: RunResult): Record<string, unknown> | undefined {
 describe.each(BACKENDS)("backend %s", (backend) => {
   describe("success path", () => {
     it("streams chunks then done and exits 0", async () => {
-      const r = await runRunner(contractEnv(stack, promptFile(dir, PROMPT), backend), dir);
+      const r = await runRunner(contractEnv(stack, PROMPT, backend), dir);
       const chunks = r.lines.filter((l) => l["type"] === "chunk");
       expect(chunks.length).toBeGreaterThan(0);
       expect(chunks.map((c) => c["seq"])).toEqual(chunks.map((_, i) => i + 1));
@@ -57,7 +56,7 @@ describe.each(BACKENDS)("backend %s", (backend) => {
     });
 
     it("sends the prompt, the run token and the model, and no tools", async () => {
-      await runRunner(contractEnv(stack, promptFile(dir, PROMPT), backend), dir);
+      await runRunner(contractEnv(stack, PROMPT, backend), dir);
       const reqs = messagesRequests(stack);
       expect(reqs.length).toBeGreaterThan(0);
       for (const q of reqs) {
@@ -73,14 +72,14 @@ describe.each(BACKENDS)("backend %s", (backend) => {
 
     it("writes Claude Code state only under RUNNER_STATE_DIR (agent_sdk)", async () => {
       if (backend !== "agent_sdk") return;
-      const env = contractEnv(stack, promptFile(dir, PROMPT), backend);
+      const env = contractEnv(stack, PROMPT, backend);
       const r = await runRunner(env, dir);
       expect(r.code).toBe(0);
       expect(existsSync(join(env["RUNNER_STATE_DIR"] ?? "", "config", ".claude.json"))).toBe(true);
     });
 
     it("only talks to ANTHROPIC_BASE_URL", async () => {
-      await runRunner(contractEnv(stack, promptFile(dir, PROMPT), backend), dir);
+      await runRunner(contractEnv(stack, PROMPT, backend), dir);
       expect(stack.captured.length).toBeGreaterThan(0);
       expect(stack.captured.every((c) => c.path.startsWith("/v1/messages"))).toBe(true);
     });
@@ -89,14 +88,14 @@ describe.each(BACKENDS)("backend %s", (backend) => {
   describe("error paths", () => {
     for (const name of [
       "RUN_ID",
-      "RUN_PROMPT_FILE",
+      "RUN_PROMPT",
       "ANTHROPIC_BASE_URL",
       "ANTHROPIC_API_KEY",
       "RUNNER_MODEL",
       "RUNNER_BACKEND",
     ]) {
       it(`missing ${name} gives an error line and a non-zero exit`, async () => {
-        const env = contractEnv(stack, promptFile(dir, PROMPT), backend);
+        const env = contractEnv(stack, PROMPT, backend);
         delete env[name];
         const r = await runRunner(env, dir);
         expect(r.code).not.toBe(0);
@@ -108,18 +107,21 @@ describe.each(BACKENDS)("backend %s", (backend) => {
       });
     }
 
-    it("missing prompt file gives an error line and a non-zero exit", async () => {
-      const r = await runRunner(contractEnv(stack, `${dir}/does-not-exist.txt`, backend), dir);
-      expect(r.code).not.toBe(0);
-      expect(lastLine(r)?.["type"]).toBe("error");
-      expect(String(lastLine(r)?.["reason"])).not.toBe("");
-      expect(messagesRequests(stack)).toHaveLength(0);
-      noSecrets(r);
+    it("RUN_PROMPT empty or blank gives an error line and a non-zero exit", async () => {
+      for (const blank of ["", "  \n\t "]) {
+        const env = contractEnv(stack, blank, backend);
+        const r = await runRunner(env, dir);
+        expect(r.code).not.toBe(0);
+        expect(lastLine(r)?.["type"]).toBe("error");
+        expect(String(lastLine(r)?.["reason"])).toContain("RUN_PROMPT");
+        expect(messagesRequests(stack)).toHaveLength(0);
+        noSecrets(r);
+      }
     });
 
     it("401 tells the user to renew the credential", async () => {
       await stack.control("POST", "/_mock/fail", { count: 50, status: 401 });
-      const r = await runRunner(contractEnv(stack, promptFile(dir, PROMPT), backend), dir);
+      const r = await runRunner(contractEnv(stack, PROMPT, backend), dir);
       expect(r.code).not.toBe(0);
       const last = lastLine(r);
       expect(last?.["type"]).toBe("error");
@@ -132,7 +134,7 @@ describe.each(BACKENDS)("backend %s", (backend) => {
     it("persistent 429 ends in a readable error within a bounded time", async () => {
       await stack.control("POST", "/_mock/rate-limit", { count: 50, retryAfterSeconds: 0 });
       const started = Date.now();
-      const r = await runRunner(contractEnv(stack, promptFile(dir, PROMPT), backend), dir, 40_000);
+      const r = await runRunner(contractEnv(stack, PROMPT, backend), dir, 40_000);
       expect(Date.now() - started).toBeLessThan(40_000);
       expect(r.code).not.toBe(0);
       expect(lastLine(r)?.["type"]).toBe("error");
@@ -144,7 +146,7 @@ describe.each(BACKENDS)("backend %s", (backend) => {
 
     it("a single 429 ends in done after a retry or in an error, never a hang", async () => {
       await stack.control("POST", "/_mock/rate-limit", { count: 1, retryAfterSeconds: 0 });
-      const r = await runRunner(contractEnv(stack, promptFile(dir, PROMPT), backend), dir, 40_000);
+      const r = await runRunner(contractEnv(stack, PROMPT, backend), dir, 40_000);
       const last = lastLine(r);
       if (last?.["type"] === "done") {
         expect(r.code).toBe(0);

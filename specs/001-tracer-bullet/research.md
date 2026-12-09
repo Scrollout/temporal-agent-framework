@@ -275,3 +275,35 @@ Versions were checked on 2026-12-08 against crates.io, npm, and GitHub releases.
   memory per service, memory per running run (including the microVM), time to first output, and
   stop latency. A rubric turns the first measurements into budgets in each `service.yaml`; CI
   fails on a regression beyond the tolerance.
+
+## R14. Prompt delivery to the sandbox runner
+
+- **Decision**: the prompt goes to the runner as the plain env var `RUN_PROMPT` in the pod spec
+  (contract §4). No prompt Secret, volume, or file. The run token keeps its own Secret (a
+  credential). The control-api maximum prompt length (configuration, data-model.md Run.prompt)
+  caps the size. Decision: 2026-12-09, owner.
+- **Rationale**:
+  - The prompt is not a credential (Principle I protects the model credential). It already lives
+    in the workflow input, the activity input, and `Run.prompt`.
+  - One-shot task containers take input in the spec at create time. Anthropic hosting guide:
+    "The container runs a one-shot entrypoint that reads the task from the `TASK_PROMPT`
+    environment variable, calls the SDK, and exits."
+    https://code.claude.com/docs/en/agent-sdk/hosting
+  - Kubernetes Jobs bake per-item input into the manifest.
+    https://kubernetes.io/docs/tasks/job/parallel-processing-expansion/
+  - The spec is fixed at creation, so reattach by pod name `run-<runId>` needs no extra step.
+    No new RBAC, no new egress, no new cleanup.
+  - Not documented in the sources read: env var and Secret size limits. Mitigation: enforce the
+    length cap and test one maximum-length run on the dev cluster.
+- **Alternatives considered**:
+  - Per-run Secret, mounted file (old `RUN_PROMPT_FILE`): extra object, extra cleanup, no benefit.
+  - ConfigMap or initContainer file: more RBAC or an init image.
+  - Pull from control-api with the run token: new endpoint, authz, and egress rule.
+  - Push by stdin or exec: needs `pods/attach` or `pods/exec`; input lost on reattach.
+  - Long-lived sandbox with a work channel (Modal, Daytona, agent-sandbox): breaks pod-per-run.
+- **When to revisit**:
+  - Prompts above the cap (documents, attachments) → pull with a claim check.
+  - Prompt must be hidden from `get pods` readers → per-run Secret volume.
+  - Multi-turn input → long-lived sandbox or Agent SDK `streamInput()`.
+- **Hygiene**: the runner and logs do not echo the prompt. `kubectl describe` shows env values:
+  keep the sandbox namespace readable by operators only.

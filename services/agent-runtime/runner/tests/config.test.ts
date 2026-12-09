@@ -3,7 +3,7 @@ import { parseConfig } from "../src/config.ts";
 
 const base = {
   RUN_ID: "r1",
-  RUN_PROMPT_FILE: "/p",
+  RUN_PROMPT: "p",
   ANTHROPIC_BASE_URL: "http://b",
   ANTHROPIC_API_KEY: "k",
   RUNNER_MODEL: "m",
@@ -18,6 +18,12 @@ describe("parseConfig", () => {
   it("names the missing variable", () => {
     const r = parseConfig({ ...base, RUNNER_MODEL: "" });
     expect(!r.ok && r.reason).toContain("RUNNER_MODEL");
+  });
+  it("names RUN_PROMPT when it is empty or blank", () => {
+    for (const v of ["", "  \n"]) {
+      const r = parseConfig({ ...base, RUN_PROMPT: v });
+      expect(!r.ok && r.reason).toContain("RUN_PROMPT");
+    }
   });
   it("names RUNNER_BACKEND when it is missing or invalid", () => {
     const missing = parseConfig({ ...base, RUNNER_BACKEND: "" });

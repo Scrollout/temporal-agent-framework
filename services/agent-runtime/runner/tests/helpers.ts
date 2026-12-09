@@ -2,7 +2,7 @@
 // The mock records only a body hash, so the proxy keeps the request bodies for assertions.
 import { spawn } from "node:child_process";
 import { request as httpRequest, createServer, type Server } from "node:http";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMockServer } from "../../../../tools/e2e/mock-model/src/server.ts";
@@ -115,12 +115,6 @@ export function tempDir(): string {
   return mkdtempSync(join(tmpdir(), "runner-test-"));
 }
 
-export function promptFile(dir: string, text: string): string {
-  const p = join(dir, "prompt.txt");
-  writeFileSync(p, text);
-  return p;
-}
-
 /** Runs `node src/main.ts` with only the given env (plus PATH). A missing main.ts fails the run. */
 export function runRunner(
   env: Record<string, string>,
@@ -162,12 +156,12 @@ export const BACKENDS: Backend[] = ["messages_api", "agent_sdk"];
 
 export function contractEnv(
   stack: Stack,
-  promptPath: string,
+  prompt: string,
   backend: Backend = "messages_api",
 ): Record<string, string> {
   return {
     RUN_ID: "run-test-1",
-    RUN_PROMPT_FILE: promptPath,
+    RUN_PROMPT: prompt,
     ANTHROPIC_BASE_URL: stack.baseUrl,
     ANTHROPIC_API_KEY: RUN_TOKEN,
     RUNNER_MODEL: "claude-test-model",

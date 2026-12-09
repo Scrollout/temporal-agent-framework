@@ -45,6 +45,7 @@ temporalio-sdk = { version = "1.4.0", features = ["testing"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
 tracing-subscriber = "0.3"
+serde_yaml = "0.9"
 
 [[test]]
 name = "run_workflow"
@@ -57,3 +58,7 @@ path = "tests/replay/run_workflow_replay.rs"
 [[test]]
 name = "token_activities"
 path = "tests/integration/token.rs"
+
+[[test]]
+name = "sandbox_pod"
+path = "tests/integration/sandbox_pod.rs"

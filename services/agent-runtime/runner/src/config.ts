@@ -1,7 +1,7 @@
 // Runner configuration from the environment (internal-contracts.md section 4).
 export interface RunnerConfig {
   runId: string;
-  promptFile: string;
+  prompt: string;
   baseUrl: string;
   apiKey: string;
   model: string;
@@ -14,7 +14,7 @@ export type ConfigResult = { ok: true; config: RunnerConfig } | { ok: false; rea
 
 const REQUIRED = [
   "RUN_ID",
-  "RUN_PROMPT_FILE",
+  "RUN_PROMPT",
   "ANTHROPIC_BASE_URL",
   "ANTHROPIC_API_KEY",
   "RUNNER_MODEL",
@@ -29,6 +29,7 @@ export function parseConfig(env: Record<string, string | undefined>): ConfigResu
   for (const name of REQUIRED) {
     const v = env[name];
     if (v === undefined || v === "") return missing(name);
+    if (name === "RUN_PROMPT" && v.trim() === "") return missing(name);
     values[name] = v;
   }
   const backend = env["RUNNER_BACKEND"];
@@ -52,7 +53,7 @@ export function parseConfig(env: Record<string, string | undefined>): ConfigResu
     ok: true,
     config: {
       runId: values["RUN_ID"] ?? "",
-      promptFile: values["RUN_PROMPT_FILE"] ?? "",
+      prompt: values["RUN_PROMPT"] ?? "",
       baseUrl: values["ANTHROPIC_BASE_URL"] ?? "",
       apiKey: values["ANTHROPIC_API_KEY"] ?? "",
       model: values["RUNNER_MODEL"] ?? "",

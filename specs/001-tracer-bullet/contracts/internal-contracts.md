@@ -64,7 +64,7 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
 
 ## 4. Sandbox runner (owner: agent-runtime) — process contract
 
-- **Input (environment)**: `RUN_ID`, `RUN_PROMPT_FILE` (path to a mounted file),
+- **Input (environment)**: `RUN_ID`, `RUN_PROMPT` (the user's prompt text, required; set in the pod spec; length capped by the control-api max prompt length; see research R14),
   `ANTHROPIC_BASE_URL` (the broker), `ANTHROPIC_API_KEY` (the run token, not the credential),
   `RUNNER_MODEL` (model name, required), `RUNNER_BACKEND` (`messages_api` or `agent_sdk`,
   required), `RUNNER_STATE_DIR` (absolute path to a writable directory; required for

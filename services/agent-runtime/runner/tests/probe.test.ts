@@ -9,7 +9,6 @@ import {
   RUN_TOKEN,
   contractEnv,
   messagesRequests,
-  promptFile,
   runRunner,
   startStack,
   tempDir,
@@ -42,7 +41,7 @@ function setup(backend: Backend) {
   const home = join(work, "home");
   mkdirSync(home);
   const env = {
-    ...contractEnv(stack, promptFile(work, "probe"), backend),
+    ...contractEnv(stack, "probe", backend),
     RUNNER_MODE: "probe",
     PROBE_EGRESS_URL: stack.mockUrl,
     HOME: home,
