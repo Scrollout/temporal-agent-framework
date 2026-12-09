@@ -3,10 +3,11 @@
 FROM docker.io/library/rust:1.100.1-slim-trixie AS build
 WORKDIR /src
 COPY . .
+# protobuf-compiler and libprotobuf-dev (protoc and the well-known .proto files) are needed by the Temporal SDK build; it stays in this stage.
 # The telemetry dependency is a private git tag. The token comes from a BuildKit secret
 # (--secret id=gh_token) and lives only in the environment of this one command.
 ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates protobuf-compiler libprotobuf-dev && rm -rf /var/lib/apt/lists/*
 RUN --mount=type=secret,id=gh_token \
     GIT_CONFIG_COUNT=1 \
     GIT_CONFIG_KEY_0="url.https://x-access-token:$(cat /run/secrets/gh_token)@github.com/.insteadOf" \

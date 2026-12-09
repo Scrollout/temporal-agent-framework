@@ -11,14 +11,22 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
 - **Signal** `stop`: no payload. Cancels the sandbox activity; the final state is `stopped`.
 - **Query** `state`: returns `{ state, failureReason? }`.
 - **Result**: `{ state, failureReason? }`.
-- **Activities** (all idempotent, keyed by `runId`):
+- **Activities** (all idempotent, keyed by `runId`; each takes one input, a bare `runId` string
+  or an object):
   - `issueRunToken(runId)` → `{ secretName }` — calls the broker and writes the token into a
     per-run Kubernetes Secret; the token never enters workflow history.
-  - `executeInSandbox(runId, prompt, secretName)` — creates the pod (name `run-<runId>`),
-    follows its log stream, forwards events to control-api, heartbeats `lastSeq`. On retry it
-    reattaches to the same pod. On cancel it deletes the pod.
-  - `revokeRunToken(runId)` — always runs at the end, also after stop or failure.
-  - `reportState(runId, state, failureReason?)` — calls the control-api ingest endpoint.
+  - `executeInSandbox({ runId, ownerId, prompt, secretName })` — creates the pod (name
+    `run-<runId>`), follows its log stream, forwards events to control-api (with `X-Owner-Id`),
+    heartbeats `lastSeq`. On retry it reattaches to the same pod. On cancel it deletes the pod.
+    Retry policy: at most 3 attempts; a runner `error` line is non-retryable. When attempts
+    end, the run ends `failed`.
+  - `revokeRunToken(runId)` — always runs exactly once at the end: after success, stop, or
+    failure, and also when `issueRunToken` fails (a token may exist after a lost response;
+    revoke is idempotent).
+  - `reportState({ runId, ownerId, state, failureReason? })` — calls the control-api ingest
+    endpoint with `X-Owner-Id`.
+- **Failures**: an activity failure ends the run with result `{ state: failed, failureReason }`;
+  the workflow itself does not fail. `failureReason` is readable and contains no secrets.
 
 ## 2. Ingest API (owner: control-api; caller: agent-runtime) — internal network only
 

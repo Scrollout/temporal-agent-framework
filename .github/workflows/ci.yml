@@ -27,6 +27,8 @@ jobs:
         run: |
           git config --global url."https://x-access-token:${{ github.token }}@github.com/".insteadOf "https://github.com/"
           echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
+      - name: Install protoc (the Temporal SDK build needs it)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev
       - name: Install toolchain from rust-toolchain.toml
         run: rustup show
       - run: cargo fmt --check
@@ -44,6 +46,10 @@ jobs:
           else
             echo "CREDENTIAL_BROKER_TEST_DATABASE_URL=$url" >> "$GITHUB_ENV"
           fi
+      - name: Workflow tests use the Temporal CLI dev server
+        if: matrix.component == 'services/agent-runtime'
+        # `download` fetches the CLI version that the pinned SDK selects (1.10.2 for SDK 1.4.0).
+        run: echo "AGENT_RUNTIME_TEST_TEMPORAL=download" >> "$GITHUB_ENV"
       - run: cargo test
 
   node:
