@@ -151,7 +151,7 @@ workflow skeleton. No user story starts before this phase is complete.
 - [X] T063 [US2] Handle cancellation in `executeInSandbox` (delete the pod; stop forwarding) in `services/agent-runtime/internal/activities/sandbox.rs`
 - [X] T064 [US2] Implement `POST /v1/runs/{id}/stop` (signal the workflow; return the current Run per data-model.md Run.state) in `services/control-api/internal/http/stop.rs`
 - [X] T065 [P] [US2] Add the Stop button and the "already ended" message to `apps/ui/src/views/run.ts`
-- [ ] T066 [US2] End-to-end scenario 4, and stop of a streaming run from the CLI, in `tools/e2e/us2_stop.sh`
+- [X] T066 [US2] End-to-end scenario 4, and stop of a streaming run from the CLI, in `tools/e2e/us2_stop.sh`
 
 **Checkpoint**: US1 and US2 work on their own.
 

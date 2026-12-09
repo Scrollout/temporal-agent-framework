@@ -139,10 +139,12 @@ Dev and test only. Prod never gets the mock model (it records credentials).
    The probe test sets a random canary as the broker credential, sets `AGENT_RUNTIME_PROBE_EGRESS_URL` on the agent-runtime
    Deployment (sandbox pods then start in runner probe mode), runs one probe run, and restores both. It needs the OpenTelemetry
    Collector (`install.sh` installs it), `cargo`, and `node`. Never set `AGENT_RUNTIME_PROBE_EGRESS_URL` in prod.
+   Run `tools/e2e/us2_stop.sh --context <ctx>` for stop (US2): scenario 4 and stop of a streaming run through the API.
+   Reference result (2026-12-09): 33 passed, 0 failed, exit 0.
 5. Run the UI browser test against the dev stack. Port-forward `svc/ui` to `8081`, `svc/control-api` to `8080`, and
    `svc/mock-model` to `8089` (the UI config and the CORS setting of the dev overlays use these ports), then run in `apps/ui`:
    `E2E_UI_URL=http://localhost:8081 E2E_MOCK_MODEL_URL=http://127.0.0.1:8089 npx playwright test`.
-   Reference result (2026-12-09): `tests/e2e/start_stream.spec.ts` 1 passed (13 s), exit 0.
+   Reference result (2026-12-09): `start_stream.spec.ts` and `stop.spec.ts` 2 passed (25 s), exit 0.
 
 ## Stop and remove
 
