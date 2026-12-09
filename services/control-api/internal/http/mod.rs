@@ -1,8 +1,8 @@
 //! HTTP layer of control-api: public API (`api/v1/main.tsp`) and ingest API
 //! (`api/v1/internal.md`).
 //!
-//! T051 adds `POST /v1/runs`; T052 the read endpoints and the event stream. T053 (ingest) adds
-//! its routes to [`router`].
+//! T051 adds `POST /v1/runs`; T052 the read endpoints and the event stream; T053 the ingest
+//! endpoints under `/internal/v1`.
 
 use std::sync::Arc;
 
@@ -15,6 +15,7 @@ use serde::Serialize;
 use crate::store::RunStore;
 use crate::{ControlApiConfig, WorkflowStarter};
 
+pub mod ingest;
 pub mod runs;
 pub mod runs_read;
 
@@ -32,6 +33,8 @@ pub(crate) fn router(state: Arc<AppState>) -> axum::Router {
         .route("/v1/runs/{id}", get(runs_read::get))
         .route("/v1/runs/{id}/output", get(runs_read::output))
         .route("/v1/runs/{id}/events", get(runs_read::events))
+        .route("/internal/v1/runs/{id}/chunks", post(ingest::chunks))
+        .route("/internal/v1/runs/{id}/state", post(ingest::state))
         .with_state(state)
 }
 
