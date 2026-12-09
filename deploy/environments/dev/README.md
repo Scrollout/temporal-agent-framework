@@ -134,7 +134,7 @@ Dev and test only. Prod never gets the mock model (it records credentials).
 3. Apply the dev overlays (`services/*/deploy/overlays/dev`, `apps/ui/deploy/overlays/dev`), with the placeholder
    image pins replaced by the local images, and apply `tools/e2e/mock-model/deploy` (dev and test only).
    Set `AGENT_RUNTIME_SANDBOX_IMAGE` to a digest reference. Tag the runner image `repo@sha256:<digest>` with `k3s ctr images tag`.
-4. Run `tools/e2e/us1_start_stream.sh --context <ctx>`. Reference result (2026-12-10, commit `3d1cabe`): 37 passed, 0 failed, exit 0 (3 min 3 s).
+4. Run `tools/e2e/us1_start_stream.sh --context <ctx>`. Reference result (2026-12-10, commit `9b89654`): 37 passed, 0 failed, exit 0 (1 min 50 s).
    The script also runs the cluster credential probe (`services/credential-broker/tests/security/credential_probe.rs`).
    The probe test sets a random canary as the broker credential, sets `AGENT_RUNTIME_PROBE_EGRESS_URL` on the agent-runtime
    Deployment (sandbox pods then start in runner probe mode), runs one probe run, and restores both. It needs the OpenTelemetry
@@ -142,37 +142,46 @@ Dev and test only. Prod never gets the mock model (it records credentials).
    Run `tools/e2e/us2_stop.sh --context <ctx>` for stop (US2): scenario 4 and stop of a streaming run.
    The CLI stops the streaming run; a `cli follow` of the run exits 2. `curl` checks the HTTP details.
    The script builds `apps/cli` with `cargo` (or set `E2E_CLI_BIN`).
-   Reference result (2026-12-10, commit `3d1cabe`): 38 passed, 0 failed, exit 0 (51 s).
+   Reference result (2026-12-10, commit `9b89654`): 38 passed, 0 failed, exit 0 (43 s).
    Run `tools/e2e/us3_cli.sh --context <ctx>` for the CLI (US3): scenario 5 and the CLI commands `run`, `list`, `follow`,
    `stop`, `get` with their exit codes. The script builds `apps/cli` with `cargo` (or set `E2E_CLI_BIN`).
-   Reference result (2026-12-10, commit `3d1cabe`): 92 passed, 0 failed, exit 0 (59 s).
+   Reference result (2026-12-10, commit `9b89654`): 92 passed, 0 failed, exit 0 (59 s).
    Run `tools/e2e/us4_durability.sh --context <ctx>` for durability (US4): scenario 8, restart of the worker during a run.
    The script restarts the agent-runtime worker in three modes, in sequence: `kill`, `delete`, `rollout`.
-   `kill` force-deletes the worker pods (a crash). The activity retry then reattaches to the same sandbox pod.
-   `delete` and `rollout` send SIGTERM. The worker drains its running activities, so the run ends on attempt 1.
-   Thus only `kill` reaches the retry path. The script needs rights to delete pods and restart the Deployment.
-   Reference result (2026-12-10, commit `3d1cabe`): 86 passed, 0 failed, exit 0 (1 min 56 s).
-   `kill` ended on attempt 2 (retry); `delete` and `rollout` ended on attempt 1.
+   All three modes take the retry path: the retry reattaches to the same sandbox pod and continues after `lastSeq`.
+   `kill` force-deletes the worker pods (a crash). The retry starts after the heartbeat timeout (30 s).
+   `delete` and `rollout` send SIGTERM. The worker waits at most `AGENT_RUNTIME_SHUTDOWN_GRACE_SECONDS` (5 s).
+   Then the activity fails retryable (`WorkerShutdown`) and the retry starts at once on the new worker.
+   `terminationGracePeriodSeconds` is 30 (5 s grace + 15 s telemetry flush + slack).
+   The answer lasts about 75 s, longer than the heartbeat timeout. So live text streams after the retry starts.
+   For `delete` and `rollout`, the script checks that the retry starts 4 s to 20 s after the SIGTERM.
+   A retry after the heartbeat timeout starts about 34 s or more after the SIGTERM.
+   Last, the script stops a streaming run with `cli stop`. No `run-<id>` pod remains after the state `stopped`.
+   The script needs rights to delete pods and restart the Deployment.
+   Reference result (2026-12-10, commit `9b89654`): 107 passed, 0 failed, exit 0 (4 min 39 s).
+   `kill`: attempt 2, retry 32.9 s after the kill. `delete`: attempt 2, retry 5.6 s after the SIGTERM.
+   `rollout`: attempt 2, retry 5.6 s after the SIGTERM. Each mode: one sandbox pod UID, one model request.
    The four scripts ran in sequence on the same stack (`us4_durability.sh` first, then US1, US2, US3).
-   The CLI was built from a clean checkout of commit `3d1cabe`.
-   The `control-api` and `ui` images are from commit `3d1cabe` (their sources changed in `3d1cabe`).
-   The `agent-runtime`, `credential-broker`, `agent-runner` and `mock-model` images are from commit `b1999cc` or earlier.
-   Their sources did not change up to `3d1cabe`.
+   The CLI was built from a clean checkout of commit `9b89654`.
+   The `agent-runtime` and `agent-runner` images are from commit `9b89654` (their sources changed in `9b89654`).
+   The runner image is referenced by digest (`localdev/agent-runner@sha256:ff5d1896…`).
+   The `control-api` and `ui` images are from commit `3d1cabe`. Their sources did not change up to `9b89654`.
+   The `credential-broker` and `mock-model` images are from commit `b1999cc` or earlier. Their sources did not change up to `9b89654`.
    Each script stops its port-forwards (T129). Check after each script:
    `ps -eo comm,args | awk '$1=="kubectl"' | grep -c port-forward` → `0`.
-   Reference result (2026-12-10, commit `3d1cabe`): 0 after each of the four scripts.
+   Reference result (2026-12-10, commit `9b89654`): 0 after each of the four scripts.
 5. Run the UI browser test against the dev stack. Port-forward `svc/ui` to `8081`, `svc/control-api` to `8080`, and
    `svc/mock-model` to `8089` (the UI config and the CORS setting of the dev overlays use these ports), then run in `apps/ui`:
    `E2E_UI_URL=http://localhost:8081 E2E_MOCK_MODEL_URL=http://127.0.0.1:8089 npx playwright test`.
-   Reference result (2026-12-10, commit `3d1cabe`): `start_stream.spec.ts` and `stop.spec.ts` 2 tests passed in the full run below (11.9 s, 13.3 s).
+   Reference result (2026-12-10, commit `9b89654`): `start_stream.spec.ts` and `stop.spec.ts` 2 tests passed in the full run below (11.4 s, 13.9 s).
    `cross_client.spec.ts` (scenarios 6 and 7) also needs the CLI: build `apps/cli` (`cargo build`), then add
    `E2E_CLI="<repo>/apps/cli/target/debug/cli --api-url http://127.0.0.1:8080"`.
    `reconnect.spec.ts` (scenario 9) reloads the run view during a run. The text so far and the live text continue.
-   Reference result (2026-12-10, commit `3d1cabe`): 6 tests in 4 spec files, 6 passed, 0 failed (1.5 min), exit 0.
-   `cross_client.spec.ts` 3 passed (scenario 6 CLI → UI 9.5 s, scenario 6 UI → CLI 10.5 s, scenario 7 8.5 s).
-   `reconnect.spec.ts` 1 passed (scenario 9, 38.3 s), `start_stream.spec.ts` 1, `stop.spec.ts` 1.
+   Reference result (2026-12-10, commit `9b89654`): 6 tests in 4 spec files, 6 passed, 0 failed (1.5 min), exit 0.
+   `cross_client.spec.ts` 3 passed (scenario 6 CLI → UI 10.1 s, scenario 6 UI → CLI 9.5 s, scenario 7 8.5 s).
+   `reconnect.spec.ts` 1 passed (scenario 9, 36.8 s), `start_stream.spec.ts` 1, `stop.spec.ts` 1.
    The run used the same stack and CLI as step 4, after the four scripts.
-   After the run, stop the three port-forwards. The port-forward check gives `0` (2026-12-10, commit `3d1cabe`).
+   After the run, stop the three port-forwards. The port-forward check gives `0` (2026-12-10, commit `9b89654`).
 
 ## Stop and remove
 

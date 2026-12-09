@@ -1,17 +1,24 @@
 #!/usr/bin/env bash
-# End-to-end checks for US4 (T080) against a deployed stack with the mock model.
+# End-to-end checks for US4 (T080, T156) against a deployed stack with the mock model.
 # Scenario 8 (specs/001-tracer-bullet/quickstart.md): restart the agent-runtime worker during a
 # run → the run reaches a final state; no lost or repeated text (US4, FR-010).
 # The CLI starts a long, slow answer (`cli run`) and a second CLI client follows it
 # (`cli follow`). During the stream the script restarts the worker, once per restart mode:
 #   kill     `kubectl delete pod --grace-period=0 --force` of the worker pods (a crash). The
-#            activity retry after the heartbeat timeout MUST reattach to the same sandbox pod.
+#            server starts the retry after the activity heartbeat timeout (30 s, run.rs).
 #   delete   `kubectl delete pod` of the worker pods (SIGTERM, selected by label)
-#   rollout  `kubectl rollout restart` of the agent-runtime Deployment
-# On SIGTERM the worker waits for its running activities (cmd/worker/main.rs), up to the pod
-# grace period. So after `delete` or `rollout` the run can end on the old worker or on a retry.
-# In each mode: one sandbox pod `run-<id>` (one UID), and the output has no lost or repeated
-# text. curl checks the stored output and state.
+#   rollout  `kubectl rollout restart` of the agent-runtime Deployment (SIGTERM to the old pod)
+# On SIGTERM the worker waits for running activities at most AGENT_RUNTIME_SHUTDOWN_GRACE_SECONDS
+# (5 s, T154). Then executeInSandbox ends with a retryable failure (WorkerShutdown) and keeps its
+# pod. The server starts the retry at once, on the new worker.
+# In every mode: executeInSandbox ends on attempt 2 or later; the retry reattaches to the same
+# sandbox pod `run-<id>` (one UID); the mock model gets one request; the output has no lost or
+# repeated text. The answer lasts longer than the heartbeat timeout, so live text still streams
+# after the retry starts. For delete and rollout, the retry starts soon after the grace period
+# (see retry_bound_s), not after the heartbeat timeout.
+# Last, a stop of a streaming run (`cli stop`) leaves no `run-<id>` pod after the final state:
+# the activity keeps the pod on cancel and the workflow deletes it (T153).
+# curl checks the stored output and state.
 # Scenario 9 (reload the UI) is apps/ui/tests/e2e/reconnect.spec.ts.
 #
 # Prerequisites:
@@ -31,7 +38,8 @@
 #   E2E_CLI_BIN          CLI binary (default: build apps/cli with cargo, use target/debug/cli)
 #   E2E_RUN_TIMEOUT_S    seconds to wait for a state or for output (default: 60)
 #   E2E_RESTART_TIMEOUT_S  seconds to wait for the final state after a restart (default: 180).
-#                        The retry starts after the activity heartbeat timeout (30 s, run.rs).
+#                        The answer lasts about 75 s; after `kill` the retry starts after the
+#                        activity heartbeat timeout (30 s, run.rs).
 #   E2E_RESTART_MODES    restart modes to run, in order (default: "kill delete rollout")
 #   E2E_SANDBOX_NS       namespace of the sandbox pods (default: agents-sandbox)
 #   E2E_PLATFORM_NS      namespace of Temporal (default: platform)
@@ -45,7 +53,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --context) ctx="${2:?--context needs a value}"; shift 2 ;;
     --namespace) ns="${2:?--namespace needs a value}"; shift 2 ;;
-    -h|--help) sed -n '2,38p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,45p' "$0"; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -266,6 +274,50 @@ workflow_closed() { # workflow_closed <run-id>: the workflow run-<id> is closed 
   return 1
 }
 
+ms_of() { # ms_of <RFC 3339 time> -> epoch milliseconds, or empty
+  date -d "$1" +%s%3N 2>/dev/null || true
+}
+
+watch_attempts() { # watch_attempts <run-id>: until killed, prints one line per second while
+  # executeInSandbox is pending: "<attempt> <state> <lastStartedTime>" (server times)
+  while true; do
+    "${kc[@]}" -n "$platform_ns" exec deploy/temporal-admintools -- \
+      temporal workflow describe --workflow-id "run-$1" --output json 2>/dev/null \
+      | jq -r '.pendingActivities[]? | select(.activityType.name == "executeInSandbox")
+        | "\(.attempt // 1) \(.state // "") \(.lastStartedTime // "")"' 2>/dev/null || true
+    sleep 1
+  done
+}
+
+retry_start_ms() { # retry_start_ms <attempts file> -> epoch ms of the first started attempt >= 2
+  local t
+  t="$(awk '$1 >= 2 && $2 ~ /STARTED/ && $3 != "" { print $3; exit }' "$1")"
+  [ -n "$t" ] && ms_of "$t"
+}
+
+sigterm_ms() { # sigterm_ms <file with old names> -> epoch ms of the SIGTERM to an old worker pod
+  # A graceful delete sets deletionTimestamp = delete time + grace period (whole seconds), so the
+  # SIGTERM time is deletionTimestamp minus deletionGracePeriodSeconds (up to 1 s early).
+  local p ts grace
+  for _ in $(seq 1 "$((timeout_s * 2))"); do
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      read -r ts grace < <("${kn[@]}" get pod "$p" \
+        -o jsonpath='{.metadata.deletionTimestamp} {.metadata.deletionGracePeriodSeconds}' 2>/dev/null; echo)
+      if [ -n "${ts:-}" ] && [ -n "${grace:-}" ]; then
+        echo "$(( $(ms_of "$ts") - grace * 1000 ))"
+        return 0
+      fi
+    done <"$1"
+    sleep 0.5
+  done
+  return 1
+}
+
+chunks_after() { # chunks_after <name> <epoch ms>: number of chunk lines the CLI got after that time
+  awk -v t="$2" '$1 > t && index($0, "\"type\":\"chunk\"") { n++ } END { print n + 0 }' "$tmp/$1.ts"
+}
+
 execute_attempt() { # execute_attempt <run-id> -> attempt of the executeInSandbox start that ended
   "${kc[@]}" -n "$platform_ns" exec deploy/temporal-admintools -- \
     temporal workflow show --workflow-id "run-$1" --output json 2>/dev/null \
@@ -327,16 +379,29 @@ mock_reset
 
 # --- scenario 8: restart the worker during a run (US4, FR-010) --------------------------------
 # One word per chunk (the mock model splits the text into `parts` chunks), no trailing space.
-# About 27 s of answer: the runner ends a model request after 40 s (MAX_TOTAL_MS in
-# services/agent-runtime/runner/src/model.ts). The retry starts after the heartbeat timeout
-# (30 s), so the runner can finish while no worker forwards; the retry then forwards the rest.
-parts=30
-delay_ms=900
+# About 75 s of answer, longer than the heartbeat timeout (30 s): after each restart, live text
+# still streams once the retry has reattached. The runner has no total answer limit; it ends a
+# stream only after 60 s with no data (T155, runner/src/model.ts).
+parts=60
+delay_ms=1250
 answer="$(for i in $(seq 1 "$parts"); do printf 'p%02d ' "$i"; done)"
 answer="${answer% }"
 
+# The shutdown grace period of the deployed worker (T154; 5 s in the overlays).
+grace_s="$("${kn[@]}" get configmap agent-runtime-config \
+  -o jsonpath='{.data.AGENT_RUNTIME_SHUTDOWN_GRACE_SECONDS}' 2>/dev/null || true)"
+grace_s="${grace_s:-5}"
+# Bound for delete and rollout: the retry starts at most grace + 15 s after the SIGTERM.
+# The 15 s cover the retry backoff (0.2 s), the new worker's poll, the 1 s sample step of
+# watch_attempts, and the whole-second SIGTERM time. A retry after the heartbeat timeout starts
+# at least about 30 s after the last heartbeat. The old worker heartbeats (1 s throttle) until
+# its grace period ends, so that path takes about grace + 29 s or more. The bound must stay below.
+retry_bound_s=$((grace_s + 15))
+echo "Shutdown grace period: ${grace_s} s; retry bound after SIGTERM: ${retry_bound_s} s"
+
 scenario8() { # scenario8 <mode>
-  local mode="$1" name="s8$1" id uid at_restart attempt state_after run_pid fol_pid watch_pid
+  local mode="$1" name="s8$1" id uid at_restart attempt run_pid fol_pid watch_pid att_pid
+  local t0 retry_ms delay_ms_seen late
   echo "== Scenario 8 ($mode): restart the agent-runtime worker during a run"
   mock_reset
   mock_reply "$answer" "$parts" "$delay_ms"
@@ -367,6 +432,10 @@ scenario8() { # scenario8 <mode>
   ( while true; do sandbox_uid "$id"; echo; sleep 0.5; done ) >"$tmp/$name-uids" 2>/dev/null &
   watch_pid=$!
   pids+=("$watch_pid")
+  # Record the attempts of executeInSandbox and their start times (server times).
+  watch_attempts "$id" >"$tmp/$name-attempts" &
+  att_pid=$!
+  pids+=("$att_pid")
 
   check "run streams some output before the restart (3 chunks)" wait_chunks "$id" 3
   check "cli follow streams a chunk before the restart" wait_file_line "$tmp/$name-fol.ts" '"type":"chunk"'
@@ -375,23 +444,32 @@ scenario8() { # scenario8 <mode>
   worker_pods >"$tmp/$name-old-workers"
   at_restart="$(chunk_count "$id")"
   echo "restart ($mode) at $at_restart of $parts chunks; old workers: $(tr '\n' ' ' <"$tmp/$name-old-workers")"
+  t0=""
   case "$mode" in
-    kill) "${kn[@]}" delete pod -l "$worker_label" --grace-period=0 --force --wait=false >/dev/null 2>&1 ;;
+    kill)
+      t0="$(date +%s%3N)"
+      "${kn[@]}" delete pod -l "$worker_label" --grace-period=0 --force --wait=false >/dev/null 2>&1 ;;
     delete) "${kn[@]}" delete pod -l "$worker_label" --wait=false >/dev/null ;;
     rollout) "${kn[@]}" rollout restart deploy/agent-runtime >/dev/null ;;
   esac
+  if [ "$mode" != kill ]; then
+    # rollout sends SIGTERM only after the new pod is ready: take the time from the old pod.
+    if t0="$(sigterm_ms "$tmp/$name-old-workers")"; then
+      ok "SIGTERM time of the old worker pod read"
+    else
+      bad "SIGTERM time of the old worker pod read"
+      t0=""
+    fi
+  fi
   check "old worker pods are gone" old_workers_gone "$tmp/$name-old-workers"
   check "a new worker pod is ready" new_worker_ready "$tmp/$name-old-workers"
-  state_after="$(run_state "$id")"
-  if [ "$mode" = kill ] || [ "$state_after" = running ]; then
-    check "run did not end at the restart (still running)" test "$state_after" = running
-    check "sandbox pod run-$id survives the worker restart (same uid)" test "$(sandbox_uid "$id")" = "$uid"
-  else
-    echo "info  the old worker finished the activity before it stopped (state $state_after)"
-  fi
+  check "run did not end at the restart (still running)" test "$(run_state "$id")" = running
+  check "sandbox pod run-$id survives the worker restart (same uid)" test "$(sandbox_uid "$id")" = "$uid"
 
   check "run reaches the final state completed (within ${restart_timeout_s} s)" \
     test "$(wait_state_for "$restart_timeout_s" "$id" completed failed stopped)" = completed
+  kill "$att_pid" 2>/dev/null || true
+  wait "$att_pid" 2>/dev/null || true
   check "output grew after the restart: the retry reattached and forwarded the rest" \
     test "$(chunk_count "$id")" -gt "$at_restart"
   check "API: stored output equals the whole answer (no lost or repeated text)" \
@@ -419,16 +497,54 @@ scenario8() { # scenario8 <mode>
     test "$(grep . "$tmp/$name-uids" | sort -u | tr '\n' ' ')" = "$uid "
   check "workflow of the run is closed" workflow_closed "$id"
   attempt="$(execute_attempt "$id")"
-  if [ "$mode" = kill ]; then
-    check "executeInSandbox ended on a retry (attempt $attempt >= 2)" test "${attempt:-0}" -ge 2
+  check "executeInSandbox ended on a retry (attempt $attempt >= 2)" test "${attempt:-0}" -ge 2
+
+  retry_ms="$(retry_start_ms "$tmp/$name-attempts" || true)"
+  if [ -n "$retry_ms" ] && [ -n "$t0" ]; then
+    delay_ms_seen=$((retry_ms - t0))
+    echo "info  $mode: attempt $attempt; the retry started ${delay_ms_seen} ms after the restart" \
+      | tee -a "$tmp/summary"
+    late="$(chunks_after "$name-fol" "$retry_ms")"
+    check "live text after the retry started: cli follow got $late chunks after it" test "$late" -gt 0
+    if [ "$mode" != kill ]; then
+      check "retry started after the grace period and within ${retry_bound_s} s of the SIGTERM ($delay_ms_seen ms)" \
+        test "$delay_ms_seen" -ge $(( (grace_s - 1) * 1000 )) -a "$delay_ms_seen" -le $((retry_bound_s * 1000))
+    fi
   else
-    echo "info  executeInSandbox ended on attempt $attempt"
+    bad "start time of the retry or of the restart not seen (retry '${retry_ms:-}', restart '${t0:-}')"
   fi
   check "agent-runtime Deployment is ready again" worker_ready
   mock_reset
 }
 
 for mode in $modes; do scenario8 "$mode"; done
+
+# --- a stop leaves no sandbox pod (T153: the activity keeps the pod, the workflow deletes it) ---
+echo "== Stop a streaming run: no run-<id> pod after the final state"
+mock_reset
+mock_reply "$answer" "$parts" "$delay_ms"
+cli_cap stop-run --output json run "e2e us4 stop" &
+stop_run_pid=$!
+pids+=("$stop_run_pid")
+if wait_file_line "$tmp/stop-run.ts" '"type":"chunk"'; then
+  sid="$(live_out stop-run | jq -r 'select(.type == "run") | .id' | head -n 1)"
+  echo "$sid" >>"$tmp/run-ids"
+  ok "cli run of run $sid streams a chunk"
+  check "sandbox pod run-$sid exists before the stop" test -n "$(sandbox_uid "$sid")"
+  cli_cap stop-stop --output json stop "$sid"
+  check "cli stop exits 2 and prints state stopped" \
+    test "$(rc_of stop-stop)" = 2 -a "$(jq -r .state "$tmp/stop-stop.out" 2>/dev/null)" = stopped
+  check "run reaches the final state stopped" \
+    test "$(wait_state_for "$timeout_s" "$sid" completed failed stopped)" = stopped
+  wait "$stop_run_pid" 2>/dev/null || true
+  check "the running cli run exits 2" test "$(rc_of stop-run)" = 2
+  check "workflow of the stopped run is closed" workflow_closed "$sid"
+  check "no sandbox pod run-$sid after the final state stopped" pod_gone "$sid"
+else
+  bad "cli run of the stop run printed no chunk (stderr: $(cat "$tmp/stop-run.err" 2>/dev/null))"
+  kill "$stop_run_pid" 2>/dev/null || true
+fi
+mock_reset
 
 # --- every run of this script left no sandbox pod (SC-008, constitution VI) ---------------
 echo "== Sandbox pods after the runs"
@@ -442,5 +558,6 @@ check "no run-<id> sandbox pod remains for any run created by this script" test 
 check "agent-runtime Deployment is ready at the end" worker_ready
 
 echo
+cat "$tmp/summary" 2>/dev/null || true
 echo "Result: $passed passed, $failed failed."
 [ "$failed" = 0 ]
