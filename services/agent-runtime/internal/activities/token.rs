@@ -26,7 +26,9 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use kube::api::{DeleteParams, PostParams};
 use kube::{Api, Client};
 
+use super::metrics::ActivityMetrics;
 use super::{IssuedToken, broker_client};
+use telemetry::RedactingMeter;
 
 /// Required: base URL of the credential-broker token API, e.g. `http://credential-broker:8080`.
 pub const ENV_BROKER_URL: &str = "AGENT_RUNTIME_BROKER_URL";
@@ -338,15 +340,34 @@ pub struct TokenService {
     secrets: Api<Secret>,
     namespace: String,
     prefix: String,
+    metrics: ActivityMetrics,
 }
 
 impl TokenService {
     pub fn new(config: &TokenConfig, kube: Client) -> Result<Self, reqwest::Error> {
+        Self::with_metrics(config, kube, ActivityMetrics::global())
+    }
+
+    /// Like [`new`](Self::new), with the meter that receives the activity metrics (tests).
+    pub fn with_meter(
+        config: &TokenConfig,
+        kube: Client,
+        meter: &RedactingMeter,
+    ) -> Result<Self, reqwest::Error> {
+        Self::with_metrics(config, kube, ActivityMetrics::new(meter))
+    }
+
+    fn with_metrics(
+        config: &TokenConfig,
+        kube: Client,
+        metrics: ActivityMetrics,
+    ) -> Result<Self, reqwest::Error> {
         Ok(Self {
             broker: BrokerClient::new(&config.broker_url)?,
             secrets: Api::namespaced(kube, &config.sandbox_namespace),
             namespace: config.sandbox_namespace.clone(),
             prefix: config.secret_prefix.clone(),
+            metrics,
         })
     }
 
@@ -394,6 +415,12 @@ impl TokenService {
 
     /// `issueRunToken`: mint a token, store it in the per-run Secret, return the Secret name.
     pub async fn issue(&self, run_id: &str) -> Result<IssuedToken, TokenError> {
+        self.metrics
+            .observe(super::ISSUE_RUN_TOKEN, self.issue_inner(run_id))
+            .await
+    }
+
+    async fn issue_inner(&self, run_id: &str) -> Result<IssuedToken, TokenError> {
         self.check_run_id(run_id)?;
         let name = self.secret_name(run_id);
         let token = self.broker.issue(run_id).await?;
@@ -421,6 +448,12 @@ impl TokenService {
 
     /// `revokeRunToken`: revoke at the broker, then delete the Secret. Both are idempotent.
     pub async fn revoke(&self, run_id: &str) -> Result<(), TokenError> {
+        self.metrics
+            .observe(super::REVOKE_RUN_TOKEN, self.revoke_inner(run_id))
+            .await
+    }
+
+    async fn revoke_inner(&self, run_id: &str) -> Result<(), TokenError> {
         self.check_run_id(run_id)?;
         let name = self.secret_name(run_id);
         // Always try both steps; the broker result decides first.

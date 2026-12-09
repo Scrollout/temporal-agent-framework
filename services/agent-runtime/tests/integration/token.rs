@@ -164,6 +164,14 @@ fn init_logs() -> LogBuf {
 }
 
 async fn fixture_with(prefix: &str, broker_url: Option<String>) -> Fixture {
+    fixture_metered(prefix, broker_url, None).await
+}
+
+async fn fixture_metered(
+    prefix: &str,
+    broker_url: Option<String>,
+    meter: Option<&telemetry::RedactingMeter>,
+) -> Fixture {
     init_logs();
     let broker = Arc::new(Mutex::new(Broker::default()));
     let kube = Arc::new(Mutex::new(Kube::default()));
@@ -194,7 +202,10 @@ async fn fixture_with(prefix: &str, broker_url: Option<String>) -> Fixture {
         secret_prefix: prefix.to_owned(),
     };
     Fixture {
-        service: TokenService::new(&config, client).unwrap(),
+        service: match meter {
+            Some(meter) => TokenService::with_meter(&config, client, meter).unwrap(),
+            None => TokenService::new(&config, client).unwrap(),
+        },
         broker,
         kube,
     }
@@ -497,4 +508,87 @@ fn config_reads_all_values_and_validates() {
     };
     let e = TokenConfig::from_lookup(bad).expect_err("invalid");
     assert_eq!(e.invalid.len(), 2);
+}
+
+/// T099 (FR-016, constitution VII): each token activity is counted and timed by activity and
+/// outcome. Attributes are bounded: no run id, token or error text.
+#[tokio::test]
+async fn token_activities_emit_execution_and_duration_metrics() {
+    use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+    use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
+
+    let exporter = InMemoryMetricExporter::default();
+    let provider = SdkMeterProvider::builder()
+        .with_reader(PeriodicReader::builder(exporter.clone()).build())
+        .build();
+    let meter = telemetry::RedactingMeter::new(opentelemetry::metrics::MeterProvider::meter(
+        &provider,
+        "agent-runtime",
+    ));
+    let f = fixture_metered("", None, Some(&meter)).await;
+
+    f.service.issue(RUN_ID).await.expect("issue ok");
+    f.service.revoke(RUN_ID).await.expect("revoke ok");
+    f.broker.lock().unwrap().issue_status = Some(503);
+    f.service.issue(RUN_ID).await.expect_err("retryable");
+    f.broker.lock().unwrap().issue_status = Some(400);
+    f.service.issue(RUN_ID).await.expect_err("fatal");
+    f.service.issue("Not Valid").await.expect_err("fatal");
+
+    provider.force_flush().unwrap();
+    let finished = exporter.get_finished_metrics().unwrap();
+    let last = finished.last().expect("exported metrics");
+    let mut counts: Vec<(String, String, u64)> = Vec::new();
+    let mut timed: Vec<(String, String, u64)> = Vec::new();
+    let pair = |attrs: Vec<&opentelemetry::KeyValue>| {
+        assert_eq!(attrs.len(), 2, "bounded attributes: {attrs:?}");
+        let get = |k: &str| {
+            attrs
+                .iter()
+                .find(|kv| kv.key.as_str() == k)
+                .unwrap_or_else(|| panic!("attribute {k}"))
+                .value
+                .to_string()
+        };
+        (get("activity"), get("outcome"))
+    };
+    for sm in last.scope_metrics() {
+        for m in sm.metrics() {
+            match (m.name(), m.data()) {
+                (
+                    "agent_runtime.activity.executions",
+                    AggregatedMetrics::U64(MetricData::Sum(s)),
+                ) => {
+                    for dp in s.data_points() {
+                        let (a, o) = pair(dp.attributes().collect());
+                        counts.push((a, o, dp.value()));
+                    }
+                }
+                (
+                    "agent_runtime.activity.duration",
+                    AggregatedMetrics::F64(MetricData::Histogram(h)),
+                ) => {
+                    for dp in h.data_points() {
+                        let (a, o) = pair(dp.attributes().collect());
+                        assert!(dp.sum() >= 0.0);
+                        timed.push((a, o, dp.count()));
+                    }
+                }
+                (other, _) => panic!("unexpected metric {other}"),
+            }
+        }
+    }
+    counts.sort();
+    timed.sort();
+    let expected = vec![
+        ("issueRunToken".to_owned(), "fatal_error".to_owned(), 2),
+        ("issueRunToken".to_owned(), "ok".to_owned(), 1),
+        ("issueRunToken".to_owned(), "retryable_error".to_owned(), 1),
+        ("revokeRunToken".to_owned(), "ok".to_owned(), 1),
+    ];
+    assert_eq!(counts, expected);
+    assert_eq!(timed, expected);
+    let dump = format!("{finished:?}");
+    assert!(!dump.contains(RUN_ID), "metrics carry the run id");
+    assert!(!dump.contains(&token_n(1)), "metrics carry a token");
 }

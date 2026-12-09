@@ -45,9 +45,22 @@ pub struct BrokerConfig {
 ///
 /// Every other method and path is the model proxy (fallback).
 pub fn app(config: BrokerConfig, pool: sqlx::PgPool) -> Router {
+    app_with_meter(config, pool, telemetry::meter(METER_NAME))
+}
+
+/// Meter name of the broker's metrics (T099). Metric names are in `proxy`.
+const METER_NAME: &str = "credential-broker";
+
+/// Like [`app`], with the meter that receives the proxy metrics. Tests pass a meter backed by an
+/// in-memory exporter.
+pub fn app_with_meter(
+    config: BrokerConfig,
+    pool: sqlx::PgPool,
+    meter: telemetry::RedactingMeter,
+) -> Router {
     let proxy = Router::new()
         .fallback(proxy::handle)
-        .with_state(proxy::ProxyState::new(config.clone(), pool.clone()));
+        .with_state(proxy::ProxyState::new(config.clone(), pool.clone(), &meter));
     let state = tokens::TokenState {
         pool,
         token_ttl: config.token_ttl,

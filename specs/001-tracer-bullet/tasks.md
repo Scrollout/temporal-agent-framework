@@ -266,3 +266,7 @@ T056, T057               # UI and its container, while T050–T055 proceed
 
 - [X] T093 Write a multi-stage `Containerfile` (build with the pinned Rust toolchain; run as non-root on a minimal base) in `services/control-api/Containerfile`, `services/agent-runtime/Containerfile`, and `services/credential-broker/Containerfile`; the CI image job in `.github/workflows/ci.yml` builds these files and fails on each push to `main` without them per T008, plan: Project Structure (partial)
 - [X] T094 Add the runner image (`services/agent-runtime/runner/Containerfile`, T035) and the UI image (`apps/ui/Containerfile`, T057) to the image matrix in `.github/workflows/ci.yml`, so CI builds each image once and tags it by digest for promotion per T008, SC-007 (partial)
+
+## Phase 10: Convergence
+
+- [X] T099 Emit at least one metric from each deployed service (`services/credential-broker`, `services/agent-runtime`) through `telemetry::meter`; done when a test with an in-memory exporter sees each metric per FR-016 and Constitution VII (missing)

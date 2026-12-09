@@ -13,6 +13,7 @@ name = "worker"
 path = "cmd/worker/main.rs"
 
 [dependencies]
+opentelemetry = { version = "=0.33.1", default-features = false, features = ["metrics"] }
 telemetry = { git = "https://github.com/Scrollout/temporal-agent-framework.git", tag = "telemetry-v0.2.0" }
 temporalio-client = "1.4.0"
 temporalio-common = "1.4.0"
@@ -41,6 +42,7 @@ prettyplease = "0.2"
 syn = { version = "2", features = ["full"] }
 
 [dev-dependencies]
+opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["metrics", "testing"] }
 base64 = "0.22"
 temporalio-sdk = { version = "1.4.0", features = ["testing"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }

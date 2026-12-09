@@ -299,6 +299,22 @@ impl Env {
         request_limit: u32,
         tweak: impl FnOnce(&mut BrokerConfig),
     ) -> Self {
+        Self::start_metered(
+            kind,
+            request_limit,
+            tweak,
+            telemetry::meter("credential-broker"),
+        )
+        .await
+    }
+
+    /// Like `start_with`; the proxy metrics go to `meter`.
+    async fn start_metered(
+        kind: CredentialKind,
+        request_limit: u32,
+        tweak: impl FnOnce(&mut BrokerConfig),
+        meter: telemetry::RedactingMeter,
+    ) -> Self {
         let db = TestDb::create().await;
         let upstream = UpstreamState::default();
         let upstream_url = serve(
@@ -317,7 +333,12 @@ impl Env {
         };
         tweak(&mut config);
         let pool = db.runtime_pool().await;
-        let broker = serve(credential_broker::app(config, pool.clone())).await;
+        let broker = serve(credential_broker::app_with_meter(
+            config,
+            pool.clone(),
+            meter,
+        ))
+        .await;
         Self {
             db,
             broker,
@@ -1104,5 +1125,141 @@ async fn client_body_abort_is_recorded_as_client_error() {
     // The upstream may have seen a partial request; its handler only returns after a complete
     // body, so it never records a complete one.
     assert_eq!(env.seen().len(), 0, "upstream got a complete request");
+    env.finish().await;
+}
+
+/// In-memory metric pipeline: a meter for the broker and a way to read what it recorded.
+struct Metrics {
+    provider: opentelemetry_sdk::metrics::SdkMeterProvider,
+    exporter: opentelemetry_sdk::metrics::InMemoryMetricExporter,
+}
+
+impl Metrics {
+    fn new() -> Self {
+        let exporter = opentelemetry_sdk::metrics::InMemoryMetricExporter::default();
+        let provider = opentelemetry_sdk::metrics::SdkMeterProvider::builder()
+            .with_reader(
+                opentelemetry_sdk::metrics::PeriodicReader::builder(exporter.clone()).build(),
+            )
+            .build();
+        Self { provider, exporter }
+    }
+
+    fn meter(&self) -> telemetry::RedactingMeter {
+        telemetry::RedactingMeter::new(opentelemetry::metrics::MeterProvider::meter(
+            &self.provider,
+            "credential-broker",
+        ))
+    }
+
+    /// Counter data points `(outcome, value)` of the metric `name`, sorted, and the attribute
+    /// keys seen on every point.
+    fn counter(&self, name: &str) -> Vec<(String, u64)> {
+        use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+        self.provider.force_flush().expect("flush");
+        let mut out = Vec::new();
+        let finished = self.exporter.get_finished_metrics().expect("metrics");
+        let Some(last) = finished.last() else {
+            return out;
+        };
+        for sm in last.scope_metrics() {
+            for m in sm.metrics().filter(|m| m.name() == name) {
+                let AggregatedMetrics::U64(MetricData::Sum(sum)) = m.data() else {
+                    panic!("{name} is not a u64 sum");
+                };
+                for dp in sum.data_points() {
+                    let attrs: Vec<_> = dp.attributes().collect();
+                    assert_eq!(attrs.len(), 1, "{name}: attributes are bounded: {attrs:?}");
+                    assert_eq!(attrs[0].key.as_str(), "outcome");
+                    out.push((attrs[0].value.to_string(), dp.value()));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// Histogram data points `(outcome, count, sum)` of the metric `name`, sorted.
+    fn histogram(&self, name: &str) -> Vec<(String, u64, f64)> {
+        use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+        self.provider.force_flush().expect("flush");
+        let mut out = Vec::new();
+        let finished = self.exporter.get_finished_metrics().expect("metrics");
+        let Some(last) = finished.last() else {
+            return out;
+        };
+        for sm in last.scope_metrics() {
+            for m in sm.metrics().filter(|m| m.name() == name) {
+                let AggregatedMetrics::F64(MetricData::Histogram(h)) = m.data() else {
+                    panic!("{name} is not an f64 histogram");
+                };
+                for dp in h.data_points() {
+                    let attrs: Vec<_> = dp.attributes().collect();
+                    assert_eq!(attrs.len(), 1, "{name}: attributes are bounded: {attrs:?}");
+                    assert_eq!(attrs[0].key.as_str(), "outcome");
+                    out.push((attrs[0].value.to_string(), dp.count(), dp.sum()));
+                }
+            }
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+}
+
+/// T099 (FR-016, constitution VII): the proxy counts every request by its audit outcome and times
+/// the upstream call. Attributes carry the outcome only: no run id, token or path.
+#[tokio::test]
+async fn proxy_emits_request_and_upstream_duration_metrics() {
+    let metrics = Metrics::new();
+    let env = Env::start_metered(CredentialKind::ApiKey, 2, |_| {}, metrics.meter()).await;
+    let (token, _) = env.issue("run-metrics").await;
+    assert_eq!(env.proxy("/v1/messages", Some(&token)).await.status(), 200);
+    assert_eq!(env.proxy("/v1/fail", Some(&token)).await.status(), 503);
+    assert_eq!(env.proxy("/v1/messages", Some(&token)).await.status(), 401); // over the limit
+    assert_eq!(env.proxy("/v1/messages", None).await.status(), 401);
+    assert_eq!(
+        metrics.counter("credential_broker.requests"),
+        vec![
+            ("forwarded".to_string(), 1),
+            ("rejected_limit".to_string(), 1),
+            ("rejected_token".to_string(), 1),
+            ("upstream_error".to_string(), 1),
+        ]
+    );
+    // Only requests that reached the upstream are timed.
+    let timed = metrics.histogram("credential_broker.upstream.duration");
+    let shape: Vec<_> = timed.iter().map(|(o, c, _)| (o.as_str(), *c)).collect();
+    assert_eq!(shape, [("forwarded", 1), ("upstream_error", 1)]);
+    assert!(timed.iter().all(|(_, _, sum)| *sum >= 0.0));
+    // No identifier leaks into the export.
+    let dump = format!(
+        "{:?}",
+        metrics.exporter.get_finished_metrics().expect("metrics")
+    );
+    for secret in ["run-metrics", token.as_str(), env.credential.as_str()] {
+        assert!(!dump.contains(secret), "metrics carry {secret}");
+    }
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn unreachable_upstream_is_counted_as_upstream_error() {
+    let metrics = Metrics::new();
+    let env = Env::start_metered(
+        CredentialKind::ApiKey,
+        100,
+        |c| c.upstream_base_url = closed_port_url(),
+        metrics.meter(),
+    )
+    .await;
+    let (token, _) = env.issue("run-metrics-502").await;
+    assert_eq!(env.proxy("/v1/messages", Some(&token)).await.status(), 502);
+    assert_eq!(
+        metrics.counter("credential_broker.requests"),
+        vec![("upstream_error".to_string(), 1)]
+    );
+    let timed = metrics.histogram("credential_broker.upstream.duration");
+    assert_eq!(timed.len(), 1);
+    assert_eq!((timed[0].0.as_str(), timed[0].1), ("upstream_error", 1));
     env.finish().await;
 }

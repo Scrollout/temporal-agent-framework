@@ -42,7 +42,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::extract::{Request, State};
@@ -52,6 +52,7 @@ use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
 use reqwest::Url;
 use sqlx::PgPool;
+use telemetry::{Counter, Histogram, RedactingMeter};
 
 use crate::tokens::hash_token;
 use crate::{BrokerConfig, CredentialKind};
@@ -82,16 +83,56 @@ const HOP_BY_HOP: [&str; 9] = [
     "upgrade",
 ];
 
+/// Metric names (T099). One data point per audit outcome; the attribute set is bounded
+/// (`outcome` is one of five fixed values). No run id, token or path in attributes.
+pub(crate) const METRIC_REQUESTS: &str = "credential_broker.requests";
+pub(crate) const METRIC_UPSTREAM_DURATION: &str = "credential_broker.upstream.duration";
+
+/// Instruments of the proxy. Cheap to clone.
+#[derive(Clone)]
+pub(crate) struct ProxyMetrics {
+    requests: Counter,
+    upstream_duration: Histogram,
+}
+
+impl ProxyMetrics {
+    pub(crate) fn new(meter: &RedactingMeter) -> Self {
+        Self {
+            requests: meter.counter(METRIC_REQUESTS),
+            upstream_duration: meter.histogram(METRIC_UPSTREAM_DURATION),
+        }
+    }
+
+    /// Counts one proxied request by its audit `outcome`.
+    fn request(&self, outcome: &'static str) {
+        self.requests.add(1, &[telemetry_kv("outcome", outcome)]);
+    }
+
+    /// Records the time from sending the upstream request to its answer (headers or error), in
+    /// seconds.
+    fn upstream(&self, outcome: &'static str, started: Instant) {
+        self.upstream_duration.record(
+            started.elapsed().as_secs_f64(),
+            &[telemetry_kv("outcome", outcome)],
+        );
+    }
+}
+
+fn telemetry_kv(key: &'static str, value: &'static str) -> opentelemetry::KeyValue {
+    opentelemetry::KeyValue::new(key, value)
+}
+
 /// State of the proxy fallback.
 #[derive(Clone)]
 pub(crate) struct ProxyState {
     pool: PgPool,
     client: reqwest::Client,
     config: BrokerConfig,
+    metrics: ProxyMetrics,
 }
 
 impl ProxyState {
-    pub(crate) fn new(config: BrokerConfig, pool: PgPool) -> Self {
+    pub(crate) fn new(config: BrokerConfig, pool: PgPool, meter: &RedactingMeter) -> Self {
         // No proxy from the environment, no redirects. Static options: building cannot fail.
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -104,6 +145,7 @@ impl ProxyState {
             pool,
             client,
             config,
+            metrics: ProxyMetrics::new(meter),
         }
     }
 }
@@ -194,11 +236,13 @@ pub(crate) async fn handle(State(state): State<ProxyState>, req: Request) -> Res
         Check::Ok { run_id } => run_id,
         Check::RejectedLimit { run_id } => {
             tracing::info!(%run_id, outcome = "rejected_limit", "proxy request rejected");
+            state.metrics.request("rejected_limit");
             record(&state.pool, &run_id, None, "rejected_limit").await;
             return json_response(StatusCode::UNAUTHORIZED, REJECTED_BODY);
         }
         Check::RejectedToken => {
             tracing::info!(outcome = "rejected_token", "proxy request rejected");
+            state.metrics.request("rejected_token");
             record(&state.pool, UNKNOWN_RUN_ID, None, "rejected_token").await;
             return json_response(StatusCode::UNAUTHORIZED, REJECTED_BODY);
         }
@@ -215,6 +259,7 @@ pub(crate) async fn handle(State(state): State<ProxyState>, req: Request) -> Res
         state.config.credential_kind,
     ) else {
         tracing::error!(%run_id, "the configured credential is not a valid header value");
+        state.metrics.request("upstream_error");
         record(&state.pool, &run_id, None, "upstream_error").await;
         return json_response(StatusCode::BAD_GATEWAY, BAD_GATEWAY_BODY);
     };
@@ -235,17 +280,22 @@ pub(crate) async fn handle(State(state): State<ProxyState>, req: Request) -> Res
     }
 
     // 3. Send. The response streams back; the record is written once the status is known.
+    let started = Instant::now();
     let upstream = match request.send().await {
         Ok(upstream) => upstream,
         Err(_) => {
             return match classify_failure(body_failed.load(Ordering::SeqCst), false) {
                 Failure::ClientBody => {
                     tracing::warn!(%run_id, outcome = "client_error", "reading the request body failed");
+                    state.metrics.request("client_error");
+                    state.metrics.upstream("client_error", started);
                     record(&state.pool, &run_id, None, "client_error").await;
                     json_response(StatusCode::BAD_REQUEST, BAD_REQUEST_BODY)
                 }
                 _ => {
                     tracing::warn!(%run_id, outcome = "upstream_error", "upstream request failed");
+                    state.metrics.request("upstream_error");
+                    state.metrics.upstream("upstream_error", started);
                     record(&state.pool, &run_id, None, "upstream_error").await;
                     json_response(StatusCode::BAD_GATEWAY, BAD_GATEWAY_BODY)
                 }
@@ -258,6 +308,8 @@ pub(crate) async fn handle(State(state): State<ProxyState>, req: Request) -> Res
     } else {
         "forwarded"
     };
+    state.metrics.request(outcome);
+    state.metrics.upstream(outcome, started);
     tracing::info!(%run_id, outcome, upstream_status = status.as_u16(), "proxy request done");
     record(&state.pool, &run_id, Some(status.as_u16()), outcome).await;
 

@@ -20,6 +20,8 @@ dependencies = [
  "k8s-openapi",
  "kube",
  "openapiv3",
+ "opentelemetry",
+ "opentelemetry_sdk",
  "percent-encoding",
  "prettyplease 0.2.37",
  "progenitor",
@@ -1959,6 +1961,7 @@ dependencies = [
  "portable-atomic",
  "rand 0.9.5",
  "thiserror",
+ "tokio",
 ]
 
 [[package]]
