@@ -3,7 +3,7 @@
 //
 // The tests drive a deployed stack (UI, control-api, agent-runtime, Temporal, mock model). They do
 // not start it. Set the addresses in the environment:
-// - E2E_UI_URL: the UI, e.g. http://127.0.0.1:8080
+// - E2E_UI_URL: the UI, e.g. http://localhost:8081
 // - E2E_MOCK_MODEL_URL: the mock model control API (tools/e2e/mock-model), e.g.
 //   http://127.0.0.1:8089
 // If a variable is missing: the run fails with a message. A silent skip would hide a gap in CI.
