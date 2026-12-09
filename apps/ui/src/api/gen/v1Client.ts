@@ -5,7 +5,7 @@ import {
 } from "./api/runsClient/runsClientContext.js";
 import {
   events,
-  type EventsOptions,
+  EventsOptions,
   get,
   type GetOptions,
   list,
@@ -43,6 +43,23 @@ export class RunsClient {
   async output(id: string, options?: OutputOptions) {
     return output(this.#context, id, options);
   }
+  /**
+   * Live stream of run events, as Server-Sent Events (`text/event-stream`).
+   * Events: - `chunk`: data `{seq, text}` and field `id: <seq>`. Chunks come in
+   * seq order. - `state`: data `{state, failureReason?}` and no `id` field. It
+   * comes once, when the run is final. Then the stream ends. Resume with
+   * `Last-Event-ID`: - The stream can end without a `state` event, e.g. a store
+   * error. Reconnect with `Last-Event-ID` set to the last chunk seq. - A whole
+   * number `n`: the stream starts with seq `n + 1`, with no duplicate and no
+   * gap. - An id at or above the last seq gives only later events. - An id that
+   * is not a whole number, or 0, replays from seq 1. Without the header, the
+   * stream also starts with seq 1. - Whitespace around the id is ignored. - The
+   * `state` event has no `id`, so the last chunk seq stays the resume point.
+   * 404 for an unknown run, so `EventSource` stops instead of reconnecting.
+   *
+   * @param {string} id
+   * @param {EventsOptions} [options]
+   */
   async events(id: string, options?: EventsOptions) {
     return events(this.#context, id, options);
   }

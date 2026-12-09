@@ -442,8 +442,8 @@ describe("run view reconnect", () => {
     const { nth } = setupRun(run(), undefined, { reconnectDelaysMs: [1] });
     (await nth(1)).fail(2);
     const second = await nth(2);
+    // Only `open` comes before the next failure, so only the `open` handler can restore the budget.
     second.emit("open", {});
-    second.chunk(1, "more");
     second.fail(2);
     const third = await nth(3);
     third.chunk(1, "more");

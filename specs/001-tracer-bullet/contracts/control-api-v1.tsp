@@ -105,10 +105,24 @@ interface Runs {
     @body problem: Problem;
   };
 
-  // FR-003: live stream, Server-Sent Events (text/event-stream).
-  // Events: "chunk" {seq, text}; "state" {state, failureReason?}.
-  // The stream starts after Last-Event-ID (= seq) if the client sends it, and ends after a
-  // final "state" event. 404 for an unknown run, so EventSource stops instead of reconnecting.
+  // FR-003, FR-007, US4-2: live stream. Resume rules: T078, tests/contract/events_reconnect.rs.
+  /**
+   * Live stream of run events, as Server-Sent Events (`text/event-stream`).
+   *
+   * Events:
+   * - `chunk`: data `{seq, text}` and field `id: <seq>`. Chunks come in seq order.
+   * - `state`: data `{state, failureReason?}` and no `id` field. It comes once, when the run is final. Then the stream ends.
+   *
+   * Resume with `Last-Event-ID`:
+   * - The stream can end without a `state` event, e.g. a store error. Reconnect with `Last-Event-ID` set to the last chunk seq.
+   * - A whole number `n`: the stream starts with seq `n + 1`, with no duplicate and no gap.
+   * - An id at or above the last seq gives only later events.
+   * - An id that is not a whole number, or 0, replays from seq 1. Without the header, the stream also starts with seq 1.
+   * - Whitespace around the id is ignored.
+   * - The `state` event has no `id`, so the last chunk seq stays the resume point.
+   *
+   * 404 for an unknown run, so `EventSource` stops instead of reconnecting.
+   */
   @summary("Stream run events (Server-Sent Events)")
   @get @route("/{id}/events") events(
     @path id: string,

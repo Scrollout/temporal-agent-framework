@@ -18,6 +18,7 @@
 //!   A whole number above the seq range (`int32`, also above `int64`) counts as "after all";
 //! - an id that is not a whole number (empty, text, negative, decimal, hex): full replay from
 //!   seq 1. Replay repeats text but loses none; a client never gets such an id from the server;
+//! - the id `0` is a whole number below the first seq: full replay from seq 1;
 //! - whitespace around the id is ignored (HTTP drops it);
 //! - the `state` event has no `id`: the client keeps the last chunk seq as its resume point;
 //! - a dropped connection releases its `LISTEN` database connection.
@@ -536,13 +537,25 @@ async fn an_id_at_or_above_the_last_seq_of_a_final_run_gives_only_the_state() {
 async fn an_id_that_is_not_a_whole_number_replays_from_the_start() {
     let env = Env::start().await;
     let id = env.fixture_run("completed", &["one", "two"]).await;
-    for last in ["", "abc", "-1", "0", "1.5", "0x1", "1 2"] {
+    for last in ["", "abc", "-1", "1.5", "0x1", "1 2"] {
         let mut events = env.events(&id, Some(last)).await;
         events.expect_chunk(1, "one").await;
         events.expect_chunk(2, "two").await;
         events.expect_state("completed").await;
         events.expect_end().await;
     }
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn an_id_of_zero_replays_from_the_start() {
+    let env = Env::start().await;
+    let id = env.fixture_run("completed", &["one", "two"]).await;
+    let mut events = env.events(&id, Some("0")).await;
+    events.expect_chunk(1, "one").await;
+    events.expect_chunk(2, "two").await;
+    events.expect_state("completed").await;
+    events.expect_end().await;
     env.finish().await;
 }
 
