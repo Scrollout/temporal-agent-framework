@@ -61,6 +61,7 @@ Project knowledge lives in the OKF bundle `knowledge/`. Its scope: the `descript
 
 - If you write, update, migrate, or verify knowledge: use the `okf-generate` skill and follow all its rules.
 - If you answer from the bundle: use the `okf-consume` skill.
+- Done = `task knowledge` passes. CI runs it; warnings fail.
 - Do not edit `.claude/skills/okf-*`. To update them: re-copy from `open-knowledge-format/open-knowledge-format`. Pinned commit: `527e81a`.
 - Do not use `GoogleCloudPlatform/open-knowledge-format`; it is deprecated.
 

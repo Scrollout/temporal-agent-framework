@@ -42,9 +42,14 @@ tasks:
     desc: Lint project shell scripts (not the vendored .specify/)
     cmd: shellcheck tools/*.sh tools/checks/*.sh deploy/environments/*/*.sh
 
+  knowledge:
+    desc: Validate the OKF knowledge bundle in knowledge/ (warnings fail). Needs PyYAML (tools/knowledge-requirements.txt)
+    cmd: python3 .claude/skills/okf-generate/scripts/validate.py --strict knowledge
+
   checks:
     desc: All repository-level checks
     cmds:
       - task: contracts
+      - task: knowledge
       - task: no-sql-in-code
       - task: shellcheck
