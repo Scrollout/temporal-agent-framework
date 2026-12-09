@@ -59,7 +59,7 @@ environment (8 CPU, ~15 GiB).
 | IV. Isolation by default | One Kata pod per run; default-deny network, non-root, read-only root, no service account token; least-privilege database roles with RLS and CLS | Pass | Pass (dev risk: R6) |
 | V. Real-time control | API first (TypeSpec); UI and CLI from generated clients; stop is a durable signal | Pass | Pass |
 | VI. Efficiency by budget | Eval harness and budgets per `service.yaml`; CI regression gate; pod deleted when run ends | Pass | Pass |
-| VII. Test-first, observable | Tests before code in tasks; mock model by default; OpenTelemetry with run ID correlation; no secrets in telemetry | Pass | Pass |
+| VII. Test-first, observable | Tests before code in tasks; mock model by default; OpenTelemetry with run ID correlation; no secrets in telemetry; the sandbox runner exports nothing itself (no egress, FR-011): agent-runtime emits its JSON-line events as logs, metrics, and spans of the run (FR-016) | Pass | Pass |
 | VIII. Externalized config | All values from environment; no host names, names, or limits in code; queries in `.sql` files loaded with `query_file!`, bind parameters only, CI check for SQL in Rust code; one image per environment; Kustomize overlays emit env vars only | Pass | Pass |
 | IX. Vertical slices | Three services with own databases and published contracts; no shared private code; `libs/` technical only; each Rust component is its own Cargo project; each Rust service uses `libs/telemetry` by version tag, so a slice moves without code changes; the clients (UI, CLI) emit no telemetry (FR-016) | Pass | Pass (see Complexity Tracking) |
 | Constraints | Temporal, Claude, Kata; dev/test/prod; subscription token rejected in test and prod | Pass | Pass (dev risk: R4) |

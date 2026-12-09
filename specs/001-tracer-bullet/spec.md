@@ -164,6 +164,9 @@ and is not lost.
   configuration.
 - **FR-016**: Each framework service and the sandbox runner MUST emit structured logs, metrics,
   and traces that correlate to the run, without secrets.
+  The sandbox runner meets this through agent-runtime: agent-runtime reads the runner's JSON-line
+  events and emits them as logs, metrics, and spans of the run.
+  The runner exports no telemetry itself, because the sandbox denies network egress (FR-011).
   This requirement does not apply to the clients (the UI and the CLI).
 - **FR-017**: The tracer bullet serves a single user without login. The UI and the interface
   MUST be reachable only from the developer machine in dev and from the internal network in test
