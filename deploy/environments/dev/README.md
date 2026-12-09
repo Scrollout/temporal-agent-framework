@@ -134,7 +134,7 @@ Dev and test only. Prod never gets the mock model (it records credentials).
 3. Apply the dev overlays (`services/*/deploy/overlays/dev`, `apps/ui/deploy/overlays/dev`), with the placeholder
    image pins replaced by the local images, and apply `tools/e2e/mock-model/deploy` (dev and test only).
    Set `AGENT_RUNTIME_SANDBOX_IMAGE` to a digest reference. Tag the runner image `repo@sha256:<digest>` with `k3s ctr images tag`.
-4. Run `tools/e2e/us1_start_stream.sh --context <ctx>`. Reference result (2026-12-09, commit `aca09f4`): 37 passed, 0 failed, exit 0 (3 min).
+4. Run `tools/e2e/us1_start_stream.sh --context <ctx>`. Reference result (2026-12-09, commit `b1999cc`): 37 passed, 0 failed, exit 0 (3 min 13 s).
    The script also runs the cluster credential probe (`services/credential-broker/tests/security/credential_probe.rs`).
    The probe test sets a random canary as the broker credential, sets `AGENT_RUNTIME_PROBE_EGRESS_URL` on the agent-runtime
    Deployment (sandbox pods then start in runner probe mode), runs one probe run, and restores both. It needs the OpenTelemetry
@@ -142,23 +142,23 @@ Dev and test only. Prod never gets the mock model (it records credentials).
    Run `tools/e2e/us2_stop.sh --context <ctx>` for stop (US2): scenario 4 and stop of a streaming run.
    The CLI stops the streaming run; a `cli follow` of the run exits 2. `curl` checks the HTTP details.
    The script builds `apps/cli` with `cargo` (or set `E2E_CLI_BIN`).
-   Reference result (2026-12-09, commit `aca09f4`): 38 passed, 0 failed, exit 0 (46 s).
+   Reference result (2026-12-09, commit `b1999cc`): 38 passed, 0 failed, exit 0 (46 s).
    Run `tools/e2e/us3_cli.sh --context <ctx>` for the CLI (US3): scenario 5 and the CLI commands `run`, `list`, `follow`,
    `stop`, `get` with their exit codes. The script builds `apps/cli` with `cargo` (or set `E2E_CLI_BIN`).
-   Reference result (2026-12-09, commit `aca09f4`): 84 passed, 0 failed, exit 0 (59 s).
-   The three scripts ran in sequence on the same stack, with images built from commit `aca09f4`.
+   Reference result (2026-12-09, commit `b1999cc`): 84 passed, 0 failed, exit 0 (59 s).
+   The three scripts ran in sequence on the same stack, with images and the CLI built from a clean checkout of commit `b1999cc`.
    Each script stops its port-forwards (T129). Check after each script:
    `ps -eo comm,args | awk '$1=="kubectl"' | grep -c port-forward` → `0`.
-   Reference result (2026-12-09, commit `aca09f4`): 0 after each of the three scripts.
+   Reference result (2026-12-09, commit `b1999cc`): 0 after each of the three scripts.
 5. Run the UI browser test against the dev stack. Port-forward `svc/ui` to `8081`, `svc/control-api` to `8080`, and
    `svc/mock-model` to `8089` (the UI config and the CORS setting of the dev overlays use these ports), then run in `apps/ui`:
    `E2E_UI_URL=http://localhost:8081 E2E_MOCK_MODEL_URL=http://127.0.0.1:8089 npx playwright test`.
-   Reference result (2026-12-09, commit `aca09f4`): `start_stream.spec.ts` and `stop.spec.ts` 2 tests passed in the full run below (12.4 s, 13.3 s).
+   Reference result (2026-12-09, commit `b1999cc`): `start_stream.spec.ts` and `stop.spec.ts` 2 tests passed in the full run below (17.6 s, 14.4 s).
    `cross_client.spec.ts` (scenarios 6 and 7) also needs the CLI: build `apps/cli` (`cargo build`), then add
    `E2E_CLI="<repo>/apps/cli/target/debug/cli --api-url http://127.0.0.1:8080"`.
-   Reference result (2026-12-09, commit `aca09f4`): 5 tests in 3 spec files, 5 passed, 0 failed (55 s), exit 0.
-   `cross_client.spec.ts` 3 passed (scenario 6 CLI → UI, scenario 6 UI → CLI, scenario 7), `start_stream.spec.ts` 1, `stop.spec.ts` 1.
-   After the run, stop the three port-forwards. The port-forward check gives `0` (2026-12-09, commit `aca09f4`).
+   Reference result (2026-12-09, commit `b1999cc`): 5 tests in 3 spec files, 5 passed, 0 failed (1.1 min), exit 0.
+   `cross_client.spec.ts` 3 passed (scenario 6 CLI → UI 11.2 s, scenario 6 UI → CLI 10.5 s, scenario 7 10.5 s), `start_stream.spec.ts` 1, `stop.spec.ts` 1.
+   After the run, stop the three port-forwards. The port-forward check gives `0` (2026-12-09, commit `b1999cc`).
 
 ## Stop and remove
 
