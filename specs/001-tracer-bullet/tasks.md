@@ -188,16 +188,16 @@ workflow skeleton. No user story starts before this phase is complete.
 
 ### Tests for User Story 4
 
-- [ ] T074 [P] [US4] Integration test: restart the worker mid-run; the retried activity reattaches to pod `run-<runId>` from the heartbeat `lastSeq`; no lost or duplicate chunk in `services/agent-runtime/tests/integration/worker_restart.rs`
-- [ ] T075 [P] [US4] SSE reconnect test with `Last-Event-ID` in `services/control-api/tests/contract/events_reconnect.rs`
-- [ ] T076 [P] [US4] Browser test (Playwright) for quickstart scenario 9: reload the UI during a run; text so far and live text continue, in `apps/ui/tests/e2e/reconnect.spec.ts`
+- [X] T074 [P] [US4] Integration test: restart the worker mid-run; the retried activity reattaches to pod `run-<runId>` from the heartbeat `lastSeq`; no lost or duplicate chunk in `services/agent-runtime/tests/integration/worker_restart.rs`
+- [X] T075 [P] [US4] SSE reconnect test with `Last-Event-ID` in `services/control-api/tests/contract/events_reconnect.rs`
+- [X] T076 [P] [US4] Browser test (Playwright) for quickstart scenario 9: reload the UI during a run; text so far and live text continue, in `apps/ui/tests/e2e/reconnect.spec.ts`
 
 ### Implementation for User Story 4
 
-- [ ] T077 [US4] Implement reattach-from-heartbeat in `services/agent-runtime/internal/activities/sandbox.rs`
-- [ ] T078 [US4] Implement `Last-Event-ID` resume in `services/control-api/internal/http/runs_read.rs`
-- [ ] T079 [P] [US4] Reconnect handling in `apps/ui/src/views/run.ts`
-- [ ] T080 [US4] End-to-end scenario 8 in `tools/e2e/us4_durability.sh`
+- [X] T077 [US4] Implement reattach-from-heartbeat in `services/agent-runtime/internal/activities/sandbox.rs`
+- [X] T078 [US4] Implement `Last-Event-ID` resume in `services/control-api/internal/http/runs_read.rs`
+- [X] T079 [P] [US4] Reconnect handling in `apps/ui/src/views/run.ts`
+- [X] T080 [US4] End-to-end scenario 8 in `tools/e2e/us4_durability.sh`
 
 **Checkpoint**: all stories work on their own.
 

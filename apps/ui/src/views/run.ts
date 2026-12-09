@@ -1,9 +1,16 @@
-// Run view (US1, US2, FR-003, FR-004, FR-005, FR-006).
+// Run view (US1, US2, US4, FR-003, FR-004, FR-005, FR-006, FR-007).
 // DOM contract (tests/run.test.ts, tests/e2e/): the prompt, the state in role="status", the
 // streamed text in role="log", the failure reason and messages in role="alert", a button "Stop",
 // and a link "Start a new run" to "#/" (the start form; messages tell the user to start a new
-// run, T122).
+// run, T122). While the view reconnects, it shows no message.
 // Live output comes from GET {baseUrl}/v1/runs/{id}/events (SSE, research R5, R7a).
+// Reconnect (US4, T079): the browser reconnects by itself with Last-Event-ID while readyState is
+// CONNECTING. If the stream closes before a final state (e.g. a 5xx on a reconnect): the view
+// waits, checks the run with `client.get`, and opens a new stream. A new EventSource cannot send
+// Last-Event-ID, so the server replays from the start; the view skips each chunk with
+// seq <= the last seq it showed, so no text repeats and none is lost. The waits come from
+// `reconnectDelaysMs`; a stream that opens again restores them. If the waits are used up: the
+// message says to reload. If the run is not found: the server reason shows. Dispose stops a retry.
 // Stop sends POST {baseUrl}/v1/runs/{id}/stop (idempotent, returns the current Run). The view
 // shows the final state from the stream, not from the stop response: the stream delivers the text
 // stored before the stop first, so no text is lost. If the stream is gone: the response state is
@@ -25,7 +32,14 @@ export interface RunViewDeps {
   client: Pick<RunsClient, "get" | "stop">;
   baseUrl: string;
   openEvents: (url: string) => EventSourceLike;
+  // Waits in ms before each reopen of a closed stream. Default: DEFAULT_RECONNECT_DELAYS_MS.
+  reconnectDelaysMs?: readonly number[];
 }
+
+// Bounded backoff: about 30 s in total, then the view asks the user to reload.
+export const DEFAULT_RECONNECT_DELAYS_MS: readonly number[] = [
+  500, 1_000, 2_000, 4_000, 8_000, 15_000,
+];
 
 export interface RunViewHandle {
   dispose(): void;
@@ -34,6 +48,7 @@ export interface RunViewHandle {
 const EVENT_SOURCE_CLOSED = 2;
 const FINAL_STATES = new Set(["completed", "stopped", "failed"]);
 const ALREADY_ENDED = "The run already ended. Its state does not change.";
+const STREAM_LOST = "The live output stopped before the run ended. Reload to try again.";
 // States for which a stop says ALREADY_ENDED, as `cli stop` does; `stopped` shows only the state.
 const ALREADY_ENDED_STATES = new Set<string>([RunState.Completed, RunState.Failed]);
 
@@ -75,9 +90,15 @@ export function mountRunView(root: HTMLElement, runId: string, deps: RunViewDeps
   // A message from the stop action; it stays next to the failure reason.
   let notice = "";
   let failureReason = "";
+  const reconnectDelays = deps.reconnectDelaysMs ?? DEFAULT_RECONNECT_DELAYS_MS;
+  // Reopens since the last stream that opened; indexes reconnectDelays.
+  let reconnects = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
   const close = (): void => {
     source?.close();
+    if (retryTimer !== undefined) clearTimeout(retryTimer);
+    retryTimer = undefined;
   };
 
   const showAlert = (): void => {
@@ -136,7 +157,15 @@ export function mountRunView(root: HTMLElement, runId: string, deps: RunViewDeps
   const follow = (): void => {
     const es = deps.openEvents(`${deps.baseUrl}/v1/runs/${encodeURIComponent(runId)}/events`);
     source = es;
+    streamLost = false;
+    // Events from a stream the view replaced do not count.
+    const current = (): boolean => source === es && !disposed;
+    es.addEventListener("open", () => {
+      if (current()) reconnects = 0;
+    });
     es.addEventListener("chunk", (event) => {
+      if (!current()) return;
+      reconnects = 0;
       const data = parse(event);
       if (data === undefined) return;
       const seq = Number(data.get("seq"));
@@ -146,19 +175,53 @@ export function mountRunView(root: HTMLElement, runId: string, deps: RunViewDeps
       log.append(document.createTextNode(text));
     });
     es.addEventListener("state", (event) => {
+      if (!current()) return;
       const data = parse(event);
       const state = data?.get("state");
       if (typeof state !== "string" || ended) return;
       showState(state, data?.get("failureReason"));
     });
     // The browser reconnects by itself while readyState is CONNECTING. CLOSED means it gave up
-    // (e.g. 404): tell the user, unless the run already ended.
+    // (e.g. a 5xx): reopen, unless the run already ended.
     es.addEventListener("error", () => {
-      if (ended || disposed || es.readyState !== EVENT_SOURCE_CLOSED) return;
+      if (!current() || ended || es.readyState !== EVENT_SOURCE_CLOSED) return;
+      es.close();
       streamLost = true;
-      notice = "The live output stopped before the run ended. Reload to try again.";
-      showAlert();
+      reconnect();
     });
+  };
+
+  // Wait, check that the run still exists, then open a new stream. A failed check uses one wait.
+  const reconnect = (): void => {
+    const delay = reconnectDelays[reconnects];
+    if (delay === undefined) {
+      notice = STREAM_LOST;
+      showAlert();
+      return;
+    }
+    reconnects += 1;
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      if (disposed || ended) return;
+      deps.client.get(runId).then(
+        (result) => {
+          if (disposed || ended) return;
+          if (isProblem(result)) {
+            if (result.status === 404) {
+              notice = result.detail ?? result.title;
+              showAlert();
+              return;
+            }
+            reconnect();
+            return;
+          }
+          follow();
+        },
+        () => {
+          if (!disposed && !ended) reconnect();
+        },
+      );
+    }, delay);
   };
 
   void deps.client.get(runId).then(

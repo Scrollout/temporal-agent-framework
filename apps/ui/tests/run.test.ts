@@ -186,18 +186,38 @@ class FakeEventSource implements EventSourceLike {
   }
 }
 
+interface RunSetupOptions {
+  // Answers for `client.get`, one per call; the last one repeats. Default: [current].
+  gets?: (() => Promise<Run | Problem>)[];
+  // Waits before each reopen of a closed stream (T079). Default: none, so a closed stream shows
+  // the message at once. Omit with `defaultDelays: true` to use the view's own default.
+  reconnectDelaysMs?: number[];
+  defaultDelays?: boolean;
+}
+
 function setupRun(
   current: Run | Problem = run(),
   stopResult: () => Promise<Run | Problem> = () => Promise.resolve(run()),
+  options: RunSetupOptions = {},
 ) {
   const sources: FakeEventSource[] = [];
+  const gets = options.gets ?? [() => Promise.resolve(current)];
+  let getCalls = 0;
   const client = {
-    get: vi.fn((_id: string) => Promise.resolve(current)),
+    get: vi.fn((_id: string) => {
+      const answer = gets[Math.min(getCalls, gets.length - 1)];
+      getCalls += 1;
+      if (answer === undefined) throw new Error("no answer for client.get");
+      return answer();
+    }),
     stop: vi.fn((_id: string) => stopResult()),
   };
   const handle = mountRunView(root, RUN_ID, {
     client,
     baseUrl: BASE_URL,
+    ...(options.defaultDelays === true
+      ? {}
+      : { reconnectDelaysMs: options.reconnectDelaysMs ?? [] }),
     openEvents: (url) => {
       const source = new FakeEventSource(url);
       sources.push(source);
@@ -210,7 +230,14 @@ function setupRun(
     if (source === undefined) throw new Error("no event stream");
     return source;
   };
-  return { client, handle, events };
+  // The n-th event stream the view opened (1-based); waits until it exists.
+  const nth = async (n: number): Promise<FakeEventSource> => {
+    await vi.waitFor(() => expect(sources.length).toBeGreaterThanOrEqual(n));
+    const source = sources[n - 1];
+    if (source === undefined) throw new Error(`no event stream ${String(n)}`);
+    return source;
+  };
+  return { client, handle, events, nth, sources };
 }
 
 describe("run view", () => {
@@ -301,7 +328,7 @@ describe("run view", () => {
     await vi.waitFor(() => expect(alertText()).toContain("Run not found."));
   });
 
-  it("shows a readable message when the stream closes without a final state", async () => {
+  it("shows a readable message when the stream closes without a final state and no retry is left", async () => {
     const { events } = setupRun();
     const source = await events();
     source.chunk(1, "partial");
@@ -344,6 +371,152 @@ describe("run view", () => {
     const source = await events();
     handle.dispose();
     expect(source.closed).toBe(true);
+  });
+});
+
+// ---------- Reconnect (US4, T079) ----------
+// Source: spec.md US4 (acceptance 2), FR-007 (state and output so far, also after a reconnect);
+// quickstart.md scenario 9; contracts/control-api-v1.tsp (`events`: replays stored chunks with
+// their `seq`, then live chunks, then the final `state`).
+// Assumptions (not fixed elsewhere):
+// - the browser reconnects by itself while readyState is CONNECTING (0); the view does nothing;
+// - if the stream closes (readyState CLOSED, 2) before a final state: the view waits, checks the
+//   run with `client.get`, and opens a new stream; a new EventSource cannot send Last-Event-ID,
+//   so the server replays from the start and the view skips each chunk with seq <= the last seq;
+// - the waits are bounded (`reconnectDelaysMs`); a stream that opens again restores the budget;
+// - the view shows no message while it reconnects; it shows "Reload to try again" only after
+//   the retries are used up; if the re-check says the run does not exist: the server reason;
+// - dispose stops a pending retry.
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe("run view reconnect", () => {
+  it("reopens a stream that closed mid-run and continues with no lost or repeated text", async () => {
+    const { client, nth } = setupRun(run(), undefined, { reconnectDelaysMs: [1] });
+    const first = await nth(1);
+    first.chunk(1, "one ");
+    first.chunk(2, "two ");
+    first.fail(2);
+    expect(alertText()).toBe("");
+
+    const second = await nth(2);
+    expect(second.url).toBe(`${BASE_URL}/v1/runs/${RUN_ID}/events`);
+    expect(first.closed).toBe(true);
+    expect(client.get).toHaveBeenCalledTimes(2);
+    // A new stream replays from the start: the stored chunks come again, then new ones.
+    second.chunk(1, "one ");
+    second.chunk(2, "two ");
+    expect(output()).toBe("one two");
+    second.chunk(3, "three");
+    second.emit("state", { state: RunState.Completed });
+    expect(output()).toBe("one two three");
+    expect(state()).toContain("completed");
+    expect(alertText()).toBe("");
+  });
+
+  it("shows no message while it waits to reconnect", async () => {
+    const { events } = setupRun(run(), undefined, { reconnectDelaysMs: [30] });
+    const source = await events();
+    source.chunk(1, "partial");
+    source.fail(2);
+    expect(alertText()).toBe("");
+    expect(state()).toContain("running");
+    expect(output()).toBe("partial");
+  });
+
+  it("shows the reload message after the retries are used up, and keeps the text", async () => {
+    const { client, nth, sources } = setupRun(run(), undefined, { reconnectDelaysMs: [1, 1] });
+    const first = await nth(1);
+    first.chunk(1, "partial");
+    first.fail(2);
+    (await nth(2)).fail(2);
+    (await nth(3)).fail(2);
+    await vi.waitFor(() => expect(alertText()).toContain("Reload to try again"));
+    await pause(20);
+    expect(sources).toHaveLength(3);
+    expect(client.get).toHaveBeenCalledTimes(3);
+    expect(output()).toBe("partial");
+  });
+
+  it("restores the retry budget after a reopened stream opens", async () => {
+    const { nth } = setupRun(run(), undefined, { reconnectDelaysMs: [1] });
+    (await nth(1)).fail(2);
+    const second = await nth(2);
+    second.emit("open", {});
+    second.chunk(1, "more");
+    second.fail(2);
+    const third = await nth(3);
+    third.chunk(1, "more");
+    third.chunk(2, " text");
+    expect(output()).toBe("more text");
+    expect(alertText()).toBe("");
+  });
+
+  it("tries again when the re-check cannot reach the server", async () => {
+    const { client, nth } = setupRun(run(), undefined, {
+      reconnectDelaysMs: [1, 1],
+      gets: [
+        () => Promise.resolve(run()),
+        () => Promise.reject(new TypeError("fetch failed")),
+        () => Promise.resolve(run()),
+      ],
+    });
+    (await nth(1)).fail(2);
+    await nth(2);
+    expect(client.get).toHaveBeenCalledTimes(3);
+    expect(alertText()).toBe("");
+  });
+
+  it("shows the server reason and stops retrying when the re-check finds no run", async () => {
+    const { client, sources, events } = setupRun(run(), undefined, {
+      reconnectDelaysMs: [1, 1, 1],
+      gets: [() => Promise.resolve(run()), () => Promise.resolve(problem(404, "Run not found."))],
+    });
+    const source = await events();
+    source.chunk(1, "partial");
+    source.fail(2);
+    await vi.waitFor(() => expect(alertText()).toContain("Run not found."));
+    await pause(20);
+    expect(sources).toHaveLength(1);
+    expect(client.get).toHaveBeenCalledTimes(2);
+    expect(output()).toBe("partial");
+  });
+
+  it("stops a pending retry when the view is disposed", async () => {
+    const { client, handle, sources, events } = setupRun(run(), undefined, {
+      reconnectDelaysMs: [10],
+    });
+    (await events()).fail(2);
+    handle.dispose();
+    await pause(40);
+    expect(sources).toHaveLength(1);
+    expect(client.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not reopen after Stop ends the run while the stream is gone", async () => {
+    const { sources, events } = setupRun(
+      run(),
+      () => Promise.resolve(run({ state: RunState.Stopped })),
+      { reconnectDelaysMs: [20] },
+    );
+    (await events()).fail(2);
+    stopButton().click();
+    await vi.waitFor(() => expect(state()).toContain("stopped"));
+    await pause(50);
+    expect(sources).toHaveLength(1);
+  });
+
+  it("reconnects by default", async () => {
+    vi.useFakeTimers();
+    try {
+      const { nth } = setupRun(run(), undefined, { defaultDelays: true });
+      (await nth(1)).fail(2);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await nth(2);
+      expect(alertText()).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

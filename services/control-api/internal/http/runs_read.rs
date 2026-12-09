@@ -13,9 +13,21 @@
 //!   stream ends.
 //! - While the run is running, the stream waits on the run's `NOTIFY` channel. It listens before
 //!   each read, so a change between the read and the wait is not missed.
+//!
+//! Resume with `Last-Event-ID` (T078; US4-2, tests in `tests/contract/events_reconnect.rs`):
+//! - A whole number `n`: the stream starts with seq `n + 1`. No duplicate and no gap.
+//! - A whole number at or above the last seq, also above `i64`: no old chunk, only live events.
+//! - Not a whole number (empty, text, negative, decimal): full replay from seq 1. Replay repeats
+//!   text but loses none. The server never sends such an id, so only a hand-made client sends it.
+//! - Whitespace around the id is ignored.
+//! - The `state` event has no `id`. The client keeps the last chunk seq as its resume point, so a
+//!   reconnect after the end gets the `state` event again. The client closes on `state`.
+//! - No `retry:` field: no requirement asks for one; the client default delay applies.
+//! - A store error ends the stream without a `state` event. The client reconnects and resumes.
 
 use std::collections::VecDeque;
 use std::convert::Infallible;
+use std::num::IntErrorKind;
 use std::sync::Arc;
 
 use axum::Json;
@@ -149,13 +161,16 @@ pub(crate) async fn events(
 }
 
 /// The seq after which the stream starts: `Last-Event-ID` if it is a whole number, else 0.
+/// A whole number above `i64` counts as `i64::MAX` ("after all"), like one above the seq range.
 fn last_event_id(headers: &HeaderMap) -> i64 {
-    headers
-        .get("last-event-id")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.trim().parse::<i64>().ok())
-        .unwrap_or(0)
-        .max(0)
+    let Some(value) = headers.get("last-event-id").and_then(|v| v.to_str().ok()) else {
+        return 0;
+    };
+    match value.trim().parse::<i64>() {
+        Ok(seq) => seq.max(0),
+        Err(e) if *e.kind() == IntErrorKind::PosOverflow => i64::MAX,
+        Err(_) => 0,
+    }
 }
 
 /// State of one event stream.
@@ -280,6 +295,8 @@ mod tests {
         assert_eq!(last_event_id(&headers(" 7 ")), 7);
         assert_eq!(last_event_id(&headers("-3")), 0);
         assert_eq!(last_event_id(&headers("abc")), 0);
+        assert_eq!(last_event_id(&headers("99999999999999999999")), i64::MAX);
+        assert_eq!(last_event_id(&headers("-99999999999999999999")), 0);
     }
 
     #[test]

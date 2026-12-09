@@ -73,3 +73,7 @@ path = "tests/integration/execute_in_sandbox.rs"
 [[test]]
 name = "stop"
 path = "tests/integration/stop.rs"
+
+[[test]]
+name = "worker_restart"
+path = "tests/integration/worker_restart.rs"
