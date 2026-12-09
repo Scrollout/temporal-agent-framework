@@ -14,6 +14,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use control_api::store::{
     AppendOutcome, FinalOutcome, FinalState, RunState, RunStore, StartOutcome, StoreError,
@@ -474,5 +475,58 @@ async fn ids_are_unique_per_run() {
         matches!(&err, StoreError::Database(sqlx::Error::Database(e)) if e.is_unique_violation()),
         "{err}"
     );
+    env.finish().await;
+}
+
+/// Waits for one change of the run, or fails after `timeout`.
+async fn changed_within(listener: &mut control_api::store::RunListener, timeout: Duration) -> bool {
+    tokio::time::timeout(timeout, listener.changed())
+        .await
+        .map(|r| r.expect("listener"))
+        .is_ok()
+}
+
+#[tokio::test]
+async fn stored_chunks_and_a_final_state_wake_the_run_listener() {
+    let env = Env::new().await;
+    let id = env.start(OWNER).await;
+    let other = env.start(OWNER).await;
+    let mut listener = env.store.listen(&id).await.unwrap().expect("listener");
+    let wait = Duration::from_secs(10);
+    let quiet = Duration::from_millis(300);
+
+    env.store
+        .append_chunks(OWNER, &id, &chunks(&[(1, "a")]))
+        .await
+        .unwrap();
+    assert!(changed_within(&mut listener, wait).await, "new chunk");
+
+    // Changes of another run, and writes that change nothing, do not wake it.
+    env.store
+        .append_chunks(OWNER, &other, &chunks(&[(1, "b")]))
+        .await
+        .unwrap();
+    env.store
+        .append_chunks(OWNER, &id, &chunks(&[(1, "a")]))
+        .await
+        .unwrap();
+    assert!(!changed_within(&mut listener, quiet).await, "no change");
+
+    env.store
+        .set_final_state(OWNER, &id, &FinalState::Completed)
+        .await
+        .unwrap();
+    assert!(changed_within(&mut listener, wait).await, "final state");
+    env.store
+        .set_final_state(OWNER, &id, &FinalState::Stopped)
+        .await
+        .unwrap();
+    assert!(
+        !changed_within(&mut listener, quiet).await,
+        "final states never change"
+    );
+
+    assert!(env.store.listen("not-a-uuid").await.unwrap().is_none());
+    drop(listener);
     env.finish().await;
 }

@@ -788,6 +788,20 @@ async fn events_of_a_failed_run_carry_the_failure_reason() {
 }
 
 #[tokio::test]
+async fn events_of_an_unknown_or_foreign_run_give_404() {
+    let env = Env::start().await;
+    let foreign = env
+        .fixture_run(OTHER_OWNER, "secret", "running", "", &["secret text"])
+        .await;
+    let unknown = uuid::Uuid::now_v7().to_string();
+    for id in [unknown.as_str(), foreign.as_str(), "not-a-uuid"] {
+        let resp = env.get(&format!("/v1/runs/{id}/events")).await;
+        assert_problem(resp, "get", "/v1/runs/{id}/events", 404).await;
+    }
+    env.finish().await;
+}
+
+#[tokio::test]
 async fn events_stream_live_chunks_until_the_final_state() {
     let env = Env::start().await;
     let id = env.fixture_run(OWNER, "p", "running", "", &["one"]).await;

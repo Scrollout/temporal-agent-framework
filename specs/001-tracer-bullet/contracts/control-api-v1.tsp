@@ -90,7 +90,7 @@ interface Runs {
   // FR-003: live stream, Server-Sent Events (text/event-stream).
   // Events: "chunk" {seq, text}; "state" {state, failureReason?}.
   // The stream starts after Last-Event-ID (= seq) if the client sends it, and ends after a
-  // final "state" event.
+  // final "state" event. 404 for an unknown run, so EventSource stops instead of reconnecting.
   @summary("Stream run events (Server-Sent Events)")
   @get @route("/{id}/events") events(
     @path id: string,
@@ -98,6 +98,9 @@ interface Runs {
   ): {
     @header contentType: "text/event-stream";
     @body stream: string;
+  } | {
+    @statusCode _: 404;
+    @body problem: Problem;
   };
 
   // FR-004, FR-005: idempotent

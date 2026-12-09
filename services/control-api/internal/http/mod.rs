@@ -1,21 +1,22 @@
 //! HTTP layer of control-api: public API (`api/v1/main.tsp`) and ingest API
 //! (`api/v1/internal.md`).
 //!
-//! T051 adds `POST /v1/runs`. T052 (read endpoints, SSE) and T053 (ingest) add their routes to
-//! [`router`].
+//! T051 adds `POST /v1/runs`; T052 the read endpoints and the event stream. T053 (ingest) adds
+//! its routes to [`router`].
 
 use std::sync::Arc;
 
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use serde::Serialize;
 
 use crate::store::RunStore;
 use crate::{ControlApiConfig, WorkflowStarter};
 
 pub mod runs;
+pub mod runs_read;
 
 /// Shared state of all handlers.
 pub(crate) struct AppState {
@@ -28,6 +29,9 @@ pub(crate) struct AppState {
 pub(crate) fn router(state: Arc<AppState>) -> axum::Router {
     axum::Router::new()
         .route("/v1/runs", post(runs::start))
+        .route("/v1/runs/{id}", get(runs_read::get))
+        .route("/v1/runs/{id}/output", get(runs_read::output))
+        .route("/v1/runs/{id}/events", get(runs_read::events))
         .with_state(state)
 }
 

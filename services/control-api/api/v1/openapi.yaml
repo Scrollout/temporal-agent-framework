@@ -103,6 +103,12 @@ paths:
             text/event-stream:
               schema:
                 type: string
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /v1/runs/{id}/output:
     get:
       operationId: Runs_output

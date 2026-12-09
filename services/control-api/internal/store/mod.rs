@@ -8,9 +8,14 @@
 //! (`queries/session/set_owner.sql`, transaction-local). Row-level security then limits each
 //! query to that owner: a run of another owner looks the same as an unknown run.
 //! The pool connects as `control_api_runtime` (research R10 "Logins").
+//!
+//! Live fan-out (research R5): a write that stores chunks or a final state sends a `NOTIFY` on
+//! the run's channel ([`run_channel`]) in the same transaction. [`RunStore::listen`] opens a
+//! listener on that channel. The notification carries no data.
 
 use std::fmt;
 
+use sqlx::postgres::PgListener;
 use sqlx::{PgPool, Postgres, Transaction};
 
 /// State of a run (data-model.md Run.state, FR-006).
@@ -175,6 +180,33 @@ pub fn is_uuid(id: &str) -> bool {
         })
 }
 
+/// The `LISTEN`/`NOTIFY` channel of one run: `run_` and the 32 lowercase hex digits of the id.
+/// The caller checks the id with [`is_uuid`] first. Upper and lower case ids give one channel.
+pub fn run_channel(id: &str) -> String {
+    let hex: String = id
+        .chars()
+        .filter(|c| *c != '-')
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    format!("run_{hex}")
+}
+
+/// Wakes on each change of one run (new chunks, final state). Holds one database connection of
+/// the pool until dropped.
+pub struct RunListener {
+    listener: PgListener,
+}
+
+impl RunListener {
+    /// Waits for the next change. A lost connection also returns: the listener reconnects, and
+    /// a notification sent while it was away is lost, so the caller reads the run again either
+    /// way.
+    pub async fn changed(&mut self) -> StoreResult<()> {
+        self.listener.try_recv().await?;
+        Ok(())
+    }
+}
+
 /// Access to runs and chunks. Cheap to clone (the pool is shared).
 #[derive(Clone)]
 pub struct RunStore {
@@ -245,6 +277,17 @@ impl RunStore {
         Ok(run)
     }
 
+    /// Listens for changes of one run (research R5). Open it before the first read, so no
+    /// change between the read and the wait is missed. `None` if `id` is not a UUID.
+    pub async fn listen(&self, id: &str) -> StoreResult<Option<RunListener>> {
+        if !is_uuid(id) {
+            return Ok(None);
+        }
+        let mut listener = PgListener::connect_with(&self.pool).await?;
+        listener.listen(&run_channel(id)).await?;
+        Ok(Some(RunListener { listener }))
+    }
+
     /// Number of running runs of the owner (FR-007b).
     pub async fn count_running(&self, owner_id: &str) -> StoreResult<i64> {
         let mut tx = self.begin(owner_id).await?;
@@ -279,6 +322,9 @@ impl RunStore {
         let row = sqlx::query_file!("queries/chunks/append.sql", id, &seqs, &texts)
             .fetch_one(&mut *tx)
             .await?;
+        if row.inserted > 0 {
+            notify(&mut tx, id).await?;
+        }
         let outcome = if row.running {
             AppendOutcome::Appended {
                 inserted: row.inserted,
@@ -340,6 +386,9 @@ impl RunStore {
         .fetch_optional(&mut *tx)
         .await?
         .is_some();
+        if changed {
+            notify(&mut tx, id).await?;
+        }
         let run = get_in(&mut tx, owner_id, id).await?;
         tx.commit().await?;
         Ok(match run {
@@ -352,6 +401,14 @@ impl RunStore {
 
 fn parse_state(value: &str) -> StoreResult<RunState> {
     RunState::parse(value).ok_or_else(|| StoreError::UnknownState(value.to_owned()))
+}
+
+/// Wakes the listeners of run `id` when `tx` commits.
+async fn notify(tx: &mut Transaction<'static, Postgres>, id: &str) -> StoreResult<()> {
+    sqlx::query_file!("queries/runs/notify.sql", run_channel(id))
+        .fetch_one(&mut **tx)
+        .await?;
+    Ok(())
 }
 
 /// Reads one run inside an owner-scoped transaction.
@@ -397,6 +454,14 @@ mod tests {
         ] {
             assert!(!is_uuid(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn channel_is_one_per_run_and_case_free() {
+        let lower = run_channel("0193a5b2-7c00-7000-8000-00000000000f");
+        assert_eq!(lower, "run_0193a5b27c007000800000000000000f");
+        assert_eq!(run_channel("0193A5B2-7C00-7000-8000-00000000000F"), lower);
+        assert!(lower.len() <= 63, "PostgreSQL identifier limit");
     }
 
     #[test]
