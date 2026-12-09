@@ -1,4 +1,5 @@
-//! Integration test of `TemporalStarter` (T055) against the Temporal CLI dev server.
+//! Integration tests of `TemporalStarter` (T055) and the run reconciler (T121) against the
+//! Temporal CLI dev server.
 //!
 //! Source: specs/001-tracer-bullet/contracts/internal-contracts.md §1: task queue
 //! `<prefix>.runs`, workflow type `agent-runtime.RunWorkflow`, workflow ID `run-<run id>`,
@@ -9,15 +10,25 @@
 //! Setup: `CONTROL_API_TEST_TEMPORAL` MUST name the Temporal CLI executable (a path), or be
 //! `download` to let the SDK download and cache the default CLI version. No default: if the
 //! variable is unset the test fails with a message (no silent skip). `task test` sets it.
+//! The reconciler test also needs `CONTROL_API_TEST_DATABASE_URL` (superuser URL of a
+//! PostgreSQL 16 server; `task test` starts one): it makes a throwaway database per test.
 
+use std::path::Path;
+use std::str::FromStr;
 use std::time::Duration;
 
 use base64::Engine;
+use control_api::reconcile::{self, ReconcileReport};
+use control_api::store::{FinalState, RunStore, StartOutcome};
 use control_api::temporal::TemporalStarter;
-use control_api::{RunWorkflowInput, WorkflowStarter};
+use control_api::{RunWorkflowInput, Started, WorkflowStarter};
+use sqlx::migrate::Migrator;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::{Connection, PgConnection};
 use temporalio_client::{UntypedWorkflow, WorkflowDescribeOptions, WorkflowFetchHistoryOptions};
 use temporalio_sdk::testing::{
-    EphemeralExe, EphemeralExeVersion, LocalWorkflowEnvironmentOptions, WorkflowEnvironment,
+    EphemeralExe, EphemeralExeVersion, LocalServer, LocalWorkflowEnvironmentOptions,
+    WorkflowEnvironment,
 };
 
 const ENV_VAR: &str = "CONTROL_API_TEST_TEMPORAL";
@@ -61,16 +72,20 @@ async fn started_input(client: &temporalio_client::Client, workflow_id: &str) ->
     serde_json::from_slice(&bytes).expect("JSON payload")
 }
 
-#[tokio::test]
-async fn starts_run_workflow_per_contract_and_a_second_start_is_a_success() {
-    let env = WorkflowEnvironment::start_local(
+async fn start_temporal() -> WorkflowEnvironment<LocalServer> {
+    WorkflowEnvironment::start_local(
         LocalWorkflowEnvironmentOptions::builder()
             .server_executable(server_executable())
             .startup_timeout(Duration::from_secs(30))
             .build(),
     )
     .await
-    .expect("start the Temporal dev server");
+    .expect("start the Temporal dev server")
+}
+
+#[tokio::test]
+async fn starts_run_workflow_per_contract_and_a_second_start_is_a_success() {
+    let env = start_temporal().await;
     let client = env.client().clone();
     let starter = TemporalStarter::new(client.clone(), PREFIX);
     let input = RunWorkflowInput {
@@ -79,10 +94,13 @@ async fn starts_run_workflow_per_contract_and_a_second_start_is_a_success() {
         prompt: "say hello".to_owned(),
     };
 
-    starter
-        .start_run(input.clone())
-        .await
-        .expect("first start succeeds");
+    assert_eq!(
+        starter
+            .start_run(input.clone())
+            .await
+            .expect("first start succeeds"),
+        Started::New
+    );
 
     let workflow_id = format!("run-{RUN_ID}");
     let described = client
@@ -100,10 +118,13 @@ async fn starts_run_workflow_per_contract_and_a_second_start_is_a_success() {
         serde_json::json!({"runId": RUN_ID, "ownerId": "owner-a", "prompt": "say hello"})
     );
 
-    starter
-        .start_run(input)
-        .await
-        .expect("a second start of the same run is a success");
+    assert_eq!(
+        starter
+            .start_run(input)
+            .await
+            .expect("a second start of the same run is a success"),
+        Started::Existing
+    );
     let again = client
         .get_workflow_handle::<UntypedWorkflow>(workflow_id.as_str())
         .describe(WorkflowDescribeOptions::default())
@@ -114,4 +135,172 @@ async fn starts_run_workflow_per_contract_and_a_second_start_is_a_success() {
         first_run,
         "the second start must not create a new execution"
     );
+}
+
+// --- T121: reconciler -------------------------------------------------------------------------
+
+const CREATE_DATABASE: &str = include_str!("sql/create_database.sql");
+const DROP_DATABASE: &str = include_str!("sql/drop_database.sql");
+const OWNER: &str = "owner-a";
+
+fn admin_options() -> PgConnectOptions {
+    let url = std::env::var("CONTROL_API_TEST_DATABASE_URL").expect(
+        "CONTROL_API_TEST_DATABASE_URL is not set. Set it to a superuser URL of a PostgreSQL 16 \
+         server, e.g. postgres://user:pass@host:port/postgres",
+    );
+    PgConnectOptions::from_str(&url).expect("CONTROL_API_TEST_DATABASE_URL is not valid")
+}
+
+/// Runs one statement of a reviewed `.sql` file (database name filled in, hex only).
+async fn run_admin_sql(conn: &mut PgConnection, template: &str, name: &str) {
+    let sql: &'static str = Box::leak(template.replace("{db}", name).into_boxed_str());
+    sqlx::query(sql) // sql-check: allow runs text of a reviewed .sql file via include_str!
+        .execute(&mut *conn)
+        .await
+        .expect("admin statement failed");
+}
+
+/// A throwaway, migrated database and a store that connects as `control_api_runtime`.
+struct TestDb {
+    name: String,
+    pool: sqlx::PgPool,
+    store: RunStore,
+}
+
+impl TestDb {
+    async fn new() -> Self {
+        let name = format!("control_api_test_{}", uuid::Uuid::now_v7().simple());
+        let admin = admin_options();
+        let mut conn = PgConnection::connect_with(&admin)
+            .await
+            .expect("cannot connect as admin");
+        run_admin_sql(&mut conn, CREATE_DATABASE, &name).await;
+        conn.close().await.expect("close failed");
+        let options = admin.database(&name);
+        let mut migrated = PgConnection::connect_with(&options)
+            .await
+            .expect("cannot connect");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        Migrator::new(dir.as_path())
+            .await
+            .expect("cannot read migrations")
+            .run(&mut migrated)
+            .await
+            .expect("migrations failed");
+        migrated.close().await.expect("close failed");
+        let pool = PgPoolOptions::new()
+            .max_connections(4)
+            .connect_with(options.options([("role", "control_api_runtime")]))
+            .await
+            .expect("cannot connect as control_api_runtime");
+        Self {
+            name,
+            store: RunStore::new(pool.clone()),
+            pool,
+        }
+    }
+
+    async fn start(&self, prompt: &str) -> String {
+        let id = uuid::Uuid::now_v7().to_string();
+        match self
+            .store
+            .start(OWNER, &id, prompt, 100)
+            .await
+            .expect("store the run")
+        {
+            StartOutcome::Started(run) => run.id,
+            StartOutcome::LimitReached => panic!("limit reached"),
+        }
+    }
+
+    async fn finish(self) {
+        self.pool.close().await;
+        let mut conn = PgConnection::connect_with(&admin_options())
+            .await
+            .expect("connect");
+        run_admin_sql(&mut conn, DROP_DATABASE, &self.name).await;
+        conn.close().await.expect("close failed");
+    }
+}
+
+async fn workflow_exists(client: &temporalio_client::Client, run_id: &str) -> bool {
+    client
+        .get_workflow_handle::<UntypedWorkflow>(format!("run-{run_id}").as_str())
+        .describe(WorkflowDescribeOptions::default())
+        .await
+        .is_ok()
+}
+
+/// T121: control-api stopped after storing a run and before starting its workflow. The
+/// reconciler starts the missing workflow once; runs with a workflow and final runs are left
+/// alone; younger runs wait for the minimum age.
+#[tokio::test]
+async fn reconciler_starts_the_workflow_of_a_run_that_has_none() {
+    let env = start_temporal().await;
+    let client = env.client().clone();
+    let starter = TemporalStarter::new(client.clone(), PREFIX);
+    let db = TestDb::new().await;
+
+    // A run whose workflow never started (control-api stopped in between).
+    let orphan = db.start("orphan prompt").await;
+    // A run started normally.
+    let started = db.start("started prompt").await;
+    starter
+        .start_run(RunWorkflowInput {
+            run_id: started.clone(),
+            owner_id: OWNER.to_owned(),
+            prompt: "started prompt".to_owned(),
+        })
+        .await
+        .expect("start the normal run");
+    // A run that already ended: never restarted.
+    let ended = db.start("ended prompt").await;
+    db.store
+        .set_final_state(OWNER, &ended, &FinalState::Completed)
+        .await
+        .expect("end the run");
+
+    // Younger than the minimum age: nothing happens yet.
+    let young = reconcile::reconcile_once(&db.store, &starter, OWNER, Duration::from_secs(3600))
+        .await
+        .expect("reconcile");
+    assert_eq!(young, ReconcileReport::default());
+    assert!(!workflow_exists(&client, &orphan).await);
+
+    let first = reconcile::reconcile_once(&db.store, &starter, OWNER, Duration::ZERO)
+        .await
+        .expect("reconcile");
+    assert_eq!(
+        first,
+        ReconcileReport {
+            recovered: 1,
+            already_started: 1,
+            failed: 0
+        }
+    );
+    assert!(workflow_exists(&client, &orphan).await);
+    assert!(
+        !workflow_exists(&client, &ended).await,
+        "a final run is not restarted"
+    );
+    assert_eq!(
+        started_input(&client, &format!("run-{orphan}")).await,
+        serde_json::json!({"runId": orphan, "ownerId": OWNER, "prompt": "orphan prompt"})
+    );
+
+    let second = reconcile::reconcile_once(&db.store, &starter, OWNER, Duration::ZERO)
+        .await
+        .expect("reconcile");
+    assert_eq!(
+        second,
+        ReconcileReport {
+            recovered: 0,
+            already_started: 2,
+            failed: 0
+        },
+        "a second pass starts nothing"
+    );
+
+    db.finish().await;
+    env.shutdown().await.expect("stop the Temporal dev server");
 }

@@ -13,7 +13,7 @@ use temporalio_client::errors::WorkflowStartError;
 use temporalio_client::{Client, WorkflowIdReusePolicy, WorkflowStartOptions};
 use temporalio_common::{HasWorkflowDefinition, WorkflowDefinition};
 
-use crate::{RunWorkflowInput, StartFuture, WorkflowStarter};
+use crate::{RunWorkflowInput, StartFuture, Started, WorkflowStarter};
 
 /// Workflow type name, owned by agent-runtime.
 pub const WORKFLOW_TYPE: &str = "agent-runtime.RunWorkflow";
@@ -63,7 +63,7 @@ impl TemporalStarter {
         }
     }
 
-    async fn start(&self, input: RunWorkflowInput) -> Result<(), String> {
+    async fn start(&self, input: RunWorkflowInput) -> Result<Started, String> {
         let id = workflow_id(&input.run_id);
         let options = WorkflowStartOptions::new(self.task_queue.as_str(), id.as_str())
             // A run ID is never used twice: a second run of the same ID would duplicate output.
@@ -71,7 +71,8 @@ impl TemporalStarter {
             .build();
         let start = self.client.start_workflow(RunWorkflowType, input, options);
         match tokio::time::timeout(START_TIMEOUT, start).await {
-            Ok(Ok(_)) | Ok(Err(WorkflowStartError::AlreadyStarted { .. })) => Ok(()),
+            Ok(Ok(_)) => Ok(Started::New),
+            Ok(Err(WorkflowStartError::AlreadyStarted { .. })) => Ok(Started::Existing),
             Ok(Err(WorkflowStartError::PayloadConversion(_))) => {
                 Err("cannot encode the workflow input".to_owned())
             }

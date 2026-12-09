@@ -103,6 +103,13 @@ pub struct StoredChunk {
     pub text: String,
 }
 
+/// A running run older than the reconcile age (T121): what restarting its workflow needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaleRun {
+    pub id: String,
+    pub prompt: String,
+}
+
 /// Result of [`RunStore::start`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StartOutcome {
@@ -286,6 +293,26 @@ impl RunStore {
         let mut listener = PgListener::connect_with(&self.pool).await?;
         listener.listen(&run_channel(id)).await?;
         Ok(Some(RunListener { listener }))
+    }
+
+    /// Running runs of the owner created more than `min_age` ago, oldest first (T121).
+    pub async fn stale_running(
+        &self,
+        owner_id: &str,
+        min_age: std::time::Duration,
+    ) -> StoreResult<Vec<StaleRun>> {
+        let mut tx = self.begin(owner_id).await?;
+        let rows = sqlx::query_file!("queries/runs/list_stale_running.sql", min_age.as_secs_f64())
+            .fetch_all(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| StaleRun {
+                id: r.id,
+                prompt: r.prompt,
+            })
+            .collect())
     }
 
     /// Number of running runs of the owner (FR-007b).

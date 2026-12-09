@@ -34,6 +34,9 @@
 //!   and before `revokeRunToken` (T118). It does not run when `issueRunToken` fails (no pod). A
 //!   failed delete does not change the run state.
 //!
+//! - `reportState` retries until it succeeds (T120): a control-api outage longer than the old
+//!   limit of 5 attempts (about 8 s) still ends with the final state reported.
+//!
 //! Out of scope here: the `stop` signal and cancellation (T060, `tests/integration/stop.rs`).
 //! Until T038 lands these tests fail with "unimplemented: RunWorkflow (T038)".
 
@@ -46,12 +49,15 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use agent_runtime::{
     activities::{ExecuteInSandboxInput, IssuedToken, ReportStateInput},
-    workflows::run::{EXECUTE_MAX_ATTEMPTS, RunInput, RunOutcome, RunState, RunWorkflow},
+    workflows::run::{
+        EXECUTE_MAX_ATTEMPTS, RunInput, RunOutcome, RunState, RunWorkflow,
+        SHORT_ACTIVITY_MAX_ATTEMPTS,
+    },
 };
 use temporalio_client::{WorkflowGetResultOptions, WorkflowQueryOptions, WorkflowStartOptions};
 use temporalio_macros::activities;
@@ -89,6 +95,11 @@ struct Calls {
     execute: Execute,
     /// `deleteSandboxPod` fails non-retryably (e.g. the pod API rejects the delete).
     delete_fails: bool,
+    /// `reportState` fails retryably until this much time has passed since its first attempt
+    /// (control-api down). `None`: it succeeds at once.
+    report_down_for: Option<Duration>,
+    report_first_attempt: Mutex<Option<Instant>>,
+    report_attempts: AtomicUsize,
     /// Ordered log of activity calls, e.g. `issueRunToken`, `executeInSandbox`.
     log: Mutex<Vec<String>>,
     execute_attempts: AtomicUsize,
@@ -100,18 +111,30 @@ struct Calls {
 
 impl Calls {
     fn new(issue_fails: bool, execute: Execute) -> Arc<Self> {
-        Self::build(issue_fails, execute, false)
+        Self::build(issue_fails, execute, false, None)
     }
 
     fn with_failing_delete(execute: Execute) -> Arc<Self> {
-        Self::build(false, execute, true)
+        Self::build(false, execute, true, None)
     }
 
-    fn build(issue_fails: bool, execute: Execute, delete_fails: bool) -> Arc<Self> {
+    fn with_control_api_down_for(down: Duration) -> Arc<Self> {
+        Self::build(false, Execute::Succeed, false, Some(down))
+    }
+
+    fn build(
+        issue_fails: bool,
+        execute: Execute,
+        delete_fails: bool,
+        report_down_for: Option<Duration>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             issue_fails,
             execute,
             delete_fails,
+            report_down_for,
+            report_first_attempt: Mutex::new(None),
+            report_attempts: AtomicUsize::new(0),
             log: Mutex::new(Vec::new()),
             execute_attempts: AtomicUsize::new(0),
             revoked_run_ids: Mutex::new(Vec::new()),
@@ -232,6 +255,21 @@ impl MockActivities {
         _ctx: ActivityContext,
         input: ReportStateInput,
     ) -> Result<(), ActivityError> {
+        self.calls.report_attempts.fetch_add(1, Ordering::SeqCst);
+        if let Some(down) = self.calls.report_down_for {
+            let first = *self
+                .calls
+                .report_first_attempt
+                .lock()
+                .unwrap()
+                .get_or_insert_with(Instant::now);
+            if first.elapsed() < down {
+                return Err(ActivityError::application(ApplicationFailure::new(
+                    "control-api is not reachable",
+                )));
+            }
+        }
+        // Only a successful call counts as a report.
         self.calls.record("reportState");
         self.calls.reports.lock().unwrap().push(input);
         Ok(())
@@ -529,5 +567,21 @@ async fn a_failed_pod_delete_keeps_the_run_state() {
 
     assert_eq!(assert_final(&calls, &finished, RunState::Completed), None);
     assert_pod_deleted_once(&calls);
+    assert_revoked_once(&calls);
+}
+
+/// T120: control-api is down longer than the old retry limit of `reportState` (5 attempts, about
+/// 8 s). The workflow keeps retrying, and the final state still reaches control-api once.
+#[tokio::test(flavor = "multi_thread")]
+async fn report_state_retries_until_control_api_is_back() {
+    let calls = Calls::with_control_api_down_for(Duration::from_secs(9));
+    let finished = run_workflow(&calls, "us1-report-state-retried").await;
+
+    assert_eq!(assert_final(&calls, &finished, RunState::Completed), None);
+    let attempts = calls.report_attempts.load(Ordering::SeqCst);
+    assert!(
+        attempts > SHORT_ACTIVITY_MAX_ATTEMPTS as usize,
+        "reportState retried past the short-activity limit: {attempts} attempts"
+    );
     assert_revoked_once(&calls);
 }

@@ -33,12 +33,16 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
     endpoint with `X-Owner-Id`.
 - **Timeouts and retries**:
   - `executeInSandbox`: start-to-close 30 min (upper bound for one run), heartbeat timeout 30 s.
-  - `issueRunToken`, `deleteSandboxPod`, `revokeRunToken`, `reportState`: start-to-close 30 s,
-    at most 5 attempts.
+  - `issueRunToken`, `deleteSandboxPod`, `revokeRunToken`: start-to-close 30 s, at most 5
+    attempts.
+  - `reportState`: start-to-close 30 s; retries until it succeeds (backoff from 0.5 s, at most
+    60 s between attempts). Control-api holds the state users see: a dropped report leaves the
+    run `running` there and holds a slot of the run limit (SC-001, FR-007b).
 - **Failures**: an activity failure ends the run with result `{ state: failed, failureReason }`;
   the workflow itself does not fail. `failureReason` is readable and contains no secrets.
-  If `revokeRunToken` or `reportState` still fails after its attempts, the workflow ignores it:
-  the run token expires at the broker, and the result keeps the final state.
+  If `revokeRunToken` still fails after its attempts, the workflow ignores it: the run token
+  expires at the broker. If `reportState` fails with a non-retryable error, the workflow ignores
+  it, and the result keeps the final state.
 
 ## 2. Ingest API (owner: control-api; caller: agent-runtime) — internal network only
 

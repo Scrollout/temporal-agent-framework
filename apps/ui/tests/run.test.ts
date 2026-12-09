@@ -11,7 +11,7 @@
 // DOM contract the views must meet (Playwright tests in tests/e2e/ use it too):
 // - start form: <form>, <textarea name="prompt">, a submit <button>, messages in role="alert";
 // - run view: the prompt text, the state in role="status", the answer in role="log" (plain text,
-//   never HTML), the failure reason in role="alert".
+//   never HTML), the failure reason in role="alert", a link "Start a new run" to "#/".
 // Assumptions (not fixed elsewhere):
 // - the start form sends the prompt as typed; it checks only "not empty after trimming"
 //   (the server checks the maximum length, FR-007b and Run.prompt);
@@ -317,6 +317,20 @@ describe("run view", () => {
     source.emit("state", { state: RunState.Failed, failureReason: "Provider error." });
     source.fail(2);
     expect(alertText()).toContain("Provider error.");
+  });
+
+  // T122: messages tell the user to start a new run; the view offers the way back to the form.
+  it("links back to the start form", async () => {
+    const { events } = setupRun();
+    await events();
+    const link = root.querySelector<HTMLAnchorElement>('a[href="#/"]');
+    expect(link?.textContent).toBe("Start a new run");
+  });
+
+  it("links back to the start form when the run cannot be loaded", async () => {
+    setupRun(problem(404, "Run not found."));
+    await vi.waitFor(() => expect(alertText()).toContain("Run not found."));
+    expect(root.querySelector('a[href="#/"]')).not.toBeNull();
   });
 
   it("closes the stream when the view is disposed", async () => {

@@ -1,6 +1,7 @@
 // Run view (US1, FR-003, FR-006).
 // DOM contract (tests/run.test.ts, tests/e2e/): the prompt, the state in role="status", the
-// streamed text in role="log", the failure reason in role="alert".
+// streamed text in role="log", the failure reason in role="alert", and a link "Start a new run"
+// to "#/" (the start form; messages tell the user to start a new run, T122).
 // Live output comes from GET {baseUrl}/v1/runs/{id}/events (SSE, research R5, R7a).
 import { isProblem, type RunsClient } from "../api/client.js";
 
@@ -43,7 +44,10 @@ export function mountRunView(root: HTMLElement, runId: string, deps: RunViewDeps
   log.setAttribute("role", "log");
   const alert = document.createElement("p");
   alert.setAttribute("role", "alert");
-  root.replaceChildren(prompt, status, log, alert);
+  const newRun = document.createElement("a");
+  newRun.href = "#/";
+  newRun.textContent = "Start a new run";
+  root.replaceChildren(prompt, status, log, alert, newRun);
 
   let disposed = false;
   let lastSeq = 0;

@@ -28,7 +28,7 @@ use std::str::FromStr;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use control_api::{ControlApiConfig, RunWorkflowInput, StartFuture, WorkflowStarter};
+use control_api::{ControlApiConfig, RunWorkflowInput, StartFuture, Started, WorkflowStarter};
 use futures_util::StreamExt;
 use sqlx::migrate::Migrator;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgRow};
@@ -157,7 +157,7 @@ impl WorkflowStarter for FakeStarter {
         let result = if self.fail {
             Err("temporal frontend unavailable".to_owned())
         } else {
-            Ok(())
+            Ok(Started::New)
         };
         Box::pin(async move { result })
     }

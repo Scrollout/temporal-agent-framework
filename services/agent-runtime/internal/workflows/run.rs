@@ -32,10 +32,14 @@ pub const EXECUTE_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Token, pod-delete and state activities are short API calls (broker, Kubernetes, control-api).
 pub const SHORT_ACTIVITY_START_TO_CLOSE: Duration = Duration::from_secs(30);
-/// Bounded retries for the short activities; all are idempotent. After this many attempts the
-/// run ends `failed` (issue) or the failure is dropped (revoke, report).
+/// Bounded retries for the token and pod-delete activities; all are idempotent. After this many
+/// attempts the run ends `failed` (issue) or the failure is dropped (delete, revoke).
 pub const SHORT_ACTIVITY_MAX_ATTEMPTS: u32 = 5;
 const SHORT_ACTIVITY_RETRY_INITIAL_INTERVAL: Duration = Duration::from_millis(500);
+/// Longest wait between two `reportState` attempts. `reportState` retries until it succeeds
+/// (T120): control-api holds the run state users see, so a dropped report would leave the run
+/// `running` there for good and hold a slot of the run limit (SC-001, FR-007b).
+pub const REPORT_STATE_MAX_RETRY_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Patch marker of `deleteSandboxPod` (T118). Histories recorded before it replay without the
 /// activity; new runs record the marker and delete the pod.
@@ -101,6 +105,22 @@ fn short_options() -> ActivityOptions {
                 .initial_interval(SHORT_ACTIVITY_RETRY_INITIAL_INTERVAL)
                 .backoff_coefficient(2.0)
                 .maximum_attempts(SHORT_ACTIVITY_MAX_ATTEMPTS)
+                .build(),
+        )
+        .build()
+}
+
+/// `reportState`: same timeout and first interval as the short activities, but no attempt limit
+/// (`maximum_attempts` 0 = unlimited). A non-retryable error (e.g. the run is unknown) still ends
+/// the retries.
+fn report_options() -> ActivityOptions {
+    ActivityOptions::with_start_to_close_timeout(SHORT_ACTIVITY_START_TO_CLOSE)
+        .retry_policy(
+            RetryPolicy::builder()
+                .initial_interval(SHORT_ACTIVITY_RETRY_INITIAL_INTERVAL)
+                .backoff_coefficient(2.0)
+                .maximum_interval(REPORT_STATE_MAX_RETRY_INTERVAL)
+                .maximum_attempts(0)
                 .build(),
         )
         .build()
@@ -223,8 +243,9 @@ impl RunWorkflow {
             )
             .await;
 
-        // Report the final state once. If control-api stays down, the workflow result and the
-        // query still hold the state.
+        // Report the final state once. Retries until control-api accepts it (T120); only a
+        // non-retryable error ends the retries, and then the result and the query still hold the
+        // state.
         let _ = ctx
             .execute_activity(
                 RunActivities::report_state,
@@ -234,7 +255,7 @@ impl RunWorkflow {
                     state: outcome.state,
                     failure_reason: outcome.failure_reason.clone(),
                 },
-                short_options(),
+                report_options(),
             )
             .await;
         Ok(outcome)

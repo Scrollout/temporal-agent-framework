@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use control_api::{ControlApiConfig, RunWorkflowInput, StartFuture, WorkflowStarter};
+use control_api::{ControlApiConfig, RunWorkflowInput, StartFuture, Started, WorkflowStarter};
 use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
 
@@ -15,7 +15,7 @@ const ALLOWED: &str = "http://localhost:8081";
 struct NoStarter;
 impl WorkflowStarter for NoStarter {
     fn start_run(&self, _input: RunWorkflowInput) -> StartFuture<'_> {
-        Box::pin(async { Ok(()) })
+        Box::pin(async { Ok(Started::New) })
     }
 }
 

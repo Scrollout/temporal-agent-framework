@@ -4,9 +4,11 @@
 //! |-------------------------------|---------|------------|
 //! | `control_api.runs.started`    | counter | none       |
 //! | `control_api.runs.rejected`   | counter | `reason`   |
+//! | `control_api.runs.recovered`  | counter | none       |
 //!
-//! `reason` is `limit` (a start above the running maximum). No run id, no prompt in attributes:
-//! the correlation to a run is in the traces and logs.
+//! `recovered` counts runs whose missing workflow the reconciler started
+//! (`crate::reconcile`, T121). `reason` is `limit` (a start above the running maximum). No run
+//! id, no prompt in attributes: the correlation to a run is in the traces and logs.
 
 use telemetry::{Counter, RedactingMeter};
 

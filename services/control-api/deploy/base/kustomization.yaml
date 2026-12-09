@@ -16,6 +16,10 @@ configMapGenerator:
       # The one fixed owner until sign-in exists (data-model.md Run.owner_id). Row-level security
       # keys on it: a new value hides every earlier run.
       - CONTROL_API_OWNER_ID=single-user
+      # Run reconciler (T121): starts the workflow of a running run that has none. The minimum age
+      # must exceed the 10 s workflow start timeout.
+      - CONTROL_API_RECONCILE_INTERVAL_SECS=60   # INITIAL
+      - CONTROL_API_RECONCILE_MIN_AGE_SECS=60   # INITIAL
       - TELEMETRY_SERVICE_NAME=control-api
 generatorOptions:
   disableNameSuffixHash: true

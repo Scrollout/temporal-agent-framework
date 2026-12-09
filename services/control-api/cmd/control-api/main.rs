@@ -2,7 +2,8 @@
 //!
 //! Modes (first argument):
 //! - `serve` (default): reads the configuration, connects to PostgreSQL as `control_api_app`
-//!   and to Temporal, and serves the public and ingest APIs. SIGTERM or SIGINT stops it: no new
+//!   and to Temporal, and serves the public and ingest APIs. A reconciler starts the workflow
+//!   of runs that have none (T121). SIGTERM or SIGINT stops it: no new
 //!   connections, open requests get a bounded drain time, then telemetry is flushed.
 //! - `migrate` (admin process, factor XII; the T026 Job): applies the embedded `migrations/`
 //!   with the login from `DATABASE_URL` (`control_api`), then exits.
@@ -116,7 +117,7 @@ async fn serve() -> Result<(), String> {
         tracing::info!("shutdown requested before the Temporal connection was ready");
         return Ok(());
     };
-    let starter = Arc::new(TemporalStarter::new(
+    let starter: Arc<dyn control_api::WorkflowStarter> = Arc::new(TemporalStarter::new(
         client,
         &cfg.temporal.task_queue_prefix,
     ));
@@ -130,6 +131,15 @@ async fn serve() -> Result<(), String> {
         task_queue = %control_api::temporal::task_queue_name(&cfg.temporal.task_queue_prefix),
         "control-api listening"
     );
+
+    // Starts the workflow of runs that have none (T121): at startup, then at an interval.
+    let reconciler = tokio::spawn(control_api::reconcile::run(
+        control_api::store::RunStore::new(pool.clone()),
+        starter.clone(),
+        cfg.api.owner_id.clone(),
+        cfg.reconcile,
+        shutdown.clone(),
+    ));
 
     let mut stop = shutdown.clone();
     let server = axum::serve(listener, control_api::app(cfg.api, pool, starter))
@@ -148,6 +158,7 @@ async fn serve() -> Result<(), String> {
             DRAIN_TIMEOUT.as_secs()
         ),
     }
+    reconciler.abort();
     tracing::info!("control-api stopped");
     Ok(())
 }

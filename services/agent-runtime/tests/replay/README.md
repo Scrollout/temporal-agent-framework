@@ -24,7 +24,8 @@ RECORD_HISTORY_DIR=$PWD/tests/replay/histories AGENT_RUNTIME_TEST_TEMPORAL=<path
   cargo test --test run_workflow
 ```
 
-Each test writes `<case>.json` (`us1-happy`, `us1-provider-failure`, `us1-retries-exhausted`, `us1-issue-token-failure`, `us1-pod-deleted-after-retries`, `us1-pod-delete-failure`) via `WorkflowHistory::to_json`.
-The first four histories have no `delete-sandbox-pod` patch marker (T118); the last two have it.
+Each test writes `<case>.json` (`us1-happy`, `us1-provider-failure`, `us1-retries-exhausted`, `us1-issue-token-failure`, `us1-pod-deleted-after-retries`, `us1-pod-delete-failure`, `us1-report-state-retried`) via `WorkflowHistory::to_json`.
+The first four histories have no `delete-sandbox-pod` patch marker (T118); the others have it.
+`us1-report-state-retried` (T120): `reportState` succeeds after more attempts than the old limit of 5.
 To record one case only: append the test name, e.g. `cargo test --test run_workflow -- exhausted_retries_delete_the_pod_before_revoke`.
 Record only for new cases: never overwrite a committed history. Check the files for `rtk_` and `sk-ant-` (the harness checks too).

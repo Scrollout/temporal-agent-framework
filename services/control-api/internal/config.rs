@@ -7,6 +7,8 @@ use std::fmt;
 use std::net::SocketAddr;
 
 use crate::ControlApiConfig;
+use crate::reconcile::ReconcileConfig;
+use crate::temporal::START_TIMEOUT;
 
 pub const ENV_DATABASE_URL: &str = "DATABASE_URL";
 pub const ENV_LISTEN_ADDR: &str = "CONTROL_API_LISTEN_ADDR";
@@ -19,6 +21,8 @@ pub const ENV_CORS_ALLOWED_ORIGINS: &str = "CONTROL_API_CORS_ALLOWED_ORIGINS";
 pub const ENV_TEMPORAL_ADDRESS: &str = "CONTROL_API_TEMPORAL_ADDRESS";
 pub const ENV_TEMPORAL_NAMESPACE: &str = "CONTROL_API_TEMPORAL_NAMESPACE";
 pub const ENV_TASK_QUEUE_PREFIX: &str = "CONTROL_API_TASK_QUEUE_PREFIX";
+pub const ENV_RECONCILE_INTERVAL_SECS: &str = "CONTROL_API_RECONCILE_INTERVAL_SECS";
+pub const ENV_RECONCILE_MIN_AGE_SECS: &str = "CONTROL_API_RECONCILE_MIN_AGE_SECS";
 
 /// Pool size when `CONTROL_API_DB_POOL_SIZE` is unset. Each open event stream holds one
 /// connection (PostgreSQL LISTEN), so the pool bounds the number of open streams too.
@@ -71,6 +75,8 @@ pub struct ServeConfig {
     pub pool_size: u32,
     pub temporal: TemporalConfig,
     pub api: ControlApiConfig,
+    /// Run reconciler (T121).
+    pub reconcile: ReconcileConfig,
 }
 
 /// Reads `DATABASE_URL` for the `migrate` mode (login `control_api`, Secret
@@ -196,6 +202,8 @@ impl ServeConfig {
         let address = get(ENV_TEMPORAL_ADDRESS);
         let namespace = get(ENV_TEMPORAL_NAMESPACE);
         let prefix = get(ENV_TASK_QUEUE_PREFIX);
+        let reconcile_interval = get(ENV_RECONCILE_INTERVAL_SECS);
+        let reconcile_min_age = get(ENV_RECONCILE_MIN_AGE_SECS);
         let mut invalid = Vec::new();
 
         let listen_addr = listen.and_then(|v| {
@@ -205,6 +213,26 @@ impl ServeConfig {
         });
         let max_prompt_chars = positive::<usize>(max_prompt, ENV_MAX_PROMPT_CHARS, &mut invalid);
         let max_running_runs = positive::<u32>(max_running, ENV_MAX_RUNNING_RUNS, &mut invalid);
+        let reconcile_interval = positive::<u64>(
+            reconcile_interval,
+            ENV_RECONCILE_INTERVAL_SECS,
+            &mut invalid,
+        );
+        // The minimum age MUST exceed the start timeout: a start in progress is never raced.
+        let reconcile_min_age =
+            positive::<u64>(reconcile_min_age, ENV_RECONCILE_MIN_AGE_SECS, &mut invalid).and_then(
+                |secs| {
+                    if secs > START_TIMEOUT.as_secs() {
+                        Some(secs)
+                    } else {
+                        invalid.push(format!(
+                            "{ENV_RECONCILE_MIN_AGE_SECS} must be greater than the workflow start timeout ({} s)",
+                            START_TIMEOUT.as_secs()
+                        ));
+                        None
+                    }
+                },
+            );
         let pool_size = match non_blank(&lookup, ENV_DB_POOL_SIZE) {
             None => Some(DEFAULT_DB_POOL_SIZE),
             v => positive::<u32>(v, ENV_DB_POOL_SIZE, &mut invalid),
@@ -254,6 +282,8 @@ impl ServeConfig {
             address,
             namespace,
             prefix,
+            reconcile_interval,
+            reconcile_min_age,
         ) {
             (
                 Some(listen_addr),
@@ -266,6 +296,8 @@ impl ServeConfig {
                 Some(address),
                 Some(namespace),
                 Some(task_queue_prefix),
+                Some(interval),
+                Some(min_age),
             ) if err.is_empty() => Ok(Self {
                 listen_addr,
                 database_url,
@@ -281,6 +313,10 @@ impl ServeConfig {
                     max_running_runs,
                     ingest_token,
                     cors_allowed_origins,
+                },
+                reconcile: ReconcileConfig {
+                    interval: std::time::Duration::from_secs(interval),
+                    min_age: std::time::Duration::from_secs(min_age),
                 },
             }),
             _ => Err(err),
@@ -310,6 +346,8 @@ mod tests {
             ),
             (ENV_TEMPORAL_NAMESPACE, "default"),
             (ENV_TASK_QUEUE_PREFIX, "agent-runtime"),
+            (ENV_RECONCILE_INTERVAL_SECS, "60"),
+            (ENV_RECONCILE_MIN_AGE_SECS, "120"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -345,6 +383,19 @@ mod tests {
             "http://temporal-frontend.platform.svc.cluster.local:7233"
         );
         assert_eq!(c.temporal.task_queue_prefix, "agent-runtime");
+        assert_eq!(c.reconcile.interval, std::time::Duration::from_secs(60));
+        assert_eq!(c.reconcile.min_age, std::time::Duration::from_secs(120));
+    }
+
+    #[test]
+    fn reconcile_min_age_must_exceed_the_start_timeout() {
+        let at_timeout = START_TIMEOUT.as_secs().to_string();
+        let e = failed(load(
+            &env(&[(ENV_RECONCILE_MIN_AGE_SECS, at_timeout.as_str())]),
+            TOKEN,
+        ));
+        assert_eq!(e.invalid.len(), 1, "{e}");
+        assert!(e.to_string().contains(ENV_RECONCILE_MIN_AGE_SECS), "{e}");
     }
 
     #[test]
@@ -360,6 +411,8 @@ mod tests {
             ENV_TEMPORAL_ADDRESS,
             ENV_TEMPORAL_NAMESPACE,
             ENV_TASK_QUEUE_PREFIX,
+            ENV_RECONCILE_INTERVAL_SECS,
+            ENV_RECONCILE_MIN_AGE_SECS,
         ] {
             assert!(e.missing.contains(&n.to_owned()), "{n}");
         }

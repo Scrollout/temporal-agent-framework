@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 pub mod config;
 pub mod http;
+pub mod reconcile;
 pub mod store;
 pub mod temporal;
 
@@ -42,8 +43,17 @@ pub struct RunWorkflowInput {
     pub prompt: String,
 }
 
+/// Outcome of a successful [`WorkflowStarter::start_run`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Started {
+    /// This call started the workflow.
+    New,
+    /// The workflow `run-<runId>` already existed (running or closed); nothing was started.
+    Existing,
+}
+
 /// Boxed future returned by [`WorkflowStarter`] (keeps the trait object-safe).
-pub type StartFuture<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
+pub type StartFuture<'a> = Pin<Box<dyn Future<Output = Result<Started, String>> + Send + 'a>>;
 
 /// Starts `RunWorkflow` with workflow ID `run-<runId>`. [`temporal::TemporalStarter`] implements
 /// it in production; tests use a fake.
