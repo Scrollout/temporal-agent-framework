@@ -8,6 +8,7 @@ nothing was applied there.
 - `kustomization.yaml`: PostgreSQL = `../base` + patches (storage, resources).
 - `temporal-values.yaml`: Temporal Helm values on top of `../base/temporal-values.yaml`.
 - `argocd-application.yaml`: ArgoCD Applications `postgres-prod` (Kustomize path) and `temporal-prod` (Helm chart 1.9.0 + values ref, sync retry). Two Applications: ArgoCD runs the chart's schema hook before all other resources of the same Application.
+- `argocd-application.yaml` also holds `otel-collector-prod` (OpenTelemetry Collector chart 0.184.3, values `../base/otel-collector-values.yaml`; R15: OTLP/HTTP 4318, `debug` exporter, no backend). Read spans: `kubectl -n platform logs deploy/otel-collector`.
 - `network/`: NetworkPolicies for `agents` and `agents-sandbox` (base: `../base/network`). Patches the Kubernetes API server address for agent-runtime egress.
   Change it: edit the `value` in `network/kustomization.yaml` (check: `kubectl get endpoints kubernetes -n default`). `kubectl port-forward` bypasses NetworkPolicy.
 - `apply-application.sh`: fills the placeholders and applies the Applications. Application `network-prod` applies `network/` with the platform.

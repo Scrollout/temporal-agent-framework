@@ -307,3 +307,38 @@ Versions were checked on 2026-12-08 against crates.io, npm, and GitHub releases.
   - Multi-turn input → long-lived sandbox or Agent SDK `streamInput()`.
 - **Hygiene**: the runner and logs do not echo the prompt. `kubectl describe` shows env values:
   keep the sandbox namespace readable by operators only.
+
+## R15. Telemetry collector and backend
+
+- **Decision**: deploy a pinned OpenTelemetry Collector in namespace `platform`: official Helm chart,
+  `mode=deployment`, one replica, OTLP/HTTP receiver on 4318, `debug` exporter, no backend. Service
+  `otel-collector` (the host already in the overlays). Decision: 2026-12-09, owner.
+- **Rationale**:
+  - Constitution VII and FR-016 require emission. They name no backend, retention or query UI.
+  - `libs/telemetry` exports traces only (OTLP/HTTP protobuf, `/v1/traces`). Logs go to stdout. Metrics
+    have no OTLP exporter. Redaction runs before export, so the collector sees redacted spans.
+  - The T029 canary search reads the collector output with `kubectl logs`.
+  - Chart: "requires that `mode` is set" (daemonset, deployment, statefulset).
+    https://opentelemetry.io/docs/platforms/kubernetes/helm/collector/
+  - Distributions: "The components included in the distributions can be found in the `manifest.yaml` of
+    each distribution." https://opentelemetry.io/docs/collector/distributions/
+  - A backend adds storage, memory, and ops work with no spec need. otel-lgtm: "intended for
+    development, demo, and testing environments". https://github.com/grafana/docker-otel-lgtm
+  - Jaeger v2: "Only tracing data is accepted, since Jaeger does not store other telemetry types."
+    https://www.jaegertracing.io/docs/latest/architecture/apis/
+  - Not documented in the sources read: collector CPU and memory, Jaeger footprint and licence, OpenObserve
+    single-node footprint, Tempo sizing. The `debug` exporter page was not fetched; its use for output
+    on stdout is verified by the local run in T097.
+- **Alternatives considered**:
+  - Collector + Jaeger v2: traces only, no logs or metrics; the runner-up when a trace UI is wanted.
+  - Collector + Tempo, Loki, Prometheus, Grafana: 4 to 5 charts, heavy for dev.
+  - grafana/otel-lgtm: vendor says development, demo and test only.
+  - SigNoz: "At least 4GB of memory allocated to Docker"; too heavy for dev.
+  - OpenObserve: AGPL-3.0 needs a licence review.
+  - Export disabled: fails FR-016 for traces.
+- **When to revisit**:
+  - A retention or search requirement → add a backend (Jaeger v2 first).
+  - `libs/telemetry` gains log and metric export → pick a store for them.
+  - Dashboards wanted in test or prod → Grafana stack, or otel-lgtm on dev only.
+  - Collector footprint above the R13 budget.
+- **Confidence**: medium. "Diagnose incidents" (Principle VII rationale) is weak without a store.

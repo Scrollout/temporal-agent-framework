@@ -1,8 +1,9 @@
 # Network policies for all environments (T013). Principle IV: deny by default.
 #
 # NAMESPACE AND LABEL SCHEME (later service tasks MUST follow it)
-#   platform         PostgreSQL (label app=postgres) and Temporal (Helm chart labels
-#                    app.kubernetes.io/name=temporal). Created by the platform install.
+#   platform         PostgreSQL (label app=postgres), Temporal (Helm chart labels
+#                    app.kubernetes.io/name=temporal) and the OpenTelemetry Collector (Helm chart
+#                    label app.kubernetes.io/name=opentelemetry-collector). Created by the platform install.
 #   agents           control-api, agent-runtime, credential-broker, ui. Pod label
 #                    app.kubernetes.io/name=<service>. Every service listens on TCP 8080
 #                    (control-api: public + /internal/v1 ingest; credential-broker: model
@@ -138,6 +139,22 @@ spec:
               - {key: app.kubernetes.io/name, operator: In, values: [control-api, credential-broker]}
       ports: [{protocol: TCP, port: 5432}]
 ---
+# OpenTelemetry Collector (R15, T097): OTLP/HTTP on 4318 from the services that export telemetry.
+# The collector has no egress (debug exporter only). Probes come from the kubelet on the node.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: otel-collector-ingress, namespace: platform}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: opentelemetry-collector}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: agents}}
+          podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [control-api, agent-runtime, credential-broker]}
+      ports: [{protocol: TCP, port: 4318}]
+---
 # ===== agents =====
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -241,6 +258,21 @@ spec:
             cidr: 0.0.0.0/0
             except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
       ports: [{protocol: TCP, port: 443}]
+---
+# Telemetry export: control-api, agent-runtime and credential-broker send OTLP/HTTP to the collector in platform.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: telemetry-egress, namespace: agents}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/name, operator: In, values: [control-api, agent-runtime, credential-broker]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: platform}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: opentelemetry-collector}}
+      ports: [{protocol: TCP, port: 4318}]
 ---
 # ===== agents-sandbox =====
 apiVersion: networking.k8s.io/v1

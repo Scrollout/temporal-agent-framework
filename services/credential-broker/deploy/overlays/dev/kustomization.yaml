@@ -13,7 +13,6 @@ configMapGenerator:
       - BROKER_UPSTREAM_BASE_URL=https://api.anthropic.com
       - BROKER_TOKEN_TTL_SECONDS=3600   # INITIAL
       - BROKER_REQUEST_LIMIT=200   # INITIAL
-      # PLACEHOLDER: no OTLP collector is deployed yet. Set the real endpoint.
       - TELEMETRY_OTLP_ENDPOINT=http://otel-collector.platform.svc.cluster.local:4318
       - TELEMETRY_LOG_LEVEL=debug
 # Image pin: CI or promotion replaces newName and digest (same digest as the migrate Job, same digest in every environment, SC-007).

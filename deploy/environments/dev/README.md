@@ -89,6 +89,7 @@ Shared with test and prod, in `../base`: `postgres.yaml`, the PostgreSQL image p
 
 - PostgreSQL: one StatefulSet (`postgres:16.6`, 5 GiB local-path PVC) in namespace `platform`.
   Databases `temporal`, `temporal_visibility`, `control_api`, `credential_broker`; one role per database.
+- OpenTelemetry Collector: official Helm chart (`OTEL_COLLECTOR_CHART_VERSION` in `versions.env`), values `../base/otel-collector-values.yaml`; OTLP/HTTP on `otel-collector.platform.svc.cluster.local:4318`, `debug` exporter, no backend (R15). Read spans: `kubectl -n platform logs deploy/otel-collector`.
 - Temporal: official Helm chart 1.9.0 (server 1.32.3), PostgreSQL for persistence and visibility, UI on.
   No Cassandra, OpenSearch, Prometheus or Grafana. `numHistoryShards` is 4 (dev only, fixed after install).
 - Passwords: `../base/create-postgres-secret.sh` (called by `install.sh`) generates Secret `postgres-credentials` on first run. Never in git.
