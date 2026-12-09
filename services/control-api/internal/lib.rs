@@ -1,1 +1,52 @@
 //! control-api library.
+//!
+//! Test-first stub (T044). Behaviour comes with T049–T053 (store, public API, ingest API) and
+//! T055 (entry point). Contracts: `api/v1/main.tsp` (public), `api/v1/internal.md` (ingest).
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+/// Service settings (constitution VIII: all from configuration). No `Debug`: holds the ingest
+/// credential.
+#[derive(Clone)]
+pub struct ControlApiConfig {
+    /// The one fixed owner until sign-in exists (data-model.md Run.owner_id). Every public
+    /// request runs with `app.owner_id` set to this value.
+    pub owner_id: String,
+    /// Maximum prompt length in Unicode scalar values (`str::chars`), not bytes
+    /// (data-model.md Run.prompt).
+    pub max_prompt_chars: usize,
+    /// Maximum number of runs in state `running` (FR-007b). A start at this count gets `429`.
+    pub max_running_runs: u32,
+    /// Service credential of the ingest API. Callers send `Authorization: Bearer <value>`.
+    pub ingest_token: String,
+}
+
+/// Input of `agent-runtime.RunWorkflow` (contracts/internal-contracts.md §1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunWorkflowInput {
+    pub run_id: String,
+    pub owner_id: String,
+    pub prompt: String,
+}
+
+/// Boxed future returned by [`WorkflowStarter`] (keeps the trait object-safe).
+pub type StartFuture<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
+
+/// Starts `RunWorkflow` with workflow ID `run-<runId>`. The Temporal client implements it in
+/// production (T055); tests use a fake.
+pub trait WorkflowStarter: Send + Sync + 'static {
+    fn start_run(&self, input: RunWorkflowInput) -> StartFuture<'_>;
+}
+
+/// Builds the router: public API (`/v1/runs...`) and ingest API (`/internal/v1/runs/...`).
+/// `pool` connects as `control_api_runtime`.
+pub fn app(
+    config: ControlApiConfig,
+    pool: sqlx::PgPool,
+    starter: Arc<dyn WorkflowStarter>,
+) -> axum::Router {
+    let _ = (config, pool, starter);
+    todo!("T050–T053 (store, public API, ingest API)")
+}

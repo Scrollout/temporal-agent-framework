@@ -110,7 +110,7 @@ workflow skeleton. No user story starts before this phase is complete.
 
 ### Tests for User Story 1
 
-- [ ] T044 [P] [US1] Contract tests for `POST /v1/runs` (201; 400 for empty prompt per data-model.md Run.prompt; 429 above the maximum per FR-007b), `GET /v1/runs/{id}`, `GET /v1/runs/{id}/output`, and the SSE `events` stream in `services/control-api/tests/contract/runs_api.rs`
+- [X] T044 [P] [US1] Contract tests for `POST /v1/runs` (201; 400 for empty prompt per data-model.md Run.prompt; 429 above the maximum per FR-007b), `GET /v1/runs/{id}`, `GET /v1/runs/{id}/output`, and the SSE `events` stream in `services/control-api/tests/contract/runs_api.rs`
 - [ ] T045 [P] [US1] Contract tests for the ingest API (duplicate `seq` ignored per data-model.md OutputChunk.seq; 409 after a final state; final state written once per data-model.md Run.state, Run.ended_at) in `services/control-api/tests/contract/ingest_api.rs`
 - [ ] T046 [P] [US1] Activity test for `executeInSandbox` (forwards chunks in order, reports `completed`; on provider rate-limit waits and retries within configured limits, then completes or fails with a readable reason; if the sandbox cannot start, reports `failed` with a readable reason) in `services/agent-runtime/tests/integration/execute_in_sandbox.rs`
 - [ ] T047 [P] [US1] UI tests (start form rejects empty prompt; run view appends streamed chunks; shows final state) in `apps/ui/tests/run.test.ts`
