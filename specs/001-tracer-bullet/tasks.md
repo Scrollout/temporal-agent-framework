@@ -270,3 +270,8 @@ T056, T057               # UI and its container, while T050–T055 proceed
 ## Phase 10: Convergence
 
 - [X] T099 Emit at least one metric from each deployed service (`services/credential-broker`, `services/agent-runtime`) through `telemetry::meter`; done when a test with an in-memory exporter sees each metric per FR-016 and Constitution VII (missing)
+
+## Phase 11: Convergence
+
+- [X] T100 Wire the start form and run view into the app: add `apps/ui/index.html`; in `apps/ui/src/main.ts` mount `mountStartView`, switch to `mountRunView` on `onStarted`, and put the run id in the URL (e.g. `#/runs/{id}`) so a reload reopens the run; take the API base URL at runtime (same origin or a runtime config file), not at build time; done when `npm run build` emits the static files and `tests/e2e/start_stream.spec.ts` can open `/` per US1/AC1, US1/AC2, FR-001, FR-015 (missing)
+- [X] T101 Show a readable message in the run view's `role="alert"` when the event stream closes without a final `state` event (EventSource `error` with `readyState` CLOSED, e.g. 404); add a test in `apps/ui/tests/run.test.ts` per FR-003, FR-007 (partial)

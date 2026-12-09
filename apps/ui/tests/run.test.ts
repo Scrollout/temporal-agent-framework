@@ -159,6 +159,7 @@ describe("start form", () => {
 class FakeEventSource implements EventSourceLike {
   readonly listeners = new Map<string, ((event: MessageEvent<string>) => void)[]>();
   closed = false;
+  readyState = 1;
 
   constructor(readonly url: string) {}
 
@@ -173,6 +174,11 @@ class FakeEventSource implements EventSourceLike {
   emit(type: string, data: unknown, lastEventId = ""): void {
     const event = new MessageEvent<string>(type, { data: JSON.stringify(data), lastEventId });
     for (const listener of this.listeners.get(type) ?? []) listener(event);
+  }
+
+  fail(readyState: number): void {
+    this.readyState = readyState;
+    for (const listener of this.listeners.get("error") ?? []) listener(new MessageEvent("error"));
   }
 
   chunk(seq: number, chunkText: string): void {
@@ -287,6 +293,30 @@ describe("run view", () => {
   it("shows a readable message for an unknown run", async () => {
     setupRun(problem(404, "Run not found."));
     await vi.waitFor(() => expect(alertText()).toContain("Run not found."));
+  });
+
+  it("shows a readable message when the stream closes without a final state", async () => {
+    const { events } = setupRun();
+    const source = await events();
+    source.chunk(1, "partial");
+    source.fail(2);
+    expect(alertText()).not.toBe("");
+    expect(output()).toBe("partial");
+  });
+
+  it("shows no message while the browser is reconnecting", async () => {
+    const { events } = setupRun();
+    const source = await events();
+    source.fail(0);
+    expect(alertText()).toBe("");
+  });
+
+  it("keeps the failure reason when the stream closes after the final state", async () => {
+    const { events } = setupRun();
+    const source = await events();
+    source.emit("state", { state: RunState.Failed, failureReason: "Provider error." });
+    source.fail(2);
+    expect(alertText()).toContain("Provider error.");
   });
 
   it("closes the stream when the view is disposed", async () => {

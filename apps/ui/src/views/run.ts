@@ -8,6 +8,8 @@ import { isProblem, type RunsClient } from "../api/client.js";
 export interface EventSourceLike {
   addEventListener(type: string, listener: (event: MessageEvent<string>) => void): void;
   close(): void;
+  // 0 CONNECTING, 1 OPEN, 2 CLOSED (the EventSource values).
+  readonly readyState: number;
 }
 
 export interface RunViewDeps {
@@ -20,6 +22,7 @@ export interface RunViewHandle {
   dispose(): void;
 }
 
+const EVENT_SOURCE_CLOSED = 2;
 const FINAL_STATES = new Set(["completed", "stopped", "failed"]);
 
 function parse(event: MessageEvent<string>): Map<string, unknown> | undefined {
@@ -45,6 +48,7 @@ export function mountRunView(root: HTMLElement, runId: string, deps: RunViewDeps
   let disposed = false;
   let lastSeq = 0;
   let source: EventSourceLike | undefined;
+  let ended = false;
 
   const close = (): void => {
     source?.close();
@@ -69,7 +73,16 @@ export function mountRunView(root: HTMLElement, runId: string, deps: RunViewDeps
       status.textContent = state;
       const reason = data?.get("failureReason");
       alert.textContent = state === "failed" && typeof reason === "string" ? reason : "";
-      if (FINAL_STATES.has(state)) close();
+      if (FINAL_STATES.has(state)) {
+        ended = true;
+        close();
+      }
+    });
+    // The browser reconnects by itself while readyState is CONNECTING. CLOSED means it gave up
+    // (e.g. 404): tell the user, unless the run already ended.
+    es.addEventListener("error", () => {
+      if (ended || disposed || es.readyState !== EVENT_SOURCE_CLOSED) return;
+      alert.textContent = "The live output stopped before the run ended. Reload to try again.";
     });
   };
 
