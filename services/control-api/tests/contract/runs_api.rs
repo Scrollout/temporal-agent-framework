@@ -28,7 +28,9 @@ use std::str::FromStr;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use control_api::{ControlApiConfig, RunWorkflowInput, StartFuture, Started, WorkflowStarter};
+use control_api::{
+    ControlApiConfig, RunWorkflowInput, StartFuture, Started, StopFuture, WorkflowStarter,
+};
 use futures_util::StreamExt;
 use sqlx::migrate::Migrator;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgRow};
@@ -160,6 +162,9 @@ impl WorkflowStarter for FakeStarter {
             Ok(Started::New)
         };
         Box::pin(async move { result })
+    }
+    fn stop_run(&self, run_id: String) -> StopFuture<'_> {
+        panic!("the runs API tests send no stop: {run_id}");
     }
 }
 

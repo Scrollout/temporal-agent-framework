@@ -1,15 +1,22 @@
 //! `agent-runtime.RunWorkflow` (contract: contracts/internal-contracts.md section 1).
 //!
 //! Flow: issueRunToken, executeInSandbox, deleteSandboxPod, revokeRunToken, reportState. Any
-//! activity failure ends the run `failed` (a result, not a workflow failure). The `stop` signal
-//! belongs to T060.
+//! activity failure ends the run `failed` (a result, not a workflow failure).
+//!
+//! Signal `stop` (T062): cancels `executeInSandbox` and ends the run `stopped`. The workflow waits
+//! until the activity has handled the cancellation (it deletes the pod and stops forwarding,
+//! T063), so no chunk reaches control-api after `reportState(stopped)`. Then it deletes the pod,
+//! revokes the token and reports as on every other path. A stop during `issueRunToken` skips the
+//! sandbox. A stop after `executeInSandbox` ended changes nothing.
+use std::pin::pin;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use temporalio_common::RetryPolicy;
 use temporalio_macros::{workflow, workflow_methods};
 use temporalio_sdk::{
-    ActivityExecutionError, ActivityOptions, WorkflowContext, WorkflowContextView, WorkflowResult,
+    ActivityCancellationType, ActivityExecutionError, ActivityOptions, CancellableFuture,
+    SyncWorkflowContext, WorkflowContext, WorkflowContextView, WorkflowResult, workflows::select,
 };
 
 use crate::activities::{ExecuteInSandboxInput, ReportStateInput, RunActivities};
@@ -83,11 +90,15 @@ pub struct RunOutcome {
 #[derive(Default)]
 pub struct RunWorkflow {
     outcome: RunOutcome,
+    /// Set by the `stop` signal.
+    stop_requested: bool,
 }
 
 fn execute_options() -> ActivityOptions {
     ActivityOptions::with_start_to_close_timeout(EXECUTE_START_TO_CLOSE)
         .heartbeat_timeout(EXECUTE_HEARTBEAT_TIMEOUT)
+        // On `stop`, wait until the activity has deleted the pod and stopped forwarding.
+        .cancellation_type(ActivityCancellationType::WaitCancellationCompleted)
         .retry_policy(
             RetryPolicy::builder()
                 .initial_interval(EXECUTE_RETRY_INITIAL_INTERVAL)
@@ -193,9 +204,15 @@ impl RunWorkflow {
                 state: RunState::Failed,
                 failure_reason: Some(failure_reason(ISSUE_TOKEN_TEXT, &e)),
             },
+            // Stopped while the token was issued: no sandbox, no pod to delete.
+            Ok(_) if ctx.state(|w| w.stop_requested) => RunOutcome {
+                state: RunState::Stopped,
+                failure_reason: None,
+            },
             Ok(token) => {
-                let executed = ctx
-                    .execute_activity(
+                // `None`: `stop` arrived first and the activity has handled the cancellation.
+                let executed = {
+                    let mut execute = pin!(ctx.execute_activity(
                         RunActivities::execute_in_sandbox,
                         ExecuteInSandboxInput {
                             run_id: run_id.clone(),
@@ -204,8 +221,19 @@ impl RunWorkflow {
                             secret_name: token.secret_name,
                         },
                         execute_options(),
-                    )
-                    .await;
+                    ));
+                    let mut stop = pin!(ctx.wait_condition(|w| w.stop_requested));
+                    // Biased: if the activity ended in the same task as the stop, it wins.
+                    select! {
+                        result = execute.as_mut() => Some(result),
+                        _ = stop.as_mut() => {
+                            execute.cancel();
+                            // Its result (cancelled, or an end that raced the stop) is not used.
+                            let _ = execute.as_mut().await;
+                            None
+                        }
+                    }
+                };
                 // Delete the pod once, whatever the outcome. `executeInSandbox` cannot delete it
                 // when its retries end on a retryable error or a timeout. A failed delete does
                 // not change the run state.
@@ -219,11 +247,15 @@ impl RunWorkflow {
                         .await;
                 }
                 match executed {
-                    Ok(()) => RunOutcome {
+                    None => RunOutcome {
+                        state: RunState::Stopped,
+                        failure_reason: None,
+                    },
+                    Some(Ok(())) => RunOutcome {
                         state: RunState::Completed,
                         failure_reason: None,
                     },
-                    Err(e) => RunOutcome {
+                    Some(Err(e)) => RunOutcome {
                         state: RunState::Failed,
                         failure_reason: Some(failure_reason(EXECUTE_TEXT, &e)),
                     },
@@ -259,6 +291,12 @@ impl RunWorkflow {
             )
             .await;
         Ok(outcome)
+    }
+
+    /// `stop`: no payload. Ends a running run `stopped`; on a run that has ended it changes nothing.
+    #[signal(name = "stop")]
+    pub fn stop(&mut self, _ctx: &mut SyncWorkflowContext<Self>) {
+        self.stop_requested = true;
     }
 
     #[query]

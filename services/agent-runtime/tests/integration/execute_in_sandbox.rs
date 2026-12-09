@@ -43,7 +43,7 @@ use std::{
 use agent_runtime::{
     activities::{
         ExecuteInSandboxInput, ReportStateInput,
-        sandbox::{ExecuteConfig, SandboxError, SandboxService},
+        sandbox::{ExecuteConfig, ExecuteEnd, SandboxError, SandboxService},
     },
     sandbox::pod::{PodRequest, RunnerBackend, SandboxConfig, build_pod, pod_name},
     workflows::run::RunState,
@@ -814,6 +814,111 @@ async fn a_retryable_error_keeps_the_pod_for_the_retry() {
     assert!(err.retryable);
     assert_eq!(f.deletes(), 0, "{:?}", f.kube_requests());
     assert!(f.kube.lock().unwrap().pod.is_some(), "the retry reattaches");
+}
+
+// ---------- cancellation (T063, `stop`) ----------
+
+/// A runner that streams one chunk every 50 ms for about 10 s.
+fn long_answer() -> Vec<Step> {
+    let mut steps = Vec::new();
+    for seq in 1..=200 {
+        steps.push(chunk(seq, "word "));
+        steps.push(Step::Pause(Duration::from_millis(50)));
+    }
+    steps.push(done());
+    steps
+}
+
+impl Fixture {
+    /// Runs `execute_or_cancel`; `cancel` fires the cancellation.
+    async fn execute_cancellable(
+        &self,
+        cancel: tokio::sync::oneshot::Receiver<()>,
+    ) -> Result<ExecuteEnd, SandboxError> {
+        let beats = self.heartbeats.clone();
+        let heartbeat = move |seq: u32| beats.lock().unwrap().push(seq);
+        let cancelled = async move {
+            let _ = cancel.await;
+        };
+        tokio::time::timeout(
+            EXECUTE_TIMEOUT,
+            self.service
+                .execute_or_cancel(&input(), 0, &heartbeat, cancelled),
+        )
+        .await
+        .expect("executeInSandbox must not hang")
+    }
+}
+
+#[tokio::test]
+async fn cancel_deletes_the_pod_and_stops_forwarding() {
+    let f = Arc::new(Fixture::new(Kube::new(Start::Runs, long_answer(), 0)).await);
+    let (cancel, cancelled) = tokio::sync::oneshot::channel();
+    let run = {
+        let f = f.clone();
+        tokio::spawn(async move { f.execute_cancellable(cancelled).await })
+    };
+    let deadline = Instant::now() + EXECUTE_TIMEOUT;
+    while f.forwarded().len() < 3 {
+        assert!(Instant::now() < deadline, "no chunks forwarded");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let cancelled_at = Instant::now();
+    cancel.send(()).unwrap();
+    let end = run.await.unwrap().expect("a cancel is not an error");
+    assert!(
+        cancelled_at.elapsed() < Duration::from_secs(2),
+        "cancel took {:?}",
+        cancelled_at.elapsed()
+    );
+    assert_eq!(end, ExecuteEnd::Cancelled);
+    assert!(f.kube.lock().unwrap().pod.is_none(), "the pod is deleted");
+    assert_eq!(f.deletes(), 1, "{:?}", f.kube_requests());
+
+    // Output so far stays; nothing is forwarded after the cancel.
+    let forwarded = f.forwarded();
+    assert!(forwarded.len() >= 3);
+    assert!(forwarded.len() < 200, "the run was cut short");
+    let calls = f.ingest_calls().len();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        f.ingest_calls().len(),
+        calls,
+        "no ingest call after the cancel"
+    );
+    assert!(
+        !f.ingest_calls().iter().any(|c| c.path.ends_with("/state")),
+        "the workflow reports the state, not the activity"
+    );
+}
+
+#[tokio::test]
+async fn cancel_before_the_pod_runs_leaves_no_pod() {
+    let f = Fixture::new(Kube::new(Start::Never, long_answer(), 0)).await;
+    let (cancel, cancelled) = tokio::sync::oneshot::channel();
+    let kube = f.kube.clone();
+    tokio::spawn(async move {
+        // Cancel once the pod exists (it stays Pending).
+        while kube.lock().unwrap().pod.is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let _ = cancel.send(());
+    });
+    let end = f.execute_cancellable(cancelled).await.expect("cancelled");
+    assert_eq!(end, ExecuteEnd::Cancelled);
+    assert!(f.kube.lock().unwrap().pod.is_none(), "no pod remains");
+    assert!(f.forwarded().is_empty());
+}
+
+#[tokio::test]
+async fn a_run_that_ends_first_is_not_cancelled() {
+    let f = Fixture::new(Kube::new(Start::Runs, vec![chunk(1, "one"), done()], 0)).await;
+    let (_cancel, cancelled) = tokio::sync::oneshot::channel::<()>();
+    let end = f.execute_cancellable(cancelled).await.expect("completed");
+    assert_eq!(end, ExecuteEnd::Done);
+    assert_eq!(f.forwarded(), expected(&[(1, "one")]));
+    assert_eq!(f.deletes(), 1, "{:?}", f.kube_requests());
 }
 
 /// T118: `deleteSandboxPod` removes the pod that a retryable error left, and is idempotent.

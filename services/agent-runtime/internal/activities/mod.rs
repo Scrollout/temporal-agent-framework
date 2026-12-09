@@ -2,7 +2,8 @@
 //!
 //! Names and payload types are fixed here. `issueRunToken` and `revokeRunToken` are implemented
 //! in `token` (T039); `executeInSandbox` and `reportState` in `sandbox` (T054);
-//! `deleteSandboxPod` in `sandbox` (T118).
+//! `deleteSandboxPod` in `sandbox` (T118); cancellation of `executeInSandbox` on `stop` in
+//! `sandbox` (T063).
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -16,7 +17,7 @@ pub mod metrics;
 pub mod sandbox;
 pub mod token;
 
-use sandbox::{SandboxError, SandboxService};
+use sandbox::{ExecuteEnd, SandboxError, SandboxService};
 use token::{TokenError, TokenService};
 
 /// Activity names from the contract.
@@ -25,6 +26,12 @@ pub const EXECUTE_IN_SANDBOX: &str = "executeInSandbox";
 pub const REVOKE_RUN_TOKEN: &str = "revokeRunToken";
 pub const REPORT_STATE: &str = "reportState";
 pub const DELETE_SANDBOX_POD: &str = "deleteSandboxPod";
+
+/// Longest time the worker holds an activity heartbeat before it sends it (worker option
+/// `max_heartbeat_throttle_interval`). The server delivers a cancellation (`stop`) only in the
+/// answer to a heartbeat, so this bounds the stop latency while the runner streams. The SDK
+/// default is 80% of the heartbeat timeout (24 s for `executeInSandbox`).
+pub const HEARTBEAT_THROTTLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Output of `issueRunToken`: the per-run Secret name. The token itself never leaves the activity.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -105,10 +112,19 @@ impl RunActivities {
         let heartbeat = move |seq: u32| {
             let _ = tx.send(seq);
         };
-        let result = self.sandbox.execute(&input, after_seq, &heartbeat).await;
+        // `stop` (T063): the cancellation arrives with the answer to a heartbeat.
+        let cancelled = ctx.cancelled();
+        let result = self
+            .sandbox
+            .execute_or_cancel(&input, after_seq, &heartbeat, cancelled)
+            .await;
         drop(heartbeat);
         let _ = recorder.await;
-        result.map_err(SandboxError::into_activity_error)
+        match result {
+            Ok(ExecuteEnd::Done) => Ok(()),
+            Ok(ExecuteEnd::Cancelled) => Err(ActivityError::cancelled()),
+            Err(e) => Err(e.into_activity_error()),
+        }
     }
 
     #[activity(name = "revokeRunToken")]

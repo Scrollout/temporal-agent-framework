@@ -1,7 +1,7 @@
 //! control-api library.
 //!
 //! Store (T050), public API (T051–T052), ingest API (T053), configuration and Temporal
-//! starter (T055). Entry point: `cmd/control-api/main.rs`.
+//! starter (T055), stop (T064). Entry point: `cmd/control-api/main.rs`.
 //! Contracts: `api/v1/main.tsp` (public), `api/v1/internal.md` (ingest).
 
 use std::future::Future;
@@ -55,10 +55,26 @@ pub enum Started {
 /// Boxed future returned by [`WorkflowStarter`] (keeps the trait object-safe).
 pub type StartFuture<'a> = Pin<Box<dyn Future<Output = Result<Started, String>> + Send + 'a>>;
 
-/// Starts `RunWorkflow` with workflow ID `run-<runId>`. [`temporal::TemporalStarter`] implements
-/// it in production; tests use a fake.
+/// Outcome of a successful [`WorkflowStarter::stop_run`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stopped {
+    /// The `stop` signal reached the running workflow.
+    Signaled,
+    /// No running workflow `run-<runId>` exists (never started, or already closed). Nothing
+    /// was signaled.
+    NotRunning,
+}
+
+/// Boxed future returned by [`WorkflowStarter::stop_run`].
+pub type StopFuture<'a> = Pin<Box<dyn Future<Output = Result<Stopped, String>> + Send + 'a>>;
+
+/// Starts and stops `RunWorkflow` with workflow ID `run-<runId>`
+/// (contracts/internal-contracts.md §1). [`temporal::TemporalStarter`] implements it in
+/// production; tests use a fake.
 pub trait WorkflowStarter: Send + Sync + 'static {
     fn start_run(&self, input: RunWorkflowInput) -> StartFuture<'_>;
+    /// Sends the `stop` signal (no payload) to the workflow of the run.
+    fn stop_run(&self, run_id: String) -> StopFuture<'_>;
 }
 
 /// Builds the router: public API (`/v1/runs...`) and ingest API (`/internal/v1/runs/...`).

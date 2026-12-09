@@ -8,7 +8,7 @@ Run: `cargo test --test run_workflow_replay`.
 - One file per story and case in `histories/`: `<story>-<case>.json`, lowercase, e.g. `us1-happy.json`, `us1-provider-failure.json`.
 - Never edit or delete a committed history.
 - If a workflow change breaks a history: add a versioning patch (`ctx.patched(...)` or the SDK equivalent). Do not change the history.
-- Each story that changes the workflow adds its histories (e.g. T060 → `us3-stop.json`).
+- Each story that changes the workflow adds its histories (e.g. T060 → `us2-stop-while-streaming.json`).
 - A history MUST NOT contain `rtk_` or `sk-ant-` (plain or base64 payload). The harness fails if it does.
 
 ## Empty directory
@@ -28,4 +28,5 @@ Each test writes `<case>.json` (`us1-happy`, `us1-provider-failure`, `us1-retrie
 The first four histories have no `delete-sandbox-pod` patch marker (T118); the others have it.
 `us1-report-state-retried` (T120): `reportState` succeeds after more attempts than the old limit of 5.
 To record one case only: append the test name, e.g. `cargo test --test run_workflow -- exhausted_retries_delete_the_pod_before_revoke`.
+US2 (T060): `cargo test --test stop` writes `us2-stop-while-streaming`, `us2-stop-before-sandbox` and `us2-stop-after-completion` with the same switch.
 Record only for new cases: never overwrite a committed history. Check the files for `rtk_` and `sk-ant-` (the harness checks too).

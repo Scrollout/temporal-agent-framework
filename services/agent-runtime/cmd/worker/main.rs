@@ -11,7 +11,9 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
-use agent_runtime::activities::{RunActivities, sandbox::SandboxService, token::TokenService};
+use agent_runtime::activities::{
+    HEARTBEAT_THROTTLE_INTERVAL, RunActivities, sandbox::SandboxService, token::TokenService,
+};
 use agent_runtime::config::WorkerSettings;
 use agent_runtime::workflows::run::RunWorkflow;
 use temporalio_client::{Client, ClientOptions, ConnectionOptions};
@@ -59,6 +61,7 @@ async fn run() -> Result<(), String> {
         .register_workflow::<RunWorkflow>()
         .map_err(|e| format!("cannot register the workflow: {e}"))?
         .register_activities(RunActivities::new(tokens, sandbox))
+        .max_heartbeat_throttle_interval(HEARTBEAT_THROTTLE_INTERVAL)
         .build();
     let worker = Worker::new(&runtime, client, options)
         .map_err(|e| format!("cannot create the worker: {e}"))?;

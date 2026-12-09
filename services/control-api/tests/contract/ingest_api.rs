@@ -29,7 +29,7 @@
 use std::str::FromStr;
 use std::sync::{Arc, OnceLock};
 
-use control_api::{ControlApiConfig, RunWorkflowInput, StartFuture, WorkflowStarter};
+use control_api::{ControlApiConfig, RunWorkflowInput, StartFuture, StopFuture, WorkflowStarter};
 use serde_json::json;
 use sqlx::migrate::Migrator;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgRow};
@@ -145,6 +145,9 @@ struct NoStarter;
 impl WorkflowStarter for NoStarter {
     fn start_run(&self, input: RunWorkflowInput) -> StartFuture<'_> {
         panic!("the ingest API must not start a workflow: {input:?}");
+    }
+    fn stop_run(&self, run_id: String) -> StopFuture<'_> {
+        panic!("the ingest API must not stop a workflow: {run_id}");
     }
 }
 

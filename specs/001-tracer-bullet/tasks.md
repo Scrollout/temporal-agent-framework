@@ -141,16 +141,16 @@ workflow skeleton. No user story starts before this phase is complete.
 
 ### Tests for User Story 2
 
-- [ ] T059 [P] [US2] Contract tests for `POST /v1/runs/{id}/stop` (running → `stopped`; final run unchanged; idempotent) in `services/control-api/tests/contract/stop_api.rs`
-- [ ] T060 [P] [US2] Workflow test: `stop` signal cancels `executeInSandbox`, pod deleted, token revoked, final state `stopped`, no chunk accepted afterwards in `services/agent-runtime/tests/integration/stop.rs`; add the stop histories to the replay test (T037)
-- [ ] T061 [P] [US2] Browser test (Playwright) for quickstart scenario 3: start a long answer in the UI, press Stop; no new text, text so far stays, state `stopped`, in `apps/ui/tests/e2e/stop.spec.ts`
+- [X] T059 [P] [US2] Contract tests for `POST /v1/runs/{id}/stop` (running → `stopped`; final run unchanged; idempotent) in `services/control-api/tests/contract/stop_api.rs`
+- [X] T060 [P] [US2] Workflow test: `stop` signal cancels `executeInSandbox`, pod deleted, token revoked, final state `stopped`, no chunk accepted afterwards in `services/agent-runtime/tests/integration/stop.rs`; add the stop histories to the replay test (T037)
+- [X] T061 [P] [US2] Browser test (Playwright) for quickstart scenario 3: start a long answer in the UI, press Stop; no new text, text so far stays, state `stopped`, in `apps/ui/tests/e2e/stop.spec.ts`
 
 ### Implementation for User Story 2
 
-- [ ] T062 [US2] Handle the `stop` signal in `RunWorkflow` (cancel the activity; report `stopped`) in `services/agent-runtime/internal/workflows/run.rs`
-- [ ] T063 [US2] Handle cancellation in `executeInSandbox` (delete the pod; stop forwarding) in `services/agent-runtime/internal/activities/sandbox.rs`
-- [ ] T064 [US2] Implement `POST /v1/runs/{id}/stop` (signal the workflow; return the current Run per data-model.md Run.state) in `services/control-api/internal/http/stop.rs`
-- [ ] T065 [P] [US2] Add the Stop button and the "already ended" message to `apps/ui/src/views/run.ts`
+- [X] T062 [US2] Handle the `stop` signal in `RunWorkflow` (cancel the activity; report `stopped`) in `services/agent-runtime/internal/workflows/run.rs`
+- [X] T063 [US2] Handle cancellation in `executeInSandbox` (delete the pod; stop forwarding) in `services/agent-runtime/internal/activities/sandbox.rs`
+- [X] T064 [US2] Implement `POST /v1/runs/{id}/stop` (signal the workflow; return the current Run per data-model.md Run.state) in `services/control-api/internal/http/stop.rs`
+- [X] T065 [P] [US2] Add the Stop button and the "already ended" message to `apps/ui/src/views/run.ts`
 - [ ] T066 [US2] End-to-end scenario 4, and stop of a streaming run from the CLI, in `tools/e2e/us2_stop.sh`
 
 **Checkpoint**: US1 and US2 work on their own.

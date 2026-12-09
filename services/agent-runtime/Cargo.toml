@@ -69,3 +69,7 @@ path = "tests/integration/sandbox_pod.rs"
 [[test]]
 name = "execute_in_sandbox"
 path = "tests/integration/execute_in_sandbox.rs"
+
+[[test]]
+name = "stop"
+path = "tests/integration/stop.rs"

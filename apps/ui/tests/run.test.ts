@@ -186,9 +186,15 @@ class FakeEventSource implements EventSourceLike {
   }
 }
 
-function setupRun(current: Run | Problem = run()) {
+function setupRun(
+  current: Run | Problem = run(),
+  stopResult: () => Promise<Run | Problem> = () => Promise.resolve(run()),
+) {
   const sources: FakeEventSource[] = [];
-  const client = { get: vi.fn((_id: string) => Promise.resolve(current)) };
+  const client = {
+    get: vi.fn((_id: string) => Promise.resolve(current)),
+    stop: vi.fn((_id: string) => stopResult()),
+  };
   const handle = mountRunView(root, RUN_ID, {
     client,
     baseUrl: BASE_URL,
@@ -338,5 +344,138 @@ describe("run view", () => {
     const source = await events();
     handle.dispose();
     expect(source.closed).toBe(true);
+  });
+});
+
+// ---------- Stop button (US2, T065) ----------
+// Source: spec.md US2 (acceptance 1 and 2), FR-004, FR-005, edge case "stop twice";
+// contracts/control-api-v1.tsp (`stop`: idempotent, returns the current Run, or 404 Problem).
+// Assumptions (not fixed elsewhere):
+// - the button is a <button> named "Stop"; it is disabled until the run is loaded;
+// - the view keeps following the stream after a stop and shows the final state from the stream,
+//   so text stored before the stop is not lost; the stop response only drives messages;
+// - if the stop response says `completed` or `failed`, or the view already showed a final state:
+//   the state stays and a message in role="alert" says that the run already ended.
+
+function stopButton(): HTMLButtonElement {
+  const button = [...root.querySelectorAll("button")].find((b) => b.textContent === "Stop");
+  if (button === undefined) throw new Error("no Stop button");
+  return button;
+}
+
+describe("Stop button", () => {
+  it("is disabled until the run is loaded", async () => {
+    const { events } = setupRun();
+    expect(stopButton().disabled).toBe(true);
+    await events();
+    expect(stopButton().disabled).toBe(false);
+  });
+
+  it("stops the run, keeps the text, and shows stopped", async () => {
+    const { client, events } = setupRun(run(), () =>
+      Promise.resolve(run({ state: RunState.Running })),
+    );
+    const source = await events();
+    source.chunk(1, "partial ");
+    stopButton().click();
+    expect(client.stop).toHaveBeenCalledTimes(1);
+    expect(client.stop).toHaveBeenCalledWith(RUN_ID);
+    await vi.waitFor(() => expect(stopButton().disabled).toBe(false));
+    source.emit("state", { state: RunState.Stopped });
+    expect(state()).toContain("stopped");
+    expect(output()).toBe("partial");
+    expect(alertText()).toBe("");
+  });
+
+  it("accepts no text after the stream says stopped", async () => {
+    const { events } = setupRun(run(), () => Promise.resolve(run({ state: RunState.Running })));
+    const source = await events();
+    source.chunk(1, "before ");
+    stopButton().click();
+    source.emit("state", { state: RunState.Stopped });
+    source.chunk(2, "after");
+    expect(output()).toBe("before");
+    expect(state()).toContain("stopped");
+    expect(source.closed).toBe(true);
+  });
+
+  it("sends one request when pressed twice quickly", async () => {
+    let resolveStop: ((value: Run) => void) | undefined;
+    const pending = new Promise<Run>((r) => {
+      resolveStop = r;
+    });
+    const { client, events } = setupRun(run(), () => pending);
+    await events();
+    stopButton().click();
+    stopButton().click();
+    expect(client.stop).toHaveBeenCalledTimes(1);
+    resolveStop?.(run({ state: RunState.Stopped }));
+    await vi.waitFor(() => expect(stopButton().disabled).toBe(false));
+    expect(client.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([RunState.Completed, RunState.Failed])(
+    "keeps the state %s and says the run already ended",
+    async (final) => {
+      const { events } = setupRun(run(), () => Promise.resolve(run({ state: final })));
+      const source = await events();
+      source.chunk(1, "text");
+      stopButton().click();
+      await vi.waitFor(() => expect(alertText()).toMatch(/already ended/i));
+      // The stream still delivers the rest and the final state; the message stays.
+      source.chunk(2, " end");
+      source.emit("state", { state: final, failureReason: "Provider error." });
+      expect(state()).toContain(final);
+      expect(output()).toBe("text end");
+      expect(alertText()).toMatch(/already ended/i);
+    },
+  );
+
+  it("says the run already ended when the view already shows a final state", async () => {
+    const { events } = setupRun(run(), () => Promise.resolve(run({ state: RunState.Completed })));
+    const source = await events();
+    source.chunk(1, "all text");
+    source.emit("state", { state: RunState.Completed });
+    stopButton().click();
+    await vi.waitFor(() => expect(alertText()).toMatch(/already ended/i));
+    expect(state()).toContain("completed");
+    expect(output()).toBe("all text");
+  });
+
+  it("shows the state from the stop response when the stream is gone", async () => {
+    const { events } = setupRun(run(), () => Promise.resolve(run({ state: RunState.Stopped })));
+    const source = await events();
+    source.chunk(1, "partial");
+    source.fail(2);
+    stopButton().click();
+    await vi.waitFor(() => expect(state()).toContain("stopped"));
+    expect(output()).toBe("partial");
+  });
+
+  it("shows the server reason when the run is not found", async () => {
+    const { events } = setupRun(run(), () => Promise.resolve(problem(404, "Run not found.")));
+    await events();
+    stopButton().click();
+    await vi.waitFor(() => expect(alertText()).toContain("Run not found."));
+    expect(state()).toContain("running");
+  });
+
+  it("shows a readable message when the API cannot be reached, and can try again", async () => {
+    let calls = 0;
+    const { client, events } = setupRun(run(), () => {
+      calls += 1;
+      return calls === 1
+        ? Promise.reject(new TypeError("fetch failed"))
+        : Promise.resolve(run({ state: RunState.Stopped }));
+    });
+    const source = await events();
+    stopButton().click();
+    await vi.waitFor(() => expect(alertText()).not.toBe(""));
+    await vi.waitFor(() => expect(stopButton().disabled).toBe(false));
+    stopButton().click();
+    await vi.waitFor(() => expect(alertText()).toBe(""));
+    source.emit("state", { state: RunState.Stopped });
+    expect(state()).toContain("stopped");
+    expect(client.stop).toHaveBeenCalledTimes(2);
   });
 });

@@ -24,7 +24,10 @@
 //! so `RunWorkflow` also calls `deleteSandboxPod` ([`SandboxService::delete_sandbox_pod`]) once
 //! after `executeInSandbox`, whatever its outcome (T118).
 //!
-//! Not here: cancellation (T063, `stop`).
+//! Cancellation (T063, `stop`): [`SandboxService::execute_or_cancel`] races `execute` against the
+//! activity's cancellation. On cancel it drops the follow (no further chunk is forwarded; an
+//! unsent batch is discarded), deletes the pod, and returns [`ExecuteEnd::Cancelled`]. The
+//! workflow waits for this before it reports `stopped`.
 //!
 //! Leak rule: error messages hold fixed text, HTTP codes, Kubernetes reasons, and the runner's
 //! `error` reason (readable by contract). Never the prompt, a token, a Secret name, a log line,
@@ -503,6 +506,15 @@ enum StreamEnd {
     Closed,
 }
 
+/// How `executeInSandbox` ended without an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExecuteEnd {
+    /// The runner printed `done`.
+    Done,
+    /// The activity was cancelled (`stop`): the pod is deleted and forwarding has stopped.
+    Cancelled,
+}
+
 /// State of `executeInSandbox` and `reportState`: the pod API of the sandbox namespace and the
 /// ingest client.
 pub struct SandboxService {
@@ -569,6 +581,31 @@ impl SandboxService {
                 .await;
         }
         result
+    }
+
+    /// [`execute`](Self::execute) until `cancelled` resolves. On cancel: stop forwarding, delete
+    /// the pod (a failed delete is logged; the workflow deletes it again), and return
+    /// [`ExecuteEnd::Cancelled`]. If the run ends first, its result is returned.
+    pub async fn execute_or_cancel(
+        &self,
+        input: &ExecuteInSandboxInput,
+        after_seq: u32,
+        heartbeat: &(dyn Fn(u32) + Send + Sync),
+        cancelled: impl std::future::Future<Output = ()>,
+    ) -> Result<ExecuteEnd, SandboxError> {
+        tokio::select! {
+            // Biased: a cancel that is already there wins, so nothing more is forwarded.
+            biased;
+            () = cancelled => {
+                // Dropping the `execute` future ends the log follow and any batch not yet sent.
+                tracing::info!(run_id = %input.run_id, "run cancelled: deleting the sandbox pod");
+                self.delete_pod(&input.run_id)
+                    .instrument(telemetry::run_span(&input.run_id))
+                    .await;
+                Ok(ExecuteEnd::Cancelled)
+            }
+            result = self.execute(input, after_seq, heartbeat) => result.map(|()| ExecuteEnd::Done),
+        }
     }
 
     async fn execute_inner(
