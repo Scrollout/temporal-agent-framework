@@ -233,11 +233,13 @@ dependencies = [
  "futures-util",
  "jsonschema",
  "reqwest",
+ "serde",
  "serde_json",
  "serde_yaml",
  "sqlx",
  "telemetry",
  "tokio",
+ "tracing",
  "uuid",
 ]
 

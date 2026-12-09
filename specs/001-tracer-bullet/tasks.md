@@ -120,7 +120,7 @@ workflow skeleton. No user story starts before this phase is complete.
 
 - [X] T049 [P] [US1] Write the run and chunk queries (insert run, get run, count running, append chunks idempotently, read chunks after seq, set final state once) in `services/control-api/queries/runs/*.sql` and `services/control-api/queries/chunks/*.sql`
 - [X] T050 [US1] Implement the run store with `query_file!`, setting `app.owner_id` per transaction (data-model.md Run.owner_id, OutputChunk.owner_id) in `services/control-api/internal/store/`
-- [ ] T051 [US1] Implement `POST /v1/runs` (validate data-model.md Run.prompt; enforce the configured maximum of running runs; create Run with id per data-model.md Run.id; start `RunWorkflow` with `ownerId`) in `services/control-api/internal/http/runs.rs`
+- [X] T051 [US1] Implement `POST /v1/runs` (validate data-model.md Run.prompt; enforce the configured maximum of running runs; create Run with id per data-model.md Run.id; start `RunWorkflow` with `ownerId`) in `services/control-api/internal/http/runs.rs`
 - [ ] T052 [US1] Implement `GET /v1/runs/{id}`, `GET /v1/runs/{id}/output`, and the SSE `events` endpoint (chunk and state events; ends after the final state; PostgreSQL LISTEN/NOTIFY for live fan-out) in `services/control-api/internal/http/runs_read.rs`
 - [ ] T053 [US1] Implement the ingest endpoints with service authentication and `X-Owner-Id` in `services/control-api/internal/http/ingest.rs`
 - [ ] T054 [US1] Implement `executeInSandbox` (create the pod only, never a prompt Secret; follow the log stream, batch-forward chunks, heartbeat data-model.md Run.last_seq) and `reportState` in `services/agent-runtime/internal/activities/sandbox.rs`

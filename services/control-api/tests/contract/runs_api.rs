@@ -144,16 +144,22 @@ impl TestDb {
     }
 }
 
-/// Records each workflow start; always succeeds.
+/// Records each workflow start. Succeeds unless `fail` is set.
 #[derive(Default)]
 struct FakeStarter {
     starts: Mutex<Vec<RunWorkflowInput>>,
+    fail: bool,
 }
 
 impl WorkflowStarter for FakeStarter {
     fn start_run(&self, input: RunWorkflowInput) -> StartFuture<'_> {
         self.starts.lock().expect("lock").push(input);
-        Box::pin(async { Ok(()) })
+        let result = if self.fail {
+            Err("temporal frontend unavailable".to_owned())
+        } else {
+            Ok(())
+        };
+        Box::pin(async move { result })
     }
 }
 
@@ -166,8 +172,12 @@ struct Env {
 
 impl Env {
     async fn start() -> Self {
+        Self::start_with(FakeStarter::default()).await
+    }
+
+    async fn start_with(starter: FakeStarter) -> Self {
         let db = TestDb::create().await;
-        let starter = Arc::new(FakeStarter::default());
+        let starter = Arc::new(starter);
         let config = ControlApiConfig {
             owner_id: OWNER.to_string(),
             max_prompt_chars: MAX_PROMPT_CHARS,
@@ -586,8 +596,63 @@ async fn start_above_the_running_maximum_gives_429() {
 
     // Only `running` runs count: after one ends, a start passes again.
     env.end_run(&ids[0], "completed").await;
-    let resp = env.post_run("after one ended").await;
+    let resp = env.post_run("after end").await;
     assert_response_matches_spec(resp, "post", "/v1/runs", 201).await;
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn start_whose_workflow_does_not_start_ends_failed_with_a_readable_reason() {
+    let env = Env::start_with(FakeStarter {
+        fail: true,
+        ..FakeStarter::default()
+    })
+    .await;
+    let resp = env.post_run("hello").await;
+    let run = assert_response_matches_spec(resp, "post", "/v1/runs", 201).await;
+    assert_eq!(run["state"], "failed");
+    let reason = run["failureReason"].as_str().expect("failureReason");
+    assert!(!reason.trim().is_empty(), "readable failure reason");
+    assert!(
+        !reason.contains("temporal frontend unavailable"),
+        "the reason holds no internal error text"
+    );
+    assert!(run["endedAt"].is_string(), "a final run has endedAt");
+    assert_eq!(env.starts().len(), 1, "one start was tried");
+
+    let id = run["id"].as_str().expect("id");
+    let mut admin = env.admin().await;
+    let rows = run_sql(&mut admin, RUN_ROW, &[id]).await.expect("run row");
+    assert_eq!(rows[0].get::<String, _>("state"), "failed");
+
+    // A failed run does not count against the running maximum.
+    for _ in 0..MAX_RUNNING {
+        let resp = env.post_run("again").await;
+        let run = assert_response_matches_spec(resp, "post", "/v1/runs", 201).await;
+        assert_eq!(run["state"], "failed");
+    }
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn start_with_a_body_that_is_not_valid_json_gives_400() {
+    let env = Env::start().await;
+    for body in ["not json", "{}", "{\"prompt\": 1}"] {
+        let resp = env
+            .client
+            .post(format!("{}/v1/runs", env.base))
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+            .await
+            .expect("start request");
+        assert_problem(resp, "post", "/v1/runs", 400).await;
+    }
+    assert_eq!(env.count_runs().await, 0, "a rejected start stores no run");
+    assert!(
+        env.starts().is_empty(),
+        "a rejected start starts no workflow"
+    );
     env.finish().await;
 }
 

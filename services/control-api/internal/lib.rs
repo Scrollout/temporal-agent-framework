@@ -1,12 +1,13 @@
 //! control-api library.
 //!
-//! Test-first stub (T044). Behaviour comes with T049–T053 (store, public API, ingest API) and
-//! T055 (entry point). Contracts: `api/v1/main.tsp` (public), `api/v1/internal.md` (ingest).
+//! Store (T050), public API (T051–T052), ingest API (T053); entry point in T055.
+//! Contracts: `api/v1/main.tsp` (public), `api/v1/internal.md` (ingest).
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+pub mod http;
 pub mod store;
 
 /// Service settings (constitution VIII: all from configuration). No `Debug`: holds the ingest
@@ -49,6 +50,9 @@ pub fn app(
     pool: sqlx::PgPool,
     starter: Arc<dyn WorkflowStarter>,
 ) -> axum::Router {
-    let _ = (config, pool, starter);
-    todo!("T050–T053 (store, public API, ingest API)")
+    http::router(Arc::new(http::AppState {
+        config,
+        store: store::RunStore::new(pool),
+        starter,
+    }))
 }
