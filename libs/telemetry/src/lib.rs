@@ -3,23 +3,32 @@
 //! - [`Config`] reads settings from environment variables. No default hosts or names.
 //! - [`redact`] and [`redacting_layer`] keep secrets out of logs.
 //! - [`RedactingExporter`] keeps secrets out of exported spans.
+//! - [`RedactingLoggerProvider`] keeps secrets out of exported OTLP log records.
+//! - [`meter`] returns a [`RedactingMeter`] that keeps secrets out of metric attributes.
 //! - [`run_span`] correlates every log line and span with a run ID.
-//! - [`init`] installs all of it and returns a [`Guard`].
+//! - [`init`] installs traces, logs and metrics export and returns a [`Guard`].
 
 use std::borrow::Cow;
 use std::time::Duration;
 
+use std::sync::OnceLock;
+
+use opentelemetry::logs::{AnyValue, Logger, LoggerProvider, Severity};
+use opentelemetry::metrics::{Meter, MeterProvider as _};
 use opentelemetry::trace::TracerProvider as _;
-use opentelemetry::{Array, KeyValue, StringValue, Value};
+use opentelemetry::{Array, InstrumentationScope, Key, KeyValue, StringValue, Value};
+use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
 use opentelemetry_otlp::WithExportConfig as _;
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::error::OTelSdkResult;
+use opentelemetry_sdk::logs::SdkLoggerProvider;
+use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider};
 use opentelemetry_sdk::trace::{SdkTracerProvider, SpanData, SpanExporter};
 use tracing::{Span, Subscriber};
 use tracing_subscriber::{
     Layer,
     field::MakeExt as _,
-    filter::Targets,
+    filter::{Targets, filter_fn},
     fmt::{self, MakeWriter, format},
     layer::SubscriberExt as _,
     registry::LookupSpan,
@@ -61,7 +70,7 @@ pub enum ConfigError {
 pub struct Config {
     pub service_name: String,
     /// Base URL of the OTLP/HTTP collector, e.g. `http://collector:4318`.
-    /// `/v1/traces` is appended.
+    /// `/v1/traces`, `/v1/logs` and `/v1/metrics` are appended.
     pub otlp_endpoint: String,
     /// Log filter: a level (`info`) or directives (`info,hyper=warn`).
     pub log_level: String,
@@ -447,6 +456,240 @@ impl<E: SpanExporter> SpanExporter for RedactingExporter<E> {
     }
 }
 
+// ------------------------------------------------------------ OTLP logs
+
+fn redact_any(v: &mut AnyValue) {
+    match v {
+        AnyValue::String(s) => {
+            if let Cow::Owned(r) = redact(s.as_str()) {
+                *s = StringValue::from(r);
+            }
+        }
+        AnyValue::Bytes(b) => {
+            if let Ok(text) = std::str::from_utf8(b)
+                && let Cow::Owned(r) = redact(text)
+            {
+                **b = r.into_bytes();
+            }
+        }
+        AnyValue::ListAny(items) => items.iter_mut().for_each(redact_any),
+        AnyValue::Map(map) => {
+            for (k, val) in map.iter_mut() {
+                if is_sensitive_field(k.as_str()) {
+                    *val = AnyValue::String(StringValue::from(REDACTED));
+                } else {
+                    redact_any(val);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Log record wrapper. Redacts the body and every attribute when it is set,
+/// so a secret never enters the SDK record.
+#[derive(Debug)]
+pub struct RedactingLogRecord<R>(R);
+
+impl<R: opentelemetry::logs::LogRecord> opentelemetry::logs::LogRecord for RedactingLogRecord<R> {
+    fn set_event_name(&mut self, name: &'static str) {
+        self.0.set_event_name(name);
+    }
+
+    fn set_target<T>(&mut self, target: T)
+    where
+        T: Into<Cow<'static, str>>,
+    {
+        self.0.set_target(target);
+    }
+
+    fn set_timestamp(&mut self, timestamp: std::time::SystemTime) {
+        self.0.set_timestamp(timestamp);
+    }
+
+    fn set_observed_timestamp(&mut self, timestamp: std::time::SystemTime) {
+        self.0.set_observed_timestamp(timestamp);
+    }
+
+    fn set_severity_text(&mut self, text: &'static str) {
+        self.0.set_severity_text(text);
+    }
+
+    fn set_severity_number(&mut self, number: Severity) {
+        self.0.set_severity_number(number);
+    }
+
+    fn set_body(&mut self, mut body: AnyValue) {
+        redact_any(&mut body);
+        self.0.set_body(body);
+    }
+
+    fn add_attributes<I, K, V>(&mut self, attributes: I)
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: Into<Key>,
+        V: Into<AnyValue>,
+    {
+        for (k, v) in attributes {
+            self.add_attribute(k, v);
+        }
+    }
+
+    fn add_attribute<K, V>(&mut self, key: K, value: V)
+    where
+        K: Into<Key>,
+        V: Into<AnyValue>,
+    {
+        let key = key.into();
+        let mut value = value.into();
+        if is_sensitive_field(key.as_str()) {
+            value = AnyValue::String(StringValue::from(REDACTED));
+        } else {
+            redact_any(&mut value);
+        }
+        self.0.add_attribute(key, value);
+    }
+
+    fn set_trace_context(
+        &mut self,
+        trace_id: opentelemetry::TraceId,
+        span_id: opentelemetry::SpanId,
+        trace_flags: Option<opentelemetry::TraceFlags>,
+    ) {
+        self.0.set_trace_context(trace_id, span_id, trace_flags);
+    }
+}
+
+/// Logger wrapper. Every record it creates redacts its body and attributes.
+#[derive(Debug)]
+pub struct RedactingLogger<L>(L);
+
+impl<L: Logger> Logger for RedactingLogger<L> {
+    type LogRecord = RedactingLogRecord<L::LogRecord>;
+
+    fn create_log_record(&self) -> Self::LogRecord {
+        RedactingLogRecord(self.0.create_log_record())
+    }
+
+    fn emit(&self, record: Self::LogRecord) {
+        self.0.emit(record.0);
+    }
+
+    fn event_enabled(&self, level: Severity, target: &str, name: Option<&str>) -> bool {
+        self.0.event_enabled(level, target, name)
+    }
+}
+
+/// Logger provider wrapper. Use it with `OpenTelemetryTracingBridge` so that
+/// no secret reaches the log processors or exporters.
+#[derive(Debug, Clone)]
+pub struct RedactingLoggerProvider<P>(P);
+
+impl<P> RedactingLoggerProvider<P> {
+    pub fn new(inner: P) -> Self {
+        Self(inner)
+    }
+}
+
+impl<P: LoggerProvider> LoggerProvider for RedactingLoggerProvider<P> {
+    type Logger = RedactingLogger<P::Logger>;
+
+    fn logger_with_scope(&self, scope: InstrumentationScope) -> Self::Logger {
+        RedactingLogger(self.0.logger_with_scope(scope))
+    }
+}
+
+// ---------------------------------------------------------- OTLP metrics
+
+static METER_PROVIDER: OnceLock<SdkMeterProvider> = OnceLock::new();
+
+fn redacted_attributes(attrs: &[KeyValue]) -> Vec<KeyValue> {
+    let mut out = attrs.to_vec();
+    redact_attributes(&mut out);
+    out
+}
+
+macro_rules! redacting_instrument {
+    ($(#[$doc:meta])* $name:ident, $inner:ident, $method:ident, $ty:ty) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone)]
+        pub struct $name(opentelemetry::metrics::$inner<$ty>);
+
+        impl $name {
+            /// Record a measurement. Attributes are redacted first.
+            pub fn $method(&self, value: $ty, attributes: &[KeyValue]) {
+                self.0.$method(value, &redacted_attributes(attributes));
+            }
+        }
+    };
+}
+
+redacting_instrument!(
+    /// Monotonic counter. Attribute values are redacted.
+    Counter,
+    Counter,
+    add,
+    u64
+);
+redacting_instrument!(
+    /// Counter that can go up and down. Attribute values are redacted.
+    UpDownCounter,
+    UpDownCounter,
+    add,
+    i64
+);
+redacting_instrument!(
+    /// Histogram. Attribute values are redacted.
+    Histogram,
+    Histogram,
+    record,
+    f64
+);
+redacting_instrument!(
+    /// Gauge. Attribute values are redacted.
+    Gauge,
+    Gauge,
+    record,
+    f64
+);
+
+/// Meter whose instruments redact attribute values before they enter the SDK.
+/// Get one with [`meter`]. Instruments from any other meter are not redacted:
+/// do not build them (the global meter provider is not set).
+#[derive(Debug, Clone)]
+pub struct RedactingMeter(Meter);
+
+impl RedactingMeter {
+    /// Wrap an SDK meter. Use this to test with an in-memory exporter.
+    pub fn new(inner: Meter) -> Self {
+        Self(inner)
+    }
+
+    pub fn counter(&self, name: impl Into<Cow<'static, str>>) -> Counter {
+        Counter(self.0.u64_counter(name).build())
+    }
+
+    pub fn up_down_counter(&self, name: impl Into<Cow<'static, str>>) -> UpDownCounter {
+        UpDownCounter(self.0.i64_up_down_counter(name).build())
+    }
+
+    pub fn histogram(&self, name: impl Into<Cow<'static, str>>) -> Histogram {
+        Histogram(self.0.f64_histogram(name).build())
+    }
+
+    pub fn gauge(&self, name: impl Into<Cow<'static, str>>) -> Gauge {
+        Gauge(self.0.f64_gauge(name).build())
+    }
+}
+
+/// Meter for `name`. Before [`init`] (or if metric export is off) it is a no-op.
+pub fn meter(name: &'static str) -> RedactingMeter {
+    RedactingMeter(match METER_PROVIDER.get() {
+        Some(provider) => provider.meter(name),
+        None => opentelemetry::metrics::noop::NoopMeterProvider::new().meter(name),
+    })
+}
+
 /// Error from [`init`]. Messages never hold config values.
 #[derive(Debug, thiserror::Error)]
 pub enum InitError {
@@ -458,51 +701,104 @@ pub enum InitError {
     AlreadyInitialized,
 }
 
-/// Flushes and shuts down OpenTelemetry export on drop. Keep it alive in `main`.
+/// Flushes and shuts down trace, log and metric export on drop. Keep it alive in `main`.
 #[must_use = "dropping the guard stops telemetry export"]
 pub struct Guard {
-    provider: SdkTracerProvider,
+    tracer: SdkTracerProvider,
+    logger: SdkLoggerProvider,
+    meter: SdkMeterProvider,
 }
 
 impl Drop for Guard {
     fn drop(&mut self) {
         // Export errors at exit have no handler; tracing is shutting down.
-        let _ = self.provider.shutdown_with_timeout(SHUTDOWN_TIMEOUT);
+        let _ = self.tracer.shutdown_with_timeout(SHUTDOWN_TIMEOUT);
+        let _ = self.logger.shutdown_with_timeout(SHUTDOWN_TIMEOUT);
+        let _ = self.meter.shutdown_with_timeout(SHUTDOWN_TIMEOUT);
     }
 }
 
-/// Install the global subscriber: log filter, redacting stdout layer, and an
-/// OTLP/HTTP trace exporter (redacted) with `service.name` set.
+/// Targets that must not feed the OTLP log bridge: the export path itself
+/// would log into the exporter and loop.
+fn is_export_path_target(target: &str) -> bool {
+    ["opentelemetry", "reqwest", "hyper", "h2", "tower", "rustls"]
+        .iter()
+        .any(|p| {
+            target == *p
+                || target.starts_with(&format!("{p}_"))
+                || target.starts_with(&format!("{p}::"))
+        })
+}
+
+/// Install the global subscriber: log filter, redacting stdout layer, and
+/// OTLP/HTTP export of traces, logs and metrics (all redacted) with
+/// `service.name` set. Endpoints: `<base>/v1/traces`, `/v1/logs`, `/v1/metrics`.
 ///
-/// Export is batched on a background thread. An unreachable endpoint does not
-/// fail or block `init`.
+/// Export is batched on background threads. An unreachable endpoint does not
+/// fail or block `init`. Metrics export every 60 s and on shutdown.
 pub fn init(config: &Config) -> Result<Guard, InitError> {
     let filter: Targets = config.log_level.parse().map_err(|_| InitError::LogLevel)?;
 
-    let endpoint = format!("{}/v1/traces", config.otlp_endpoint.trim_end_matches('/'));
-    let exporter = opentelemetry_otlp::SpanExporter::builder()
+    let base = config.otlp_endpoint.trim_end_matches('/');
+    let exporter_err =
+        |e: &dyn std::fmt::Display| InitError::Exporter(redact(&e.to_string()).into_owned());
+    let resource = || {
+        Resource::builder_empty()
+            .with_service_name(config.service_name.clone())
+            .build()
+    };
+
+    let span_exporter = opentelemetry_otlp::SpanExporter::builder()
         .with_http()
-        .with_endpoint(endpoint)
+        .with_endpoint(format!("{base}/v1/traces"))
         .with_timeout(EXPORT_TIMEOUT)
         .build()
-        .map_err(|e| InitError::Exporter(redact(&e.to_string()).into_owned()))?;
+        .map_err(|e| exporter_err(&e))?;
+    let log_exporter = opentelemetry_otlp::LogExporter::builder()
+        .with_http()
+        .with_endpoint(format!("{base}/v1/logs"))
+        .with_timeout(EXPORT_TIMEOUT)
+        .build()
+        .map_err(|e| exporter_err(&e))?;
+    let metric_exporter = opentelemetry_otlp::MetricExporter::builder()
+        .with_http()
+        .with_endpoint(format!("{base}/v1/metrics"))
+        .with_timeout(EXPORT_TIMEOUT)
+        .build()
+        .map_err(|e| exporter_err(&e))?;
 
-    let provider = SdkTracerProvider::builder()
-        .with_resource(
-            Resource::builder_empty()
-                .with_service_name(config.service_name.clone())
-                .build(),
-        )
-        .with_batch_exporter(RedactingExporter::new(exporter))
+    let tracer_provider = SdkTracerProvider::builder()
+        .with_resource(resource())
+        .with_batch_exporter(RedactingExporter::new(span_exporter))
         .build();
-    let tracer = provider.tracer("telemetry");
+    let tracer = tracer_provider.tracer("telemetry");
+    let logger_provider = SdkLoggerProvider::builder()
+        .with_resource(resource())
+        .with_batch_exporter(log_exporter)
+        .build();
+    let meter_provider = SdkMeterProvider::builder()
+        .with_resource(resource())
+        .with_reader(PeriodicReader::builder(metric_exporter).build())
+        .build();
+
+    let log_bridge =
+        OpenTelemetryTracingBridge::new(&RedactingLoggerProvider::new(logger_provider.clone()))
+            .with_filter(filter_fn(|meta| !is_export_path_target(meta.target())));
 
     tracing_subscriber::registry()
         .with(filter)
         .with(redacting_layer(std::io::stdout))
         .with(tracing_opentelemetry::layer().with_tracer(tracer))
+        .with(log_bridge)
         .try_init()
         .map_err(|_| InitError::AlreadyInitialized)?;
 
-    Ok(Guard { provider })
+    // First init wins; a second init fails above before it reaches this line.
+    let _ = METER_PROVIDER.set(meter_provider.clone());
+
+    Ok(Guard {
+        tracer: tracer_provider,
+        logger: logger_provider,
+        meter: meter_provider,
+    })
 }
