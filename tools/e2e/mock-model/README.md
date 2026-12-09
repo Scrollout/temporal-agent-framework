@@ -6,14 +6,14 @@ Test-only mock of the Anthropic Messages API. Stands in for the real model behin
 
 ## Config (environment)
 
-| Variable | Required | Default | Meaning |
-|---|---|---|---|
-| `MOCK_MODEL_ALLOW` | yes | none | Must be `1` |
-| `MOCK_MODEL_LISTEN_HOST` | yes | none | e.g. `127.0.0.1` |
-| `MOCK_MODEL_LISTEN_PORT` | yes | none | e.g. `8089` |
-| `MOCK_MODEL_TEXT` | no | fixed sentence | Answer text |
-| `MOCK_MODEL_CHUNKS` | no | `5` | Number of `text_delta` events |
-| `MOCK_MODEL_CHUNK_DELAY_MS` | no | `20` | Delay before each part |
+| Variable                    | Required | Default        | Meaning                       |
+| --------------------------- | -------- | -------------- | ----------------------------- |
+| `MOCK_MODEL_ALLOW`          | yes      | none           | Must be `1`                   |
+| `MOCK_MODEL_LISTEN_HOST`    | yes      | none           | e.g. `127.0.0.1`              |
+| `MOCK_MODEL_LISTEN_PORT`    | yes      | none           | e.g. `8089`                   |
+| `MOCK_MODEL_TEXT`           | no       | fixed sentence | Answer text                   |
+| `MOCK_MODEL_CHUNKS`         | no       | `5`            | Number of `text_delta` events |
+| `MOCK_MODEL_CHUNK_DELAY_MS` | no       | `20`           | Delay before each part        |
 
 ## Endpoints
 
