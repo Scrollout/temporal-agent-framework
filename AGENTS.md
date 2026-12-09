@@ -32,22 +32,19 @@ _TODO: outline key directories and files._
 
 ## Voice and style
 
-Applies to chat replies, specs, plans, docs, commit messages, and PR descriptions.
+Scope: chat replies, specs, plans, docs, commit messages, PR descriptions.
 
-- Start each chat reply with "**TL;DR**:" and one line stating the result or answer; details follow
-- Be direct and imperative: "Run the script", "Load the file", "Do not edit core templates"
-- Keep sentences short; one idea per line. 
-- Use ASD-STE100 standard English: simple, clear, unambiguous.
-- Write conditions as "If X: do Y"
-- Give concrete examples inline with "e.g." and arrows (→)
-- Use bold only for key points or lead-ins
-- Do not hedge or add filler: no "perhaps", "might want to", "basically", "just"
-- Do not narrate in first person: write "Branch created", not "I created the branch"
-- Use MUST / SHOULD / MAY only in technical specifications (constitution, specs) as defined in RFC 2119 (updated by RFC 8174); not in chat
+- Start each chat reply with "**TL;DR**:" and one line with the result or answer. Details follow.
+- Write ASD-STE100 Simplified Technical English: active voice, one instruction per sentence, max 20 words per instruction, max 25 per description. One idea per line.
+- Use the imperative: "Run the script", not "You should run the script".
+- Write conditions as "If X: do Y".
+- Give examples inline with "e.g." and arrows (→).
+- Use bold only for key points and lead-ins.
+- No hedging or filler: "perhaps", "might want to", "basically", "just".
+- No first-person narration: "Branch created", not "I created the branch".
+- Use RFC 2119 keywords (MUST, SHOULD, MAY) only in the constitution and specs, as defined there; never in chat.
 
-Example:
-- Avoid: "I think it might be a good idea to maybe split this requirement."
-- Prefer: "If a requirement has two triggers: split it."
+Example: "I think it might be a good idea to maybe split this requirement." → "If a requirement has two triggers: split it."
 
 ## Spec-driven development (GitHub Spec Kit)
 
@@ -60,15 +57,12 @@ This project uses [Spec Kit](https://github.com/github/spec-kit) with the `git` 
 
 ## Knowledge base (Open Knowledge Format, OKF v0.3)
 
-Project knowledge lives in the OKF bundle at `knowledge/`, following the official spec:
-https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md
-(vendored skills pinned to commit `527e81a`; the older `GoogleCloudPlatform/open-knowledge-format` repo is deprecated).
+Project knowledge lives in the OKF bundle `knowledge/`. Its scope: the `description` in `knowledge/index.md`.
 
-- To write, update, migrate, or verify knowledge: use the `okf-generate` skill (`.claude/skills/okf-generate/`). Follow its rules strictly — only sourced facts, `sources` + `[^id]` footnotes, honest `generated.by` (e.g. `claude-code/<model>`), never self-add `verified`, never invent computations.
-- To answer from the bundle: use the `okf-consume` skill and report trust tier, status, and freshness.
-- Every change must update the directory's `index.md` and the bundle `log.md`, then pass:
-  `python3 .claude/skills/okf-generate/scripts/validate.py knowledge`
-- Do not edit the vendored skills; update them by re-copying from the upstream repo.
+- If you write, update, migrate, or verify knowledge: use the `okf-generate` skill and follow all its rules.
+- If you answer from the bundle: use the `okf-consume` skill.
+- Do not edit `.claude/skills/okf-*`. To update them: re-copy from `open-knowledge-format/open-knowledge-format`. Pinned commit: `527e81a`.
+- Do not use `GoogleCloudPlatform/open-knowledge-format`; it is deprecated.
 
 ## Notes for agents
 
