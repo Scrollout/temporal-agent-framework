@@ -3,6 +3,9 @@
 // run; each row has a link with the run id as text to "#/runs/{id}", the state, and the start
 // time in a <time datetime="ISO">. No runs: a message and a link "Start a new run" to "#/".
 // More pages: a button "More runs" (cursor paging). Messages go to role="alert".
+// Open by ID (T133, FR-007a): a <form> with a field "Run ID" and a button "Open run" goes to
+// "#/runs/{id}" (trimmed, URL-encoded). A blank id shows "Enter a run ID.". The view does not
+// check the id format: for an unknown id the run view shows the API's not-found message.
 // Data comes from GET {baseUrl}/v1/runs (RunPage, or a 400 Problem whose detail is shown).
 // The API returns newest first; the view does not sort.
 import { isProblem, type RunSummary, type RunsClient } from "../api/client.js";
@@ -37,6 +40,34 @@ function row(run: RunSummary): HTMLTableRowElement {
   return tr;
 }
 
+function openForm(onBlank: () => void): HTMLFormElement {
+  const form = document.createElement("form");
+  const label = document.createElement("label");
+  label.htmlFor = "run-id";
+  label.textContent = "Run ID";
+  const field = document.createElement("input");
+  field.id = "run-id";
+  field.name = "runId";
+  field.type = "text";
+  field.autocomplete = "off";
+  field.spellcheck = false;
+  const open = document.createElement("button");
+  open.type = "submit";
+  open.textContent = "Open run";
+  form.append(label, " ", field, " ", open);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const id = field.value.trim();
+    if (id === "") {
+      onBlank();
+      field.focus();
+      return;
+    }
+    window.location.hash = `#/runs/${encodeURIComponent(id)}`;
+  });
+  return form;
+}
+
 export function mountListView(root: HTMLElement, deps: ListViewDeps): ListViewHandle {
   const heading = document.createElement("h1");
   heading.textContent = "Runs";
@@ -67,7 +98,11 @@ export function mountListView(root: HTMLElement, deps: ListViewDeps): ListViewHa
   more.type = "button";
   more.textContent = "More runs";
 
-  root.replaceChildren(heading, table, empty, alert);
+  const form = openForm(() => {
+    alert.textContent = "Enter a run ID.";
+  });
+
+  root.replaceChildren(heading, form, table, empty, alert);
 
   let disposed = false;
   let loading = false;

@@ -1,8 +1,9 @@
-// Browser tests for quickstart scenarios 6 and 7 (T069): the UI and the CLI are equal clients of
-// one API. Runs against the mock model server and drives the `cli` binary.
+// Browser tests for quickstart scenarios 6 and 7 (T069, T132): the UI and the CLI are equal
+// clients of one API. Runs against the mock model server and drives the `cli` binary.
 // Source: spec.md US3 (acceptance 2 and 3), FR-007a (list newest first; open a run from the
 // list), FR-009 (machine-readable CLI output); quickstart.md section 2, scenarios 6 and 7;
-// contracts/internal-contracts.md §5 (`cli run|stop`, `--output json`, exit 2 on `stopped`);
+// contracts/internal-contracts.md §5 (`cli run|follow|stop`, `--output json`, exit 2 on
+// `stopped`); FR-007a (open a run by its identifier), FR-008 (each action in both clients);
 // research.md R9 (Playwright, mock model by default).
 //
 // Test-first: the list view comes with T072, `GET /v1/runs` with T070, the CLI with T071.
@@ -13,11 +14,15 @@
 // DOM contract (tests/list.test.ts, tests/run.test.ts): the list at "#/runs" has one link per
 // run with the run id as text; the row shows the state. The run view shows the state in
 // role="status", the answer in role="log", messages in role="alert", and a button "Stop".
+// The list also has a field "Run ID" and a button "Open run" (open by id). The start form has
+// <textarea name="prompt"> and a submit button; after a start the URL is "#/runs/{id}".
 // Assumptions (not fixed elsewhere):
 // - `cli run --output json` prints the Run first, so the test learns the run id before the end;
 //   the JSON line shapes are in tests/e2e/support/cli.ts;
 // - the CLI prints the stored text before the final state, so after `stopped` the CLI text and
-//   the UI text are the same (FR-005).
+//   the UI text are the same (FR-005);
+// - `cli follow <id> --output json` replays the output from the start, so it may begin after
+//   the UI started the run.
 import { expect, test, type Page } from "@playwright/test";
 import { CliProcess, runCli } from "./support/cli.js";
 import { MockModel, type MockReply } from "./support/mock-model.js";
@@ -42,6 +47,8 @@ const RUN_TIMEOUT_MS = 120_000;
 
 let mock: MockModel;
 let cli: CliProcess | undefined;
+// A run the UI started; stopped after the test so it does not hold a slot.
+let uiRunId: string | undefined;
 
 test.beforeEach(async ({ request }) => {
   mock = new MockModel(request);
@@ -54,7 +61,9 @@ test.afterEach(async () => {
   const running = cli?.running ?? false;
   cli?.kill();
   if (running && id !== undefined) await runCli(["stop", id]);
+  if (uiRunId !== undefined) await runCli(["stop", uiRunId]);
   cli = undefined;
+  uiRunId = undefined;
   await mock.reset();
 });
 
@@ -109,6 +118,63 @@ test("scenario 6: start a run with the CLI, open it from the UI list, same outpu
   expect(calls.length).toBeGreaterThanOrEqual(1);
 });
 
+// Waits until the CLI process ends; fails after the timeout.
+async function cliExit(cliRun: CliProcess, timeoutMs: number): Promise<number | null | "timeout"> {
+  return Promise.race([
+    cliRun.exited,
+    new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), timeoutMs)),
+  ]);
+}
+
+test("scenario 6 (UI to CLI): start a run in the UI, follow it with the CLI, same output and state", async ({
+  page,
+}) => {
+  await mock.reply(SHORT_REPLY);
+
+  // Start in the UI form; the UI opens the run view at "#/runs/{id}".
+  await page.goto("/");
+  const prompt = page.locator('textarea[name="prompt"]');
+  await expect(prompt).toBeVisible();
+  await prompt.fill("Say the five words of the test answer.");
+  await page.locator('form button[type="submit"], form button:not([type])').click();
+  await expect(page).toHaveURL(/#\/runs\/[^/]+$/, { timeout: START_TIMEOUT_MS });
+  const hash = new URL(page.url()).hash;
+  const id = decodeURIComponent(hash.slice("#/runs/".length));
+  uiRunId = id;
+  expect(id).not.toBe("");
+
+  const status = page.getByRole("status");
+  const log = page.getByRole("log");
+  await expect(status).toContainText("running", { timeout: START_TIMEOUT_MS });
+
+  // Follow the same run from the CLI while it runs (US3 acceptance 2).
+  const follower = new CliProcess(["follow", id, "--output", "json"]);
+  cli = follower;
+
+  await expect(status).toContainText("completed", { timeout: RUN_TIMEOUT_MS });
+  await expect(log).toHaveText(SHORT_ANSWER);
+  await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveCount(0);
+
+  const exitCode = await cliExit(follower, 30_000);
+  expect(exitCode, follower.describe()).toBe(0);
+  expect(follower.lastState(), follower.describe()).toBe("completed");
+  const uiText = (await log.textContent()) ?? "";
+  expect(follower.text(), follower.describe()).toBe(uiText);
+
+  // Open the run again in the UI by its id (FR-007a): same text and state.
+  await page.goto("/#/runs");
+  await page.getByLabel("Run ID").fill(id);
+  await page.getByRole("button", { name: "Open run" }).click();
+  await expect(page).toHaveURL(new RegExp(`#/runs/${encodeURIComponent(id)}$`));
+  await expect(status).toContainText("completed", { timeout: 30_000 });
+  await expect(log).toHaveText(uiText, { timeout: 30_000 });
+
+  const calls = (await mock.requests()).filter(
+    (r) => r.method === "POST" && r.path === "/v1/messages",
+  );
+  expect(calls.length).toBeGreaterThanOrEqual(1);
+});
+
 test("scenario 7: start a run with the CLI, stop it in the UI, both show stopped, CLI exits 2", async ({
   page,
 }) => {
@@ -142,10 +208,7 @@ test("scenario 7: start a run with the CLI, stop it in the UI, both show stopped
   await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveCount(0);
 
   // The CLI ends with `stopped` and exit code 2 (contracts §5).
-  const exitCode = await Promise.race([
-    cliRun.exited,
-    new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 30_000)),
-  ]);
+  const exitCode = await cliExit(cliRun, 30_000);
   expect(exitCode, cliRun.describe()).toBe(2);
   expect(cliRun.lastState(), cliRun.describe()).toBe("stopped");
 

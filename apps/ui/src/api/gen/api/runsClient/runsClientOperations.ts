@@ -36,6 +36,9 @@ export async function start(
   if (+response.status === 429 && response.headers["content-type"]?.includes("application/json")) {
     return jsonProblemToApplicationTransform(response.body)!;
   }
+  if (+response.status === 500 && response.headers["content-type"]?.includes("application/json")) {
+    return jsonProblemToApplicationTransform(response.body)!;
+  }
   throw createRestError(response);
 }
 export interface ListOptions extends OperationOptions {
@@ -64,6 +67,9 @@ export async function list(
   if (+response.status === 400 && response.headers["content-type"]?.includes("application/json")) {
     return jsonProblemToApplicationTransform(response.body)!;
   }
+  if (+response.status === 500 && response.headers["content-type"]?.includes("application/json")) {
+    return jsonProblemToApplicationTransform(response.body)!;
+  }
   throw createRestError(response);
 }
 export interface GetOptions extends OperationOptions {}
@@ -89,6 +95,9 @@ export async function get(
   if (+response.status === 404 && response.headers["content-type"]?.includes("application/json")) {
     return jsonProblemToApplicationTransform(response.body)!;
   }
+  if (+response.status === 500 && response.headers["content-type"]?.includes("application/json")) {
+    return jsonProblemToApplicationTransform(response.body)!;
+  }
   throw createRestError(response);
 }
 export interface OutputOptions extends OperationOptions {
@@ -98,7 +107,7 @@ export async function output(
   client: RunsClientContext,
   id: string,
   options?: OutputOptions,
-): Promise<OutputPage> {
+): Promise<OutputPage | Problem> {
   const path = parse("/v1/runs/{id}/output{?afterSeq}").expand({
     id: id,
     ...(options?.afterSeq && { afterSeq: options.afterSeq }),
@@ -113,6 +122,9 @@ export async function output(
   }
   if (+response.status === 200 && response.headers["content-type"]?.includes("application/json")) {
     return jsonOutputPageToApplicationTransform(response.body)!;
+  }
+  if (+response.status === 500 && response.headers["content-type"]?.includes("application/json")) {
+    return jsonProblemToApplicationTransform(response.body)!;
   }
   throw createRestError(response);
 }
@@ -141,6 +153,9 @@ export async function events(
     return response.body!;
   }
   if (+response.status === 404 && response.headers["content-type"]?.includes("application/json")) {
+    return jsonProblemToApplicationTransform(response.body)!;
+  }
+  if (+response.status === 500 && response.headers["content-type"]?.includes("application/json")) {
     return jsonProblemToApplicationTransform(response.body)!;
   }
   throw createRestError(response);

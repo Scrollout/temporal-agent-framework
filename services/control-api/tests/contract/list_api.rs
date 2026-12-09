@@ -19,7 +19,8 @@
 //!   pages hold every run once, also if a new run starts between two pages;
 //! - runs of another owner never appear;
 //! - a `limit` below 1 or not a whole number, or a `cursor` that is not a run id: `400`
-//!   Problem, as declared in the contract.
+//!   Problem, as declared in the contract;
+//! - the store fails: `500` Problem, as declared in the contract (T134).
 //!
 //! Assumption the implementation must meet (not fixed elsewhere): the cursor is a position
 //! (the id of the last run of the page), not a session; a client may not build one, but a run
@@ -500,4 +501,31 @@ async fn invalid_limit_or_cursor_gives_400() {
         assert_problem_body(env.get(&format!("{LIST_PATH}{query}")).await, 400).await;
     }
     env.finish().await;
+}
+
+// ---------- store failure ----------
+
+#[tokio::test]
+async fn list_whose_store_fails_gives_500() {
+    // A closed pool: every store call fails. Needs no database.
+    let pool = PgPoolOptions::new().connect_lazy_with(PgConnectOptions::new());
+    pool.close().await;
+    let config = ControlApiConfig {
+        owner_id: OWNER.to_string(),
+        max_prompt_chars: 100,
+        max_running_runs: 10,
+        max_page_size: MAX_PAGE_SIZE,
+        ingest_token: "ingest-test-token".to_string(),
+        cors_allowed_origins: vec![],
+    };
+    let router = control_api::app(config, pool, Arc::new(NoStarter));
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        axum::serve(listener, router).await.expect("serve");
+    });
+    let resp = reqwest::get(format!("http://{addr}{LIST_PATH}"))
+        .await
+        .expect("get request");
+    assert_problem_body(resp, 500).await;
 }

@@ -44,6 +44,8 @@ const MAX_RECONNECTS: u32 = 3;
 const RECONNECT_BACKOFF: Duration = Duration::from_millis(250);
 
 const EXIT_ERROR: u8 = 1;
+/// `stop` of a run that already ended; the same text as the UI (apps/ui/src/views/run.ts).
+const ALREADY_ENDED: &str = "The run already ended. Its state does not change.";
 
 #[derive(Debug, Parser)]
 #[command(
@@ -500,7 +502,8 @@ async fn list(
     Ok(0)
 }
 
-/// `stop <id>`: stop the run and print its final state.
+/// `stop <id>`: stop the run and print its final state. If the run already ended (`completed`
+/// or `failed`), stderr says so in both output formats; stdout and the exit code do not change.
 async fn stop(api: &Api, out: &mut Printer, id: &str) -> CliResult<u8> {
     let run = match api.requests.runs_stop().id(id).send().await {
         Ok(run) => run.into_inner(),
@@ -513,6 +516,10 @@ async fn stop(api: &Api, out: &mut Printer, id: &str) -> CliResult<u8> {
         if let Some(reason) = &run.failure_reason {
             out.status(&format!("failure reason: {reason}"));
         }
+    }
+    // A completed or failed run ended before the stop (US2/AC2): the same text as the UI.
+    if matches!(run.state, RunState::Completed | RunState::Failed) {
+        out.status(ALREADY_ENDED);
     }
     Ok(exit_code(run.state))
 }

@@ -82,7 +82,7 @@ struct StateBody<'a> {
 }
 
 /// `GET /v1/runs/{id}/output`. An unknown run, or a run of another owner, has no output: `200`
-/// with no items (the contract declares only `200`).
+/// with no items (the contract declares no `404` here).
 pub(crate) async fn output(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,

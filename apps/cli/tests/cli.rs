@@ -177,6 +177,38 @@ fn run_rejected_by_the_api_exits_1_with_the_problem_detail() {
     assert_eq!(stdout(&out), "");
 }
 
+/// The API's detail for an empty prompt (FR-002; services/control-api runs.rs).
+const EMPTY_PROMPT: &str = "The prompt is empty. Enter a prompt.";
+
+#[test]
+fn run_with_an_empty_or_blank_prompt_exits_1_with_the_api_detail_and_creates_no_run() {
+    // US1/AC3, FR-002: the CLI sends the prompt as is; the API rejects it with a 400 Problem.
+    for prompt in ["", "   "] {
+        let server = MockServer::start();
+        let start = server.mock(|when, then| {
+            when.method(POST)
+                .path("/v1/runs")
+                .json_body(json!({ "prompt": prompt }));
+            then.status(400)
+                .header("content-type", "application/json")
+                .json_body(problem(400, EMPTY_PROMPT));
+        });
+        let events = server.mock(|when, then| {
+            when.method(GET);
+            then.status(500);
+        });
+
+        let out = cli(&server.base_url(), &["run", prompt]);
+
+        start.assert();
+        events.assert_calls(0);
+        assert_eq!(out.status.code(), Some(1), "prompt {prompt:?}");
+        let err = stderr(&out);
+        assert!(err.contains(EMPTY_PROMPT), "prompt {prompt:?}: {err}");
+        assert_eq!(stdout(&out), "", "prompt {prompt:?}: no run, no text");
+    }
+}
+
 #[test]
 fn run_without_a_prompt_is_a_usage_error_exit_1() {
     let server = MockServer::start();
@@ -453,6 +485,47 @@ fn stop_of_a_completed_run_exits_0_and_json_prints_the_run() {
 
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(json_lines(&out), vec![run_body("completed")]);
+    assert!(stderr(&out).contains(ALREADY_ENDED), "{}", stderr(&out));
+}
+
+/// The UI's text for a stop of an ended run (apps/ui/src/views/run.ts; US2/AC2).
+const ALREADY_ENDED: &str = "The run already ended. Its state does not change.";
+
+#[test]
+fn stop_of_an_ended_run_tells_the_user_on_stderr_and_keeps_stdout_and_exit_code() {
+    // US2/AC2, SC-004, FR-008: the same message as the UI; stdout and exit code do not change.
+    for (state, code) in [("completed", 0), ("failed", 3)] {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(POST).path(format!("/v1/runs/{RUN_ID}/stop"));
+            then.status(200)
+                .header("content-type", "application/json")
+                .json_body(run_body(state));
+        });
+
+        let out = cli(&server.base_url(), &["stop", RUN_ID]);
+
+        assert_eq!(out.status.code(), Some(code), "state {state}");
+        assert_eq!(stdout(&out), format!("{state}\n"), "state {state}");
+        let err = stderr(&out);
+        assert!(err.contains(ALREADY_ENDED), "state {state}: {err}");
+    }
+}
+
+#[test]
+fn stop_of_a_running_run_does_not_say_already_ended() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(POST).path(format!("/v1/runs/{RUN_ID}/stop"));
+        then.status(200)
+            .header("content-type", "application/json")
+            .json_body(run_body("stopped"));
+    });
+
+    let out = cli(&server.base_url(), &["stop", RUN_ID]);
+
+    assert_eq!(out.status.code(), Some(2));
+    assert!(!stderr(&out).contains(ALREADY_ENDED), "{}", stderr(&out));
 }
 
 #[test]

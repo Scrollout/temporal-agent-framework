@@ -2,6 +2,9 @@
 # End-to-end checks for US1 (T058) against a deployed stack with the mock model.
 # Scenarios (specs/001-tracer-bullet/quickstart.md): 2, 10, 11, 12, plus two concurrent runs
 # and a negative access check (FR-017).
+# The script uses the HTTP API on purpose: it checks the status codes and bodies of the
+# contract. US2 (us2_stop.sh) and US3 (us3_cli.sh) drive the CLI; us3_cli.sh repeats the US1
+# path from the CLI only.
 #
 # Prerequisites:
 #   - Stack deployed with the dev (or test) overlays; credential-broker upstream = mock-model.
@@ -31,7 +34,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --context) ctx="${2:?--context needs a value}"; shift 2 ;;
     --namespace) ns="${2:?--namespace needs a value}"; shift 2 ;;
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -168,7 +171,7 @@ pod_gone() { # pod_gone <run-id>: true once the pod run-<id> does not exist (wai
 mock_reset() { curl -fsS -X DELETE "$mock/_mock/behavior" >/dev/null; }
 
 echo "Stack: api=$api ui=$ui mock=$mock namespace=$ns max_runs=$max_runs"
-# No list endpoint yet (US3): an unknown run id answers 404 when the service is up.
+# Readiness: an unknown run id answers 404 when the service is up.
 check "control-api answers" test "$(curl -s -o /dev/null -w '%{http_code}' "$api/v1/runs/00000000-0000-0000-0000-000000000000")" = 404
 check "mock model is healthy" curl -fsS -o /dev/null "$mock/healthz"
 mock_reset

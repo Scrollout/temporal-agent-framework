@@ -11,11 +11,16 @@
 //   in a <time> element with the ISO time in its datetime attribute;
 // - if there are no runs: a message and a link "Start a new run" to "#/";
 // - if the page has a nextCursor: a button "More runs" that appends the next page;
-// - messages in role="alert"; a declared `400` Problem shows its detail.
+// - messages in role="alert"; a declared `400` Problem shows its detail;
+// - a <form> with a field labelled "Run ID" and a submit button "Open run" (T133, FR-007a: open
+//   a run by its identifier). Submit goes to "#/runs/{id}" with the id trimmed and URL-encoded.
+//   An empty or blank id shows "Enter a run ID." and does not navigate. The view does not check
+//   the id format: the run view shows the API's not-found message for an unknown id.
 // Assumptions (not fixed elsewhere):
 // - the view does not sort: the API returns newest first;
 // - the view asks for one page at a time; a second click on "More runs" while a page loads is
-//   ignored.
+//   ignored;
+// - the run-ID form works while the list loads, if it is empty, and if it fails to load.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   RunState,
@@ -49,6 +54,7 @@ const OLDEST = summary(
 let root: HTMLElement;
 
 beforeEach(() => {
+  window.location.hash = "#/runs";
   root = document.createElement("div");
   document.body.append(root);
 });
@@ -216,5 +222,65 @@ describe("run list", () => {
     release?.({ items: [NEWEST] });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(rows()).toHaveLength(0);
+  });
+});
+
+const idField = () => root.querySelector<HTMLInputElement>('form input[name="runId"]');
+const openButton = () =>
+  Array.from(root.querySelectorAll<HTMLButtonElement>("form button")).find(
+    (b) => b.textContent?.trim() === "Open run",
+  );
+
+function openId(value: string): void {
+  const field = idField();
+  if (field === null) throw new Error("no run ID field");
+  field.value = value;
+  openButton()?.click();
+}
+
+describe("open a run by its ID", () => {
+  it("shows a field labelled 'Run ID' and an 'Open run' submit button", () => {
+    setup(() => new Promise<RunPage>(() => {}));
+    const field = idField();
+    expect(field).not.toBeNull();
+    expect(field?.labels?.[0]?.textContent?.trim()).toBe("Run ID");
+    expect(openButton()?.type).toBe("submit");
+  });
+
+  it("opens the run view of the entered ID, trimmed", () => {
+    setup(() => Promise.resolve({ items: [] }));
+    openId(`  ${NEWEST.id}\n`);
+    expect(window.location.hash).toBe(`#/runs/${NEWEST.id}`);
+  });
+
+  it("encodes the ID in the URL", () => {
+    setup(() => Promise.resolve({ items: [] }));
+    openId("a b/c#d");
+    expect(window.location.hash).toBe("#/runs/a%20b%2Fc%23d");
+  });
+
+  it("opens an ID that is not in the list; the run view shows if it is unknown", async () => {
+    setup(() => Promise.resolve({ items: [NEWEST] }));
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    openId("not-a-run");
+    expect(window.location.hash).toBe("#/runs/not-a-run");
+  });
+
+  it("shows a message and stays on the list if the ID is empty or blank", async () => {
+    setup(() => Promise.resolve({ items: [NEWEST] }));
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    for (const value of ["", "   \t"]) {
+      openId(value);
+      expect(window.location.hash).toBe("#/runs");
+      expect(alertText()).toBe("Enter a run ID.");
+    }
+    expect(rows()).toHaveLength(1);
+  });
+
+  it("works if the list cannot be loaded", async () => {
+    setup(() => Promise.reject(new TypeError("fetch failed")));
+    await vi.waitFor(() => expect(alertText()).not.toBe(""));
+    openId(MIDDLE.id);
+    expect(window.location.hash).toBe(`#/runs/${MIDDLE.id}`);
   });
 });

@@ -4,7 +4,8 @@
 # JSON lines and exits 0 (US3, FR-009). The script also drives the other CLI commands of
 # contracts/internal-contracts.md §5 (list, follow, get, stop) and their exit codes, and the
 # US1 and US2 paths from the CLI only (US3 independent test). It uses curl only for checks the
-# CLI cannot show (the stored output after a stop, the list page by the API).
+# CLI cannot show (the stored output after a stop, the list page by the API, that an empty
+# prompt creates no run).
 # Scenarios 6 and 7 (CLI with the UI) are apps/ui/tests/e2e/cross_client.spec.ts.
 #
 # Prerequisites:
@@ -34,7 +35,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --context) ctx="${2:?--context needs a value}"; shift 2 ;;
     --namespace) ns="${2:?--namespace needs a value}"; shift 2 ;;
-    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -219,6 +220,9 @@ check "control-api answers" test "$(curl -s -o /dev/null -w '%{http_code}' "$api
 check "mock model is healthy" curl -fsS -o /dev/null "$mock/healthz"
 mock_reset
 
+# The CLI and UI text for a stop of an ended run (apps/ui/src/views/run.ts; US2/AC2).
+already_ended="The run already ended. Its state does not change."
+
 # --- configuration: the base URL comes only from configuration (contract §5) -------------------
 echo "== Configuration"
 rc=0; env -u CONTROL_API_URL "$cli_bin" list >/dev/null 2>"$tmp/nourl.err" || rc=$?
@@ -232,6 +236,19 @@ rc=0; env -u CONTROL_API_URL "$cli_bin" --api-url "$api" list >/dev/null 2>&1 ||
 check "--api-url works without CONTROL_API_URL" test "$rc" = 0
 cli_cap usage run
 check "run without a prompt is a usage error (exit 1)" test "$(rc_of usage)" = 1
+
+# --- empty prompt: the API rejects it, no run is created (US1/AC3, FR-002) ---------------------
+echo "== Empty prompt"
+empty_detail="The prompt is empty. Enter a prompt."
+newest_run() { curl -fsS "$api/v1/runs?limit=1" | jq -r '.items[0].id // "none"'; }
+before_empty="$(newest_run)"
+for p in "" "   "; do
+  cli_cap empty run "$p"
+  check "cli run \"$p\" exits 1" test "$(rc_of empty)" = 1
+  check "cli run \"$p\" shows the API detail on stderr" grep -qF "$empty_detail" "$tmp/empty.err"
+  check "cli run \"$p\" prints nothing on stdout" test ! -s "$tmp/empty.out"
+done
+check "no run is created for an empty prompt (newest run unchanged)" test "$(newest_run)" = "$before_empty"
 
 # --- scenario 5: cli run "<prompt>" --output json (US3-1, FR-009) ------------------------------
 echo "== Scenario 5: cli run --output json"
@@ -338,6 +355,8 @@ check "cli get of the failed run exits 3 and shows the reason" \
 cli_cap failstop --output json stop "${idf:-none}"
 check "cli stop of the failed run exits 3; the state stays failed" \
   test "$(rc_of failstop)" = 3 -a "$(jq -r .state "$tmp/failstop.out")" = failed
+check "cli stop of the failed run says on stderr that the run already ended" \
+  grep -qxF "$already_ended" "$tmp/failstop.err"
 mock_reset
 
 # --- stop a streaming run from the CLI (US2 from the CLI; FR-004, FR-008) -----------------------
@@ -379,6 +398,8 @@ if wait_file_line "$tmp/bg.ts" '"type":"chunk"'; then
   cli_cap stop2 stop "$ids"
   check "a second cli stop exits 2 and prints stopped" \
     test "$(rc_of stop2)" = 2 -a "$(out_of stop2)" = stopped
+  check "cli stop of a stopped run does not say already ended" \
+    test "$(grep -cxF "$already_ended" "$tmp/stop2.err")" = 0
   cli_cap stopget --output json get "$ids"
   check "cli get of the stopped run exits 2 with state stopped" \
     test "$(rc_of stopget)" = 2 -a "$(jq -r .state "$tmp/stopget.out")" = stopped
@@ -394,6 +415,8 @@ echo "== Stop a completed run from the CLI"
 cli_cap stopc stop "$id5"
 check "cli stop of a completed run exits 0 and prints completed" \
   test "$(rc_of stopc)" = 0 -a "$(out_of stopc)" = completed
+check "cli stop of a completed run says on stderr that the run already ended" \
+  grep -qxF "$already_ended" "$tmp/stopc.err"
 check "API: the state stays completed" test "$(run_state "$id5")" = completed
 
 # --- a run started by another client (the API, as the UI does) is followed from the CLI (US3-2) -

@@ -36,7 +36,7 @@ describe("createApiClient", () => {
     expect(res.createdAt.toISOString()).toBe("2026-01-01T00:00:00.000Z");
   });
 
-  it.each([400, 429])("returns a Problem for %i", async (status) => {
+  it.each([400, 429, 500])("returns a Problem for %i", async (status) => {
     const send = mockHttp(status, { type: "t", title: "nope", status });
     const client = createApiClient("http://api.test", { httpClient: { sendRequest: send } });
     const res = await client.start({ prompt: "hi" });
@@ -45,9 +45,9 @@ describe("createApiClient", () => {
   });
 
   it("throws RestError on an undeclared status", async () => {
-    const send = mockHttp(500, {});
+    const send = mockHttp(418, {});
     const client = createApiClient("http://api.test", { httpClient: { sendRequest: send } });
-    await expect(client.start({ prompt: "hi" })).rejects.toThrow(/500/);
+    await expect(client.start({ prompt: "hi" })).rejects.toThrow(/418/);
   });
 
   it("sends exactly once on 503 (no retry of POST)", async () => {

@@ -15,8 +15,9 @@
 //! Assumptions the implementation must meet (not fixed elsewhere):
 //! - the prompt length is counted in Unicode scalar values (`ControlApiConfig::max_prompt_chars`);
 //! - a run of another owner, an unknown id, and an id that is not a UUID all give `404` on
-//!   `GET /v1/runs/{id}`; `GET /v1/runs/{id}/output` declares only `200`, so a run of another
+//!   `GET /v1/runs/{id}`; `GET /v1/runs/{id}/output` declares no `404`, so a run of another
 //!   owner gives `200` with no items;
+//! - a store failure gives the declared `500` Problem on every public operation (T134);
 //! - SSE: a `chunk` event has `id: <seq>` and data `{seq, text}`; a `state` event has data
 //!   `{state, failureReason?}`; the server closes the stream after the final `state` event;
 //! - the ingest API takes `Authorization: Bearer <ingest_token>` and `X-Owner-Id`.
@@ -837,6 +838,74 @@ async fn events_stream_live_chunks_until_the_final_state() {
     events.expect_state("completed", None).await;
     events.expect_end().await;
     env.finish().await;
+}
+
+// ---------- store failure: 500 (T134) ----------
+
+/// Serves the app on a closed pool: every store call fails. Needs no database. Returns the
+/// base URL and the starter.
+async fn serve_with_failing_store() -> (String, Arc<FakeStarter>) {
+    let pool = PgPoolOptions::new().connect_lazy_with(PgConnectOptions::new());
+    pool.close().await;
+    let starter = Arc::new(FakeStarter::default());
+    let config = ControlApiConfig {
+        owner_id: OWNER.to_string(),
+        max_prompt_chars: MAX_PROMPT_CHARS,
+        max_running_runs: MAX_RUNNING,
+        max_page_size: 50,
+        ingest_token: INGEST_TOKEN.to_string(),
+        cors_allowed_origins: vec![],
+    };
+    let router = control_api::app(config, pool, starter.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        axum::serve(listener, router).await.expect("serve");
+    });
+    (format!("http://{addr}"), starter)
+}
+
+#[tokio::test]
+async fn start_whose_store_fails_gives_500_and_starts_no_workflow() {
+    let (base, starter) = serve_with_failing_store().await;
+    let resp = reqwest::Client::new()
+        .post(format!("{base}/v1/runs"))
+        .json(&serde_json::json!({ "prompt": "hello" }))
+        .send()
+        .await
+        .expect("start request");
+    assert_problem(resp, "post", "/v1/runs", 500).await;
+    assert!(
+        starter.starts.lock().expect("lock").is_empty(),
+        "a run that is not stored starts no workflow"
+    );
+}
+
+/// `GET` of `path` on a failing store: a `500` Problem as declared for `template`.
+async fn assert_read_gives_500(path: &str, template: &str) {
+    let (base, _starter) = serve_with_failing_store().await;
+    let resp = reqwest::get(format!("{base}{path}"))
+        .await
+        .expect("get request");
+    assert_problem(resp, "get", template, 500).await;
+}
+
+#[tokio::test]
+async fn get_whose_store_fails_gives_500() {
+    let id = uuid::Uuid::now_v7();
+    assert_read_gives_500(&format!("/v1/runs/{id}"), "/v1/runs/{id}").await;
+}
+
+#[tokio::test]
+async fn output_whose_store_fails_gives_500() {
+    let id = uuid::Uuid::now_v7();
+    assert_read_gives_500(&format!("/v1/runs/{id}/output"), "/v1/runs/{id}/output").await;
+}
+
+#[tokio::test]
+async fn events_whose_store_fails_give_500() {
+    let id = uuid::Uuid::now_v7();
+    assert_read_gives_500(&format!("/v1/runs/{id}/events"), "/v1/runs/{id}/events").await;
 }
 
 // ---------- telemetry (T111, FR-016, constitution VII) ----------

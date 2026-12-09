@@ -19,7 +19,7 @@ export function createApiClient(baseUrl: string, options: RunsClientOptions = {}
   });
 }
 
-// Declared error responses (4xx, and 500 of stop) are returned, not thrown, as `T | Problem`. There is no discriminant.
+// Declared error responses (4xx and 500) are returned, not thrown, as `T | Problem`. There is no discriminant.
 export function isProblem(value: unknown): value is Problem {
   return (
     typeof value === "object" &&

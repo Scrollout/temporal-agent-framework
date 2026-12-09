@@ -8,8 +8,8 @@
 //!   follow. The next page holds the runs older than it, so a new run does not shift it.
 //! - `limit` defaults to, and is capped at, the configured maximum page size.
 //! - A `limit` below 1 or not a whole number, or a `cursor` that is not a run id: `400`
-//!   Problem. The contract declares only `200`; errors use the common Problem shape, as
-//!   `GET /v1/runs/{id}/output` does.
+//!   Problem, as declared in the contract.
+//! - The store fails: `500` Problem, as declared in the contract.
 
 use std::sync::Arc;
 

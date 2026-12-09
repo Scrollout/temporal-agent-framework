@@ -28,6 +28,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
       requestBody:
         required: true
         content:
@@ -64,6 +70,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /v1/runs/{id}:
     get:
       operationId: Runs_get
@@ -83,6 +95,12 @@ paths:
                 $ref: '#/components/schemas/Run'
         '404':
           description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: Server error
           content:
             application/json:
               schema:
@@ -115,6 +133,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /v1/runs/{id}/output:
     get:
       operationId: Runs_output
@@ -139,6 +163,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OutputPage'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /v1/runs/{id}/stop:
     post:
       operationId: Runs_stop

@@ -70,12 +70,18 @@ interface Runs {
   } | {
     @statusCode _: 429; // configured maximum of running runs reached
     @body problem: Problem;
+  } | {
+    @statusCode _: 500; // the run could not be stored; no run started; try again
+    @body problem: Problem;
   };
 
   // FR-007a: newest first
   @summary("List runs, newest first")
   @get list(@query cursor?: string, @query limit?: int32): RunPage | {
     @statusCode _: 400; // limit below 1 or not a whole number, or cursor not a run id
+    @body problem: Problem;
+  } | {
+    @statusCode _: 500; // the runs could not be read; try again
     @body problem: Problem;
   };
 
@@ -84,11 +90,17 @@ interface Runs {
   @get @route("/{id}") get(@path id: string): Run | {
     @statusCode _: 404;
     @body problem: Problem;
+  } | {
+    @statusCode _: 500; // the run could not be read; try again
+    @body problem: Problem;
   };
 
   // FR-007: output so far, from a sequence number
   @summary("Get run output from a sequence number")
-  @get @route("/{id}/output") output(@path id: string, @query afterSeq?: int64): OutputPage;
+  @get @route("/{id}/output") output(@path id: string, @query afterSeq?: int64): OutputPage | {
+    @statusCode _: 500; // the output could not be read; try again
+    @body problem: Problem;
+  };
 
   // FR-003: live stream, Server-Sent Events (text/event-stream).
   // Events: "chunk" {seq, text}; "state" {state, failureReason?}.
@@ -103,6 +115,9 @@ interface Runs {
     @body stream: string;
   } | {
     @statusCode _: 404;
+    @body problem: Problem;
+  } | {
+    @statusCode _: 500; // the run could not be read before the stream starts; try again
     @body problem: Problem;
   };
 
