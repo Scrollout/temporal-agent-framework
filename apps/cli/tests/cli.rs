@@ -331,6 +331,57 @@ fn follow_reconnects_with_last_event_id_and_prints_each_chunk_once() {
 }
 
 #[test]
+fn follow_retries_a_reconnect_that_gets_a_declared_500_and_prints_each_chunk_once() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let server = MockServer::start();
+    // First connection: the stream ends before the run is final.
+    let first = server.mock(|when, then| {
+        when.method(GET)
+            .path(events_path())
+            .header_missing("last-event-id");
+        then.status(200)
+            .header("content-type", "text/event-stream")
+            .body(chunk(1, "one "));
+    });
+    // Reconnects from seq 1: the first gets the declared 500 (Problem), the next completes.
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    let reconnect = server.mock(|when, then| {
+        when.method(GET)
+            .path(events_path())
+            .header("last-event-id", "1");
+        then.respond_with(move |_| {
+            if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+                return httpmock::HttpMockResponse::builder()
+                    .status(500)
+                    .header("content-type", "application/problem+json")
+                    .body(problem(500, "The event stream failed. Try again.").to_string())
+                    .build();
+            }
+            httpmock::HttpMockResponse::builder()
+                .status(200)
+                .header("content-type", "text/event-stream")
+                .body(format!(
+                    "{}{}{}",
+                    chunk(1, "one "),
+                    chunk(2, "two"),
+                    state("completed", None)
+                ))
+                .build()
+        });
+    });
+
+    let out = cli(&server.base_url(), &["follow", RUN_ID]);
+
+    first.assert();
+    reconnect.assert_calls(2);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    assert_eq!(stdout(&out), "one two");
+}
+
+#[test]
 fn follow_gives_up_with_exit_1_if_the_stream_keeps_ending_without_a_state() {
     let server = MockServer::start();
     mock_events(&server, &chunk(1, "x"));

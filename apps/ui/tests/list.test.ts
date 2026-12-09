@@ -11,7 +11,8 @@
 //   in a <time> element with the ISO time in its datetime attribute;
 // - if there are no runs: a message and a link "Start a new run" to "#/";
 // - if the page has a nextCursor: a button "More runs" that appends the next page;
-// - messages in role="alert"; a declared `400` Problem shows its detail;
+// - messages in role="alert"; a declared `400` or `500` Problem shows its detail; after a
+//   Problem for a later page, "More runs" stays and tries the same cursor again (T143);
 // - a <form> with a field labelled "Run ID" and a submit button "Open run" (T133, FR-007a: open
 //   a run by its identifier). Submit goes to "#/runs/{id}" with the id trimmed and URL-encoded.
 //   An empty or blank id shows "Enter a run ID." and does not navigate. The view does not check
@@ -181,6 +182,49 @@ describe("run list", () => {
     );
     await vi.waitFor(() => expect(alertText()).toBe("The cursor is not valid."));
     expect(rows()).toHaveLength(0);
+  });
+
+  // T143: `GET /v1/runs` also declares a `500` Problem (FR-007a, T134).
+  it("shows the server reason if the API answers with a 500 Problem", async () => {
+    setup(() =>
+      Promise.resolve({
+        type: "about:blank",
+        title: "Internal Server Error",
+        status: 500,
+        detail: "The runs could not be listed. Try again.",
+      }),
+    );
+    await vi.waitFor(() => expect(alertText()).toBe("The runs could not be listed. Try again."));
+    expect(rows()).toHaveLength(0);
+  });
+
+  it("shows a 500 Problem for a later page and lets the user try 'More runs' again", async () => {
+    let calls = 0;
+    const { client } = setup(() => {
+      calls += 1;
+      if (calls === 1) return Promise.resolve({ items: [NEWEST], nextCursor: "c1" });
+      if (calls === 2)
+        return Promise.resolve({
+          type: "about:blank",
+          title: "Internal Server Error",
+          status: 500,
+          detail: "The runs could not be listed. Try again.",
+        });
+      return Promise.resolve({ items: [OLDEST] });
+    });
+    await vi.waitFor(() => expect(moreButton()).toBeDefined());
+    moreButton()?.click();
+    await vi.waitFor(() => expect(alertText()).toBe("The runs could not be listed. Try again."));
+    expect(rows()).toHaveLength(1);
+    await vi.waitFor(() => expect(moreButton()?.disabled).toBe(false));
+
+    moreButton()?.click();
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    expect(client.list).toHaveBeenCalledTimes(3);
+    expect(client.list.mock.calls[2]?.[0]?.cursor).toBe("c1");
+    expect(rowLinks().map((l) => l.text)).toEqual([NEWEST.id, OLDEST.id]);
+    expect(alertText()).toBe("");
+    expect(moreButton()).toBeUndefined();
   });
 
   it("keeps the rows and lets the user try 'More runs' again if a later page fails", async () => {

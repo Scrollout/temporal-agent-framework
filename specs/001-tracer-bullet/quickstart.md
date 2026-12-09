@@ -27,7 +27,7 @@ names below match the contracts.
 | 3 | Start a long answer, press Stop | No new text; text so far stays; state `stopped` | US2 |
 | 4 | Stop a completed run | State stays `completed`; message says it ended | US2-2 |
 | 5 | `cli run "<prompt>" --output json` | JSON lines; exit 0 | US3, FR-009 |
-| 6 | Start in the CLI, open it from the UI list | Same output and state | US3-2, FR-007a |
+| 6 | Start in the UI, follow it with `cli follow <id>`; start in the CLI, open it from the UI list | Same output and state in both directions | US3-2 (UI → CLI), FR-007a (CLI → UI) |
 | 7 | Start in the CLI, stop in the UI | Both show `stopped`; CLI exits 2 | US3-3 |
 | 8 | Restart the agent-runtime worker during a run | Run reaches a final state; no lost or repeated text | US4, FR-010 |
 | 9 | Reload the UI during a run | Text so far and live text continue | US4-2 |

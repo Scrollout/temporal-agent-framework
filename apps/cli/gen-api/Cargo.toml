@@ -1,0 +1,19 @@
+# Generator of the control API client in ../src/gen/ (run by `task gen-api`).
+# A separate Cargo project: building the CLI does not need it or the contract.
+[package]
+name = "cli-gen-api"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "cli-gen-api"
+path = "src/main.rs"
+
+[dependencies]
+# Keep this version equal to `progenitor-client` in ../Cargo.toml.
+progenitor = "0.17.1"
+openapiv3 = "2"
+serde_yaml = "0.9"
+prettyplease = "0.2"
+syn = { version = "2", features = ["full"] }

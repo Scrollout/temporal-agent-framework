@@ -8,6 +8,9 @@
 // shows the final state from the stream, not from the stop response: the stream delivers the text
 // stored before the stop first, so no text is lost. If the stream is gone: the response state is
 // shown.
+// Stop answers like `cli stop` (FR-008, edge case "stop twice", T140): "The run already ended. Its
+// state does not change." only for `completed` or `failed`; for `stopped` only the state shows.
+// After the view shows a final state, Stop sends no request: a final state does not change.
 import { isProblem, RunState, type RunsClient } from "../api/client.js";
 
 // The part of EventSource the view uses. Tests pass a fake; the app passes `new EventSource(url)`.
@@ -31,6 +34,8 @@ export interface RunViewHandle {
 const EVENT_SOURCE_CLOSED = 2;
 const FINAL_STATES = new Set(["completed", "stopped", "failed"]);
 const ALREADY_ENDED = "The run already ended. Its state does not change.";
+// States for which a stop says ALREADY_ENDED, as `cli stop` does; `stopped` shows only the state.
+const ALREADY_ENDED_STATES = new Set<string>([RunState.Completed, RunState.Failed]);
 
 function parse(event: MessageEvent<string>): Map<string, unknown> | undefined {
   try {
@@ -63,6 +68,8 @@ export function mountRunView(root: HTMLElement, runId: string, deps: RunViewDeps
   let lastSeq = 0;
   let source: EventSourceLike | undefined;
   let ended = false;
+  // The final state the view shows; set together with `ended`.
+  let finalState = "";
   let streamLost = false;
   let stopping = false;
   // A message from the stop action; it stays next to the failure reason.
@@ -83,6 +90,7 @@ export function mountRunView(root: HTMLElement, runId: string, deps: RunViewDeps
     showAlert();
     if (FINAL_STATES.has(state)) {
       ended = true;
+      finalState = state;
       close();
     }
   };
@@ -90,7 +98,7 @@ export function mountRunView(root: HTMLElement, runId: string, deps: RunViewDeps
   stop.addEventListener("click", () => {
     if (stopping) return;
     if (ended) {
-      notice = ALREADY_ENDED;
+      notice = ALREADY_ENDED_STATES.has(finalState) ? ALREADY_ENDED : "";
       showAlert();
       return;
     }

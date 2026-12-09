@@ -402,11 +402,13 @@ async fn follow(api: &Api, out: &mut Printer, id: &str) -> CliResult<u8> {
     }
 }
 
-/// A lost connection or a server error may pass; a declared error response (404) does not.
+/// A lost connection or a server error (5xx, declared or not) may pass, so the stream
+/// reconnects. A client error (e.g. the declared 404 of an unknown run) is final.
 fn retryable<E>(e: &progenitor_client::Error<E>) -> bool {
     use progenitor_client::Error;
     match e {
         Error::CommunicationError(_) | Error::ResponseBodyError(_) => true,
+        Error::ErrorResponse(r) => r.status().is_server_error(),
         Error::UnexpectedResponse(r) => r.status().is_server_error(),
         _ => false,
     }

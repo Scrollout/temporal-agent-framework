@@ -138,7 +138,8 @@ start_run() { # start_run <prompt> -> prints "<http-status> <body-file>"
   code="$(curl -sS -o "$out" -w '%{http_code}' -X POST "$api/v1/runs" \
     -H 'content-type: application/json' \
     --data "$(jq -cn --arg p "$1" '{prompt:$p}')")"
-  # Track every created run: GET /v1/runs (list) arrives with US3 (T070).
+  # Track the IDs of the runs this script creates: the credential checks read only these runs,
+  # not every run in the list (GET /v1/runs), which can hold runs of other clients.
   if [ "$code" = 201 ]; then jq -r .id "$out" >>"$tmp/run-ids"; fi
   echo "$code $out"
 }

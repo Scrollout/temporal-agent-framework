@@ -6,7 +6,9 @@
 // Open by ID (T133, FR-007a): a <form> with a field "Run ID" and a button "Open run" goes to
 // "#/runs/{id}" (trimmed, URL-encoded). A blank id shows "Enter a run ID.". The view does not
 // check the id format: for an unknown id the run view shows the API's not-found message.
-// Data comes from GET {baseUrl}/v1/runs (RunPage, or a 400 Problem whose detail is shown).
+// Data comes from GET {baseUrl}/v1/runs (RunPage, or a declared 400 or 500 Problem whose detail
+// is shown). After a Problem or a network error for a later page, "More runs" stays and retries
+// the same cursor.
 // The API returns newest first; the view does not sort.
 import { isProblem, type RunSummary, type RunsClient } from "../api/client.js";
 
