@@ -1,0 +1,53 @@
+# Check and test the UI. CI runs `task ci` in this directory (.github/workflows/ci.yml).
+version: "3"
+
+tasks:
+  install:
+    desc: Install dependencies from package-lock.json (skipped if the lock file did not change)
+    cmd: npm ci
+    sources: [package.json, package-lock.json]
+    generates: [node_modules/.package-lock.json]
+
+  lint:
+    desc: Type check, oxlint and prettier
+    deps: [install]
+    cmd: npm run lint
+
+  test:
+    desc: Run unit tests
+    deps: [install]
+    cmd: npm test
+
+  build:
+    desc: Type check and build the static files
+    deps: [install]
+    cmd: npm run build
+
+  dev:
+    desc: Start the Vite dev server
+    deps: [install]
+    cmd: npm run dev
+
+  test-e2e:
+    desc: Run the Playwright browser tests
+    deps: [install]
+    cmd: npm run test:e2e
+
+  gen-api:
+    desc: Generate the API client in src/api/gen from the control-api contract
+    deps: [install]
+    cmd: npm run gen:api
+
+  check-gen-api:
+    desc: Fail if the generated API client is not up to date
+    cmds:
+      - task: gen-api
+      - git diff --exit-code -- src/api/gen
+
+  ci:
+    desc: Everything CI runs for this component
+    cmds:
+      - task: install
+      - task: check-gen-api
+      - task: lint
+      - task: test

@@ -21,3 +21,5 @@ secrets/
 .DS_Store
 *.swp
 *.log
+# Task checksums (Taskfile sources/generates)
+.task/

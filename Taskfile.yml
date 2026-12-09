@@ -1,0 +1,50 @@
+# Single entry point for local runs and CI. `task --list` shows every task.
+# Each component has its own Taskfile.yml and runs on its own (ADR-0006); this file includes them.
+# e.g. `task control-api:test`, `task ui:lint`, `task control-api:api:ci`.
+# CI calls the same tasks (.github/workflows/ci.yml); the Task version is pinned there (TASK_VERSION).
+version: "3"
+
+includes:
+  control-api:
+    taskfile: ./services/control-api
+    dir: ./services/control-api
+  agent-runtime:
+    taskfile: ./services/agent-runtime
+    dir: ./services/agent-runtime
+  credential-broker:
+    taskfile: ./services/credential-broker
+    dir: ./services/credential-broker
+  telemetry:
+    taskfile: ./libs/telemetry
+    dir: ./libs/telemetry
+  cli:
+    taskfile: ./apps/cli
+    dir: ./apps/cli
+  ui:
+    taskfile: ./apps/ui
+    dir: ./apps/ui
+  mock-model:
+    taskfile: ./tools/e2e/mock-model
+    dir: ./tools/e2e/mock-model
+
+tasks:
+  contracts:
+    desc: Check that published internal contracts match the spec
+    cmd: tools/check-contracts.sh
+
+  no-sql-in-code:
+    desc: Test the SQL-in-Rust check, then fail on SQL text in Rust source files
+    cmds:
+      - tools/checks/test-no-sql-in-code.sh
+      - tools/checks/no-sql-in-code.sh
+
+  shellcheck:
+    desc: Lint project shell scripts (not the vendored .specify/)
+    cmd: shellcheck tools/*.sh tools/checks/*.sh deploy/environments/*/*.sh
+
+  checks:
+    desc: All repository-level checks
+    cmds:
+      - task: contracts
+      - task: no-sql-in-code
+      - task: shellcheck

@@ -1,0 +1,31 @@
+# Check and test the sandbox runner. CI runs `task ci` in this directory (.github/workflows/ci.yml).
+version: "3"
+
+tasks:
+  install:
+    desc: Install dependencies from package-lock.json (skipped if the lock file did not change)
+    cmd: npm ci
+    sources: [package.json, package-lock.json]
+    generates: [node_modules/.package-lock.json]
+
+  lint:
+    desc: Type check, oxlint and prettier
+    deps: [install]
+    cmd: npm run lint
+
+  test:
+    desc: Run unit tests
+    deps: [install]
+    cmd: npm test
+
+  build:
+    desc: Compile TypeScript
+    deps: [install]
+    cmd: npm run build
+
+  ci:
+    desc: Everything CI runs for this component
+    cmds:
+      - task: install
+      - task: lint
+      - task: test

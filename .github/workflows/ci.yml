@@ -1,4 +1,6 @@
 # CI skeleton. Each component builds on its own from its own directory (no root workspace).
+# Each job installs tools, then runs `task ci` (or a root task) from the component's Taskfile.yml, the same
+# entry point as local runs. Commands live in the Taskfiles, not here.
 # The workflow token (read-only) fetches the private telemetry git dependency. Registry and image names come from repository variables.
 name: ci
 
@@ -9,6 +11,11 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # Task (taskfile.dev) pin. The checksum is the SHA256 of task_linux_amd64.tar.gz of that release.
+  TASK_VERSION: 3.55.0
+  TASK_SHA256: 82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03
 
 jobs:
   rust:
@@ -31,26 +38,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev
       - name: Install toolchain from rust-toolchain.toml
         run: rustup show
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - name: Start PostgreSQL for access tests
-        if: matrix.component == 'services/control-api' || matrix.component == 'services/credential-broker'
-        run: |
-          pw="$(openssl rand -hex 16)"
-          echo "::add-mask::$pw"
-          docker run -d --name pg-test -e POSTGRES_PASSWORD="$pw" -p 127.0.0.1:5432:5432 postgres:16.6
-          until docker exec pg-test pg_isready -U postgres -h 127.0.0.1; do sleep 1; done
-          url="postgres://postgres:$pw@127.0.0.1:5432/postgres"
-          if [ "${{ matrix.component }}" = "services/control-api" ]; then
-            echo "CONTROL_API_TEST_DATABASE_URL=$url" >> "$GITHUB_ENV"
-          else
-            echo "CREDENTIAL_BROKER_TEST_DATABASE_URL=$url" >> "$GITHUB_ENV"
-          fi
-      - name: Workflow tests use the Temporal CLI dev server
-        if: matrix.component == 'services/agent-runtime'
-        # `download` fetches the CLI version that the pinned SDK selects (1.10.2 for SDK 1.4.0).
-        run: echo "AGENT_RUNTIME_TEST_TEMPORAL=download" >> "$GITHUB_ENV"
-      - run: cargo test
+      - uses: go-task/setup-task@v2
+        with:
+          version: ${{ env.TASK_VERSION }}
+          checksum: ${{ env.TASK_SHA256 }}
+      # Lint and test. The Taskfile starts PostgreSQL (control-api, credential-broker) and sets up the
+      # Temporal dev server (agent-runtime) where the tests need them.
+      - run: task ci
 
   node:
     name: node-${{ matrix.component }}
@@ -69,35 +63,36 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: ${{ matrix.component }}/package-lock.json
-      - run: npm ci
-      - name: Check the generated API client is up to date
-        if: matrix.component == 'apps/ui'
-        run: |
-          npm run gen:api
-          git diff --exit-code -- src/api/gen
-      - run: npm run lint
-      - run: npm test
+      - uses: go-task/setup-task@v2
+        with:
+          version: ${{ env.TASK_VERSION }}
+          checksum: ${{ env.TASK_SHA256 }}
+      # npm ci, lint, test; for apps/ui also the check that the generated API client is up to date.
+      - run: task ci
 
   contracts:
     name: internal-contracts
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check published internal contracts match the spec
-        run: tools/check-contracts.sh
+      - uses: go-task/setup-task@v2
+        with:
+          version: ${{ env.TASK_VERSION }}
+          checksum: ${{ env.TASK_SHA256 }}
+      - run: task contracts
 
   no-sql-in-code:
     name: no-sql-in-code
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Test the SQL-in-Rust check against fixtures
-        run: tools/checks/test-no-sql-in-code.sh
-      - name: Fail on SQL text in Rust source files
-        run: tools/checks/no-sql-in-code.sh
+      - uses: go-task/setup-task@v2
+        with:
+          version: ${{ env.TASK_VERSION }}
+          checksum: ${{ env.TASK_SHA256 }}
+      - run: task no-sql-in-code
       # shellcheck is preinstalled on ubuntu-latest. Scope: project scripts, not vendored .specify/.
-      - name: Lint shell scripts
-        run: shellcheck --version && shellcheck tools/check-contracts.sh tools/checks/*.sh deploy/environments/*/*.sh
+      - run: shellcheck --version && task shellcheck
 
   typespec:
     # One job per API directory. The control-api name `typespec` becomes `typespec (<dir>)`.
@@ -117,12 +112,12 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: ${{ matrix.api }}/package-lock.json
-      - run: npm ci
-      - run: npm run build
-      - name: Check openapi.yaml is up to date
-        run: git diff --exit-code -- openapi.yaml
-      - name: Lint openapi.yaml
-        run: npx --yes @redocly/cli@2.34.0 lint openapi.yaml
+      - uses: go-task/setup-task@v2
+        with:
+          version: ${{ env.TASK_VERSION }}
+          checksum: ${{ env.TASK_SHA256 }}
+      # npm ci, build, check that openapi.yaml is up to date, Redocly lint.
+      - run: task ci
 
   image:
     # One image per deployable, built once from its own directory, tagged by digest.

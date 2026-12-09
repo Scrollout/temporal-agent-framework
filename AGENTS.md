@@ -8,18 +8,16 @@ _TODO: describe what this project is and its goals._
 
 ## Setup
 
-_TODO: how to install dependencies and configure the environment._
+- Install [Task](https://taskfile.dev) at the version pinned in `.github/workflows/ci.yml` (`TASK_VERSION`).
+- If `cargo` is not found: `export PATH=$HOME/.cargo/bin:$PATH`.
 
 ## Build, test, and run
 
-_TODO: list the commands, e.g._
+Run `task --list` from the repo root. It lists every task with a description, e.g. `task control-api:test`, `task ui:lint`.
 
-```bash
-# install
-# build
-# test
-# run
-```
+- Each component has its own `Taskfile.yml`. In a component directory, `task <name>` works too.
+- `task <component>:ci` runs exactly what CI runs for that component. CI calls the same tasks.
+- To change a build, lint, or test command: edit the Taskfile, not `ci.yml` or this file.
 
 ## Project structure
 
