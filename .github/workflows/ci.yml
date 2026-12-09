@@ -138,6 +138,7 @@ jobs:
     # One image per deployable, built once from its own directory, tagged by digest.
     # The same digest is promoted from test to prod (SC-007).
     # A matrix entry is skipped until its Containerfile exists (runner: T035, ui: T057).
+    # mock-model is test-only: deploy it in dev and test, never in prod.
     name: image-${{ matrix.name }}
     needs: [rust, node]
     if: github.event_name == 'push'
@@ -154,6 +155,7 @@ jobs:
           - { name: credential-broker, context: services/credential-broker }
           - { name: agent-runner, context: services/agent-runtime/runner }
           - { name: ui, context: apps/ui }
+          - { name: mock-model, context: tools/e2e/mock-model }
     steps:
       - uses: actions/checkout@v4
       - id: check

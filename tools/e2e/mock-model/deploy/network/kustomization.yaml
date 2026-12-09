@@ -1,0 +1,6 @@
+# TEST-ONLY network policies for the mock model. dev and test network overlays include this
+# directory; prod MUST NOT (the base policy allows the broker only 443 to public addresses).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - mock-model-policies.yaml

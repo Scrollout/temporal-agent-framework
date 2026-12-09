@@ -1,5 +1,5 @@
 # test overlay: environment values only (constitution VIII). Values marked INITIAL come from no spec; tune them here.
-# Upstream is the test-only mock model (tools/e2e/mock-model, port INITIAL). Not deployed by CI yet; NetworkPolicy allows no egress to it (see report).
+# Upstream is the test-only mock model (tools/e2e/mock-model, port INITIAL). Deployed from tools/e2e/mock-model/deploy; NetworkPolicy allows broker egress to it (test-only policy).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: agents

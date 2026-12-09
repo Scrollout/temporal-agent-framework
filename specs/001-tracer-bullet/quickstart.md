@@ -38,8 +38,10 @@ names below match the contracts.
 ## 3. Automated checks
 
 - `cargo test` and `vitest` in each component.
-- `tools/e2e/` runs scenarios 2, 4, 5, 8, and 10–12 through the CLI against the mock model
-  server.
+- `tools/e2e/` runs scenarios against the mock model server. US1 (`us1_start_stream.sh`) uses the
+  HTTP API for scenarios 2 and 10–12. The CLI does not exist yet. Later stories add the rest:
+  US2 adds scenario 4, US3 adds scenario 5 (CLI path), and US4 adds scenario 8
+  (`tools/e2e/us4_durability.sh`, T080).
 - Playwright browser tests in `apps/ui/tests/e2e/` run scenarios 1, 3, 6, 7, and 9 against the
   mock model server; scenarios 6 and 7 also drive the CLI.
 - `tools/evals/` measures the budgets (research R13).

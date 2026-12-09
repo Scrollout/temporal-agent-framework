@@ -4,6 +4,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../base/network
+  - ../../../../tools/e2e/mock-model/deploy/network   # test-only: broker -> mock-model 8089
 patches:
   - path: access.yaml
     target: {kind: NetworkPolicy, name: edge-ingress, namespace: agents}

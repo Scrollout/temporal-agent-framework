@@ -10,7 +10,8 @@ configMapGenerator:
     literals:
       - BROKER_CREDENTIAL_KIND=subscription_token
       - BROKER_ALLOW_SUBSCRIPTION_TOKEN=true
-      - BROKER_UPSTREAM_BASE_URL=https://api.anthropic.com
+      # Default: test-only mock model (tools/e2e/mock-model/deploy). Live model is opt-in: set this to https://api.anthropic.com.
+      - BROKER_UPSTREAM_BASE_URL=http://mock-model.agents.svc.cluster.local:8089
       - BROKER_TOKEN_TTL_SECONDS=3600   # INITIAL
       - BROKER_REQUEST_LIMIT=200   # INITIAL
       - TELEMETRY_OTLP_ENDPOINT=http://otel-collector.platform.svc.cluster.local:4318

@@ -1,0 +1,15 @@
+# Caller: credential-broker only (NetworkPolicy mock-model-ingress). Test access: kubectl port-forward.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mock-model
+  labels:
+    app.kubernetes.io/name: mock-model
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: mock-model
+  ports:
+    - name: http
+      port: 8089
+      targetPort: http
