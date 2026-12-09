@@ -117,7 +117,7 @@ export async function events(
   client: RunsClientContext,
   id: string,
   options?: EventsOptions,
-): Promise<string> {
+): Promise<string | Problem> {
   const path = parse("/v1/runs/{id}/events").expand({
     id: id,
   });
@@ -133,6 +133,9 @@ export async function events(
   }
   if (+response.status === 200 && response.headers["content-type"]?.includes("text/event-stream")) {
     return response.body!;
+  }
+  if (+response.status === 404 && response.headers["content-type"]?.includes("application/json")) {
+    return jsonProblemToApplicationTransform(response.body)!;
   }
   throw createRestError(response);
 }

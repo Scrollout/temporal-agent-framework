@@ -3,6 +3,7 @@ import {
   type PipelineRequest,
   type PipelineResponse,
 } from "@typespec/ts-http-runtime";
+import { createServer } from "node:http";
 import { describe, expect, it, vi } from "vitest";
 import { createApiClient, isProblem } from "./client.js";
 
@@ -57,5 +58,33 @@ describe("createApiClient", () => {
     });
     await client.start({ prompt: "hi" }).catch(() => undefined);
     expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("createApiClient over plain http", () => {
+  it("sends a real request to a plain-http base URL (dev and in-cluster setups)", async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(201, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          id: "r2",
+          prompt: "hi",
+          state: "running",
+          createdAt: "2026-01-01T00:00:00Z",
+        }),
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      if (address === null || typeof address === "string") throw new Error("no TCP address");
+      const { port } = address;
+      const res = await createApiClient(`http://127.0.0.1:${port}`).start({ prompt: "hi" });
+      expect(isProblem(res)).toBe(false);
+      if (isProblem(res)) throw new Error("unexpected Problem");
+      expect(res.id).toBe("r2");
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });

@@ -357,6 +357,8 @@ dependencies = [
  "base64 0.22.1",
  "futures-util",
  "jsonschema",
+ "opentelemetry",
+ "opentelemetry_sdk",
  "reqwest",
  "serde",
  "serde_json",
@@ -368,6 +370,7 @@ dependencies = [
  "temporalio-sdk",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 
@@ -1910,6 +1913,7 @@ dependencies = [
  "portable-atomic",
  "rand 0.9.5",
  "thiserror",
+ "tokio",
 ]
 
 [[package]]

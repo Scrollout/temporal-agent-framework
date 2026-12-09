@@ -30,6 +30,9 @@
 //!
 //! T054 added the `reportState` tests at the end of this file (same ingest fake).
 
+#[path = "../support/span_capture.rs"]
+mod span_capture;
+
 use std::{
     convert::Infallible,
     net::SocketAddr,
@@ -366,6 +369,7 @@ fn sandbox_config() -> SandboxConfig {
         model: "test-model".to_owned(),
         backend: RunnerBackend::MessagesApi,
         run_as_user: 65532,
+        probe_egress_url: None,
     }
 }
 
@@ -452,6 +456,13 @@ impl Fixture {
         )
         .await
         .expect("executeInSandbox must not hang")
+    }
+
+    fn deletes(&self) -> usize {
+        self.kube_requests()
+            .iter()
+            .filter(|r| r.starts_with("DELETE"))
+            .count()
     }
 
     fn ingest_calls(&self) -> Vec<IngestCall> {
@@ -737,14 +748,104 @@ async fn a_retry_reattaches_and_forwards_only_chunks_after_the_heartbeat() {
     assert_ingest_calls_are_authenticated(&f);
     assert_eq!(f.heartbeats().last(), Some(&3));
     let requests = f.kube_requests();
-    assert!(
-        !requests.iter().any(|r| r.starts_with("DELETE")),
-        "the existing pod is kept: {requests:?}"
+    assert_eq!(
+        requests.iter().filter(|r| r.starts_with("DELETE")).count(),
+        1,
+        "the pod is deleted once, after the run completed: {requests:?}"
     );
     assert!(
         f.kube.lock().unwrap().created.len() <= 1,
         "at most one create attempt (it gets 409)"
     );
+}
+
+/// T111 (FR-016, constitution VII): sandbox work and state reports run in a span with the run ID.
+#[tokio::test]
+async fn sandbox_activities_run_in_a_span_with_the_run_id() {
+    let capture = span_capture::SpanCapture::default();
+    let _guard = capture.install();
+    let f = Fixture::new(Kube::new(Start::Runs, vec![chunk(1, "one"), done()], 0)).await;
+    capture.rearm();
+
+    f.execute(0).await.expect("completed");
+
+    assert!(
+        capture.run_ids().contains(&RUN_ID.to_owned()),
+        "span with run_id: {:?}",
+        capture.run_ids()
+    );
+}
+
+#[tokio::test]
+async fn the_pod_is_deleted_when_the_run_completes() {
+    let f = Fixture::new(Kube::new(Start::Runs, vec![chunk(1, "one"), done()], 0)).await;
+    f.execute(0).await.expect("completed");
+    assert!(f.kube.lock().unwrap().pod.is_none(), "no pod remains");
+    assert_eq!(f.deletes(), 1, "{:?}", f.kube_requests());
+}
+
+#[tokio::test]
+async fn the_pod_is_deleted_when_the_run_fails() {
+    let f = Fixture::new(Kube::new(
+        Start::Runs,
+        vec![chunk(1, "one"), error_line("model refused")],
+        1,
+    ))
+    .await;
+    f.execute(0).await.expect_err("failed");
+    assert!(f.kube.lock().unwrap().pod.is_none(), "no pod remains");
+    assert_eq!(f.deletes(), 1, "{:?}", f.kube_requests());
+}
+
+#[tokio::test]
+async fn a_missing_pod_at_delete_time_is_not_an_error() {
+    let f = Fixture::new(Kube::new(Start::Runs, vec![done()], 0)).await;
+    f.execute(0).await.expect("completed");
+    // A second run of the same activity (a retry after the pod went away) is idempotent.
+    f.service.delete_pod(RUN_ID).await;
+    assert_eq!(f.deletes(), 2, "second delete got 404 and was ignored");
+}
+
+#[tokio::test]
+async fn a_retryable_error_keeps_the_pod_for_the_retry() {
+    let f = Fixture::new(Kube::new(Start::Runs, vec![chunk(1, "one"), done()], 0)).await;
+    f.ingest.lock().unwrap().status = Some(503);
+    let err = f.execute(0).await.expect_err("chunks not accepted");
+    assert!(err.retryable);
+    assert_eq!(f.deletes(), 0, "{:?}", f.kube_requests());
+    assert!(f.kube.lock().unwrap().pod.is_some(), "the retry reattaches");
+}
+
+/// T118: `deleteSandboxPod` removes the pod that a retryable error left, and is idempotent.
+#[tokio::test]
+async fn delete_sandbox_pod_removes_a_kept_pod_and_is_idempotent() {
+    let f = Fixture::new(Kube::new(Start::Runs, vec![chunk(1, "one"), done()], 0)).await;
+    f.ingest.lock().unwrap().status = Some(503);
+    f.execute(0).await.expect_err("chunks not accepted");
+    assert!(f.kube.lock().unwrap().pod.is_some(), "the pod stays");
+
+    f.service
+        .delete_sandbox_pod(RUN_ID)
+        .await
+        .expect("pod deleted");
+    assert!(f.kube.lock().unwrap().pod.is_none(), "no pod remains");
+    f.service
+        .delete_sandbox_pod(RUN_ID)
+        .await
+        .expect("a missing pod (404) is success");
+    assert_eq!(f.deletes(), 2, "{:?}", f.kube_requests());
+}
+
+#[tokio::test]
+async fn delete_sandbox_pod_rejects_an_invalid_run_id() {
+    let f = Fixture::new(Kube::new(Start::Runs, vec![done()], 0)).await;
+    let err = f
+        .service
+        .delete_sandbox_pod("Bad/Id")
+        .await
+        .expect_err("invalid run id");
+    assert!(!err.retryable);
+    assert_eq!(f.deletes(), 0, "no API call: {:?}", f.kube_requests());
 }
 
 #[tokio::test]

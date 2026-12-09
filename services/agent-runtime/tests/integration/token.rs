@@ -9,6 +9,9 @@
 //!   real `kube::Client` pointed at it. So the tests check the real request shapes (path, verb,
 //!   body) of the kube client, in place of an in-memory trait fake.
 
+#[path = "../support/span_capture.rs"]
+mod span_capture;
+
 use std::{
     collections::BTreeMap,
     net::SocketAddr,
@@ -591,4 +594,21 @@ async fn token_activities_emit_execution_and_duration_metrics() {
     let dump = format!("{finished:?}");
     assert!(!dump.contains(RUN_ID), "metrics carry the run id");
     assert!(!dump.contains(&token_n(1)), "metrics carry a token");
+}
+
+/// T111 (FR-016, constitution VII): token activity work runs inside a span with the run ID.
+#[tokio::test]
+async fn token_activities_run_in_a_span_with_the_run_id() {
+    let capture = span_capture::SpanCapture::default();
+    let _guard = capture.install();
+    let f = fixture().await;
+
+    f.service.issue(RUN_ID).await.expect("issue ok");
+    f.service.revoke(RUN_ID).await.expect("revoke ok");
+
+    let seen = capture.run_ids();
+    assert!(
+        seen.iter().filter(|r| *r == RUN_ID).count() >= 2,
+        "a span per activity: {seen:?}"
+    );
 }

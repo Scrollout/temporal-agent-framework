@@ -53,6 +53,7 @@ use futures_util::StreamExt;
 use reqwest::Url;
 use sqlx::PgPool;
 use telemetry::{Counter, Histogram, RedactingMeter};
+use tracing::Instrument;
 
 use crate::tokens::hash_token;
 use crate::{BrokerConfig, CredentialKind};
@@ -232,6 +233,21 @@ pub(crate) async fn handle(State(state): State<ProxyState>, req: Request) -> Res
             }
         },
     };
+    // Everything after the token check runs inside the span of the run (FR-016).
+    let span = match &check {
+        Check::Ok { run_id } | Check::RejectedLimit { run_id } => telemetry::run_span(run_id),
+        Check::RejectedToken => tracing::Span::none(),
+    };
+    proxy(state, parts, body, check).instrument(span).await
+}
+
+/// Steps 1b to 4 of the module comment: act on the token check and forward the request.
+async fn proxy(
+    state: ProxyState,
+    parts: axum::http::request::Parts,
+    body: Body,
+    check: Check,
+) -> Response {
     let run_id = match check {
         Check::Ok { run_id } => run_id,
         Check::RejectedLimit { run_id } => {

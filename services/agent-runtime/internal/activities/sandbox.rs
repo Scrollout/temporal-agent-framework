@@ -19,7 +19,12 @@
 //! - `done` → `Ok(())`. `error` → non-retryable failure with the runner's reason. The final state
 //!   is reported by the workflow through `reportState`, not here.
 //!
-//! Not here: cancellation and pod deletion (T063, `stop`).
+//! Pod deletion: `execute` deletes the pod after `Ok` or a fatal error. It cannot see the other
+//! ends (retries used up on a retryable error, a heartbeat timeout, the start-to-close timeout),
+//! so `RunWorkflow` also calls `deleteSandboxPod` ([`SandboxService::delete_sandbox_pod`]) once
+//! after `executeInSandbox`, whatever its outcome (T118).
+//!
+//! Not here: cancellation (T063, `stop`).
 //!
 //! Leak rule: error messages hold fixed text, HTTP codes, Kubernetes reasons, and the runner's
 //! `error` reason (readable by contract). Never the prompt, a token, a Secret name, a log line,
@@ -29,11 +34,12 @@ use std::time::Duration;
 
 use futures::AsyncBufReadExt;
 use k8s_openapi::api::core::v1::Pod;
-use kube::api::{LogParams, PostParams};
+use kube::api::{DeleteParams, LogParams, PostParams};
 use kube::{Api, Client};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
+use tracing::Instrument;
 
 use super::{ExecuteInSandboxInput, ReportStateInput};
 use crate::sandbox::pod::{PodRequest, SandboxConfig, build_pod, pod_name};
@@ -524,6 +530,12 @@ impl SandboxService {
     /// `reportState`: `POST /internal/v1/runs/{id}/state`. Idempotent at control-api: a final
     /// state is written once, later calls change nothing.
     pub async fn report_state(&self, input: &ReportStateInput) -> Result<(), SandboxError> {
+        self.report_state_inner(input)
+            .instrument(telemetry::run_span(&input.run_id))
+            .await
+    }
+
+    async fn report_state_inner(&self, input: &ReportStateInput) -> Result<(), SandboxError> {
         check_run_id(&input.run_id)?;
         let body = StateBody {
             state: input.state,
@@ -545,6 +557,26 @@ impl SandboxService {
         after_seq: u32,
         heartbeat: &(dyn Fn(u32) + Send + Sync),
     ) -> Result<(), SandboxError> {
+        let result = self
+            .execute_inner(input, after_seq, heartbeat)
+            .instrument(telemetry::run_span(&input.run_id))
+            .await;
+        // The run ends `completed` or `failed` after `Ok` or a fatal error. A retryable error
+        // keeps the pod: the next attempt reattaches to it.
+        if result.as_ref().is_ok() || result.as_ref().is_err_and(|e| !e.retryable) {
+            self.delete_pod(&input.run_id)
+                .instrument(telemetry::run_span(&input.run_id))
+                .await;
+        }
+        result
+    }
+
+    async fn execute_inner(
+        &self,
+        input: &ExecuteInSandboxInput,
+        after_seq: u32,
+        heartbeat: &(dyn Fn(u32) + Send + Sync),
+    ) -> Result<(), SandboxError> {
         check_run_id(&input.run_id)?;
         let name = pod_name(&input.run_id);
         let mut beat = Beat {
@@ -556,6 +588,35 @@ impl SandboxService {
         self.create_or_reattach(input, &name, after_seq).await?;
         self.wait_until_started(&name, after_seq, &mut beat).await?;
         self.follow(input, &name, after_seq, &mut beat).await
+    }
+
+    /// Deletes the sandbox pod `run-<runId>` once the run ends. Idempotent: a missing pod is fine. A failed
+    /// delete is logged and does not change the run result.
+    pub async fn delete_pod(&self, run_id: &str) {
+        if let Err(e) = self.delete_pod_inner(run_id).await {
+            tracing::warn!(run_id, error = %e, "sandbox pod delete failed");
+        }
+    }
+
+    /// `deleteSandboxPod`: deletes the pod `run-<runId>`. Idempotent: `404` (no pod) is success.
+    /// `409`, `429` and `5xx` are retryable; other API errors are not.
+    pub async fn delete_sandbox_pod(&self, run_id: &str) -> Result<(), SandboxError> {
+        self.delete_pod_inner(run_id)
+            .instrument(telemetry::run_span(run_id))
+            .await
+    }
+
+    async fn delete_pod_inner(&self, run_id: &str) -> Result<(), SandboxError> {
+        check_run_id(run_id)?;
+        let name = pod_name(run_id);
+        match self.pods.delete(&name, &DeleteParams::default()).await {
+            Ok(_) => {
+                tracing::info!(run_id, "sandbox pod deleted");
+                Ok(())
+            }
+            Err(e) if api_code(&e) == Some(404) => Ok(()),
+            Err(e) => Err(pod_api_error(&e, "pod delete")),
+        }
     }
 
     async fn create_or_reattach(

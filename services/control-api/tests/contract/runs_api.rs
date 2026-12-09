@@ -176,6 +176,10 @@ impl Env {
     }
 
     async fn start_with(starter: FakeStarter) -> Self {
+        Self::start_metered(starter, &telemetry::meter("control-api")).await
+    }
+
+    async fn start_metered(starter: FakeStarter, meter: &telemetry::RedactingMeter) -> Self {
         let db = TestDb::create().await;
         let starter = Arc::new(starter);
         let config = ControlApiConfig {
@@ -185,7 +189,8 @@ impl Env {
             ingest_token: INGEST_TOKEN.to_string(),
             cors_allowed_origins: vec![],
         };
-        let router = control_api::app(config, db.runtime_pool().await, starter.clone());
+        let router =
+            control_api::app_with_meter(config, db.runtime_pool().await, starter.clone(), meter);
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
         tokio::spawn(async move {
@@ -823,5 +828,111 @@ async fn events_stream_live_chunks_until_the_final_state() {
         .await;
     events.expect_state("completed", None).await;
     events.expect_end().await;
+    env.finish().await;
+}
+
+// ---------- telemetry (T111, FR-016, constitution VII) ----------
+
+/// Records the `run_id` field of every span.
+#[derive(Clone, Default)]
+struct SpanCapture(Arc<Mutex<Vec<String>>>);
+
+struct RunIdVisitor(Option<String>);
+
+impl tracing::field::Visit for RunIdVisitor {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "run_id" {
+            self.0 = Some(format!("{value:?}"));
+        }
+    }
+}
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for SpanCapture {
+    fn on_new_span(
+        &self,
+        attrs: &tracing::span::Attributes<'_>,
+        _id: &tracing::Id,
+        _ctx: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        let mut visitor = RunIdVisitor(None);
+        attrs.record(&mut visitor);
+        if let Some(run_id) = visitor.0 {
+            self.0.lock().unwrap().push(run_id);
+        }
+    }
+}
+
+#[tokio::test]
+async fn handlers_run_inside_a_span_with_the_run_id() {
+    use tracing_subscriber::layer::SubscriberExt;
+    // Global, not scoped: parallel tests cache callsite interest that a scoped subscriber loses.
+    static CAPTURE: OnceLock<SpanCapture> = OnceLock::new();
+    let capture = CAPTURE.get_or_init(|| {
+        let capture = SpanCapture::default();
+        tracing::subscriber::set_global_default(
+            tracing_subscriber::Registry::default().with(capture.clone()),
+        )
+        .expect("no other global subscriber in this test binary");
+        capture
+    });
+    let env = Env::start().await;
+
+    let resp = env.post_run("hello").await;
+    let run = assert_response_matches_spec(resp, "post", "/v1/runs", 201).await;
+    let id = run["id"].as_str().expect("id").to_owned();
+    env.get(&format!("/v1/runs/{id}")).await;
+    env.get(&format!("/v1/runs/{id}/output")).await;
+    env.ingest(
+        &id,
+        "chunks",
+        serde_json::json!({"items": [{"seq": 1, "text": "a"}]}),
+    )
+    .await;
+
+    let seen = capture.0.lock().unwrap().clone();
+    // start, get, output, ingest: one span each
+    assert!(
+        seen.iter().filter(|r| **r == id).count() >= 4,
+        "spans with run_id {id}: {seen:?}"
+    );
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn start_emits_started_and_rejected_metrics() {
+    use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+    use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
+
+    let exporter = InMemoryMetricExporter::default();
+    let provider = SdkMeterProvider::builder()
+        .with_reader(PeriodicReader::builder(exporter.clone()).build())
+        .build();
+    let meter = telemetry::RedactingMeter::new(opentelemetry::metrics::MeterProvider::meter(
+        &provider,
+        "control-api",
+    ));
+    let env = Env::start_metered(FakeStarter::default(), &meter).await;
+    for _ in 0..MAX_RUNNING {
+        env.post_run("hello").await;
+    }
+    env.post_run("one more").await;
+
+    provider.force_flush().expect("flush");
+    let finished = exporter.get_finished_metrics().expect("metrics");
+    let last = finished.last().expect("exported metrics");
+    let mut sums = std::collections::BTreeMap::new();
+    for sm in last.scope_metrics() {
+        for m in sm.metrics() {
+            if let AggregatedMetrics::U64(MetricData::Sum(sum)) = m.data() {
+                let total: u64 = sum.data_points().map(|dp| dp.value()).sum();
+                sums.insert(m.name().to_owned(), total);
+            }
+        }
+    }
+    assert_eq!(
+        sums.get("control_api.runs.started"),
+        Some(&u64::from(MAX_RUNNING))
+    );
+    assert_eq!(sums.get("control_api.runs.rejected"), Some(&1));
     env.finish().await;
 }

@@ -5,7 +5,7 @@ it("exposes no any", () => {
   expectTypeOf<Awaited<ReturnType<RunsClient["start"]>>>().toEqualTypeOf<Run | Problem>();
   expectTypeOf<Awaited<ReturnType<RunsClient["get"]>>>().toEqualTypeOf<Run | Problem>();
   expectTypeOf<Run["createdAt"]>().toEqualTypeOf<Date>();
-  expectTypeOf<Awaited<ReturnType<RunsClient["events"]>>>().toEqualTypeOf<string>();
+  expectTypeOf<Awaited<ReturnType<RunsClient["events"]>>>().toEqualTypeOf<string | Problem>();
 });
 
 // Compile-time negative controls; never called.

@@ -58,9 +58,25 @@ pub fn app(
     pool: sqlx::PgPool,
     starter: Arc<dyn WorkflowStarter>,
 ) -> axum::Router {
+    app_with_meter(
+        config,
+        pool,
+        starter,
+        &telemetry::meter(http::metrics::METER_NAME),
+    )
+}
+
+/// Same as [`app`] with an explicit meter (tests use an in-memory exporter).
+pub fn app_with_meter(
+    config: ControlApiConfig,
+    pool: sqlx::PgPool,
+    starter: Arc<dyn WorkflowStarter>,
+    meter: &telemetry::RedactingMeter,
+) -> axum::Router {
     http::router(Arc::new(http::AppState {
         config,
         store: store::RunStore::new(pool),
         starter,
+        metrics: http::metrics::Metrics::new(meter),
     }))
 }

@@ -21,7 +21,7 @@ check() { # <published file> <identifier>...
 check services/agent-runtime/api/v1/README.md \
   'agent-runtime.RunWorkflow' '.runs' 'run-<run id>' '{ runId, ownerId, prompt }' \
   'Signal** `stop`' 'Query** `state`' \
-  'issueRunToken' 'executeInSandbox' 'revokeRunToken' 'reportState' \
+  'issueRunToken' 'executeInSandbox' 'deleteSandboxPod' 'revokeRunToken' 'reportState' \
   'RUN_ID' 'RUN_PROMPT' 'ANTHROPIC_BASE_URL' 'ANTHROPIC_API_KEY' 'RUNNER_MODEL' 'RUNNER_BACKEND' 'RUNNER_STATE_DIR' 'at most 5 model requests' \
   '"type":"chunk"' '"type":"done"' '"type":"error"'
 

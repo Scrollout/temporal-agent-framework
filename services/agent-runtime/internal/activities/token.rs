@@ -25,6 +25,7 @@ use k8s_openapi::api::core::v1::Secret;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use kube::api::{DeleteParams, PostParams};
 use kube::{Api, Client};
+use tracing::Instrument;
 
 use super::metrics::ActivityMetrics;
 use super::{IssuedToken, broker_client};
@@ -416,7 +417,11 @@ impl TokenService {
     /// `issueRunToken`: mint a token, store it in the per-run Secret, return the Secret name.
     pub async fn issue(&self, run_id: &str) -> Result<IssuedToken, TokenError> {
         self.metrics
-            .observe(super::ISSUE_RUN_TOKEN, self.issue_inner(run_id))
+            .observe(
+                super::ISSUE_RUN_TOKEN,
+                self.issue_inner(run_id)
+                    .instrument(telemetry::run_span(run_id)),
+            )
             .await
     }
 
@@ -449,7 +454,11 @@ impl TokenService {
     /// `revokeRunToken`: revoke at the broker, then delete the Secret. Both are idempotent.
     pub async fn revoke(&self, run_id: &str) -> Result<(), TokenError> {
         self.metrics
-            .observe(super::REVOKE_RUN_TOKEN, self.revoke_inner(run_id))
+            .observe(
+                super::REVOKE_RUN_TOKEN,
+                self.revoke_inner(run_id)
+                    .instrument(telemetry::run_span(run_id)),
+            )
             .await
     }
 

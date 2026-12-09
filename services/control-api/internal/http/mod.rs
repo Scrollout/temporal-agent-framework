@@ -11,12 +11,14 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde::Serialize;
+use tracing::Instrument;
 
 use crate::store::RunStore;
 use crate::{ControlApiConfig, WorkflowStarter};
 
 pub mod cors;
 pub mod ingest;
+pub mod metrics;
 pub mod runs;
 pub mod runs_read;
 
@@ -25,6 +27,7 @@ pub(crate) struct AppState {
     pub config: ControlApiConfig,
     pub store: RunStore,
     pub starter: Arc<dyn WorkflowStarter>,
+    pub metrics: metrics::Metrics,
 }
 
 /// All routes of the service.
@@ -43,7 +46,29 @@ pub(crate) fn router(state: Arc<AppState>) -> axum::Router {
         .merge(public)
         .route("/internal/v1/runs/{id}/chunks", post(ingest::chunks))
         .route("/internal/v1/runs/{id}/state", post(ingest::state))
+        .layer(axum::middleware::from_fn(run_span_layer))
         .with_state(state)
+}
+
+/// The run ID in the path of `/v1/runs/{id}...` or `/internal/v1/runs/{id}...`.
+fn run_id_of_path(path: &str) -> Option<&str> {
+    let mut parts = path.split('/').filter(|p| !p.is_empty());
+    while let Some(part) = parts.next() {
+        if part == "runs" {
+            return parts.next();
+        }
+    }
+    None
+}
+
+/// Runs each request that names a run inside `telemetry::run_span`, so traces and logs carry
+/// the run ID (FR-016). `POST /v1/runs` has no ID yet: the handler opens the span.
+async fn run_span_layer(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let run_id = run_id_of_path(req.uri().path()).map(str::to_owned);
+    match run_id {
+        Some(id) => next.run(req).instrument(telemetry::run_span(&id)).await,
+        None => next.run(req).await,
+    }
 }
 
 /// Problem details (RFC 9457), as `Problem` in `api/v1/main.tsp`.

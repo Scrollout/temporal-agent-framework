@@ -10,7 +10,10 @@ type RunsClientOptions = NonNullable<ConstructorParameters<typeof RunsClient>[1]
 // `events` is not streamed (it returns the body as a string). Use EventSource for
 // /v1/runs/{id}/events.
 export function createApiClient(baseUrl: string, options: RunsClientOptions = {}): RunsClient {
+  // The runtime refuses a plain-http URL unless told otherwise. In-cluster and dev base URLs are
+  // plain http (TLS ends at the edge, if there is one), so a plain-http base URL is allowed.
   return new RunsClient(baseUrl, {
+    allowInsecureConnection: baseUrl.startsWith("http://"),
     ...options,
     retryOptions: { ...options.retryOptions, maxRetries: 0 },
   });

@@ -27,6 +27,7 @@ fn config() -> SandboxConfig {
         model: "model-under-test".into(),
         backend: RunnerBackend::AgentSdk,
         run_as_user: 65532,
+        probe_egress_url: None,
     }
 }
 
@@ -491,4 +492,32 @@ fn cluster_agent_runtime_can_manage_only_pods_secrets_and_pod_logs_in_sandbox() 
             "must be denied: {verb} configmaps in {sandbox}"
         );
     }
+}
+
+#[test]
+fn the_runner_runs_normally_unless_probe_mode_is_configured() {
+    let pod = pod();
+    let names: Vec<&str> = container(&pod)
+        .env
+        .iter()
+        .flatten()
+        .map(|e| e.name.as_str())
+        .collect();
+    assert!(!names.contains(&"RUNNER_MODE"), "{names:?}");
+    assert!(!names.contains(&"PROBE_EGRESS_URL"), "{names:?}");
+}
+
+#[test]
+fn probe_mode_sets_the_runner_mode_and_the_egress_target() {
+    let mut cfg = config();
+    cfg.probe_egress_url = Some("http://mock-model.agents.svc.cluster.local:8089".to_owned());
+    let pod = build_pod(&cfg, &request());
+    assert_eq!(env_value(&pod, "RUNNER_MODE"), "probe");
+    assert_eq!(
+        env_value(&pod, "PROBE_EGRESS_URL"),
+        "http://mock-model.agents.svc.cluster.local:8089"
+    );
+    cfg.validate().expect("valid");
+    cfg.probe_egress_url = Some("mock-model".to_owned());
+    assert!(cfg.validate().is_err(), "the target must be an http(s) URL");
 }

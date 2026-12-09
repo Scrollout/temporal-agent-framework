@@ -20,6 +20,12 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
     heartbeats `lastSeq`. On retry it reattaches to the same pod. On cancel it deletes the pod.
     Retry policy: at most 3 attempts; a runner `error` line is non-retryable. When attempts
     end, the run ends `failed`.
+  - `deleteSandboxPod(runId)` — deletes the pod `run-<runId>`. The workflow calls it once after
+    `executeInSandbox`, whatever its outcome (success, failure, retries used up, heartbeat or
+    start-to-close timeout), and before `revokeRunToken`. The pod is deleted when the run ends.
+    A missing pod (`404`) is success. If the delete still fails after its attempts, the
+    workflow ignores it; the run state does not change. Workflow patch marker:
+    `delete-sandbox-pod` (histories without it replay without the call).
   - `revokeRunToken(runId)` — always runs exactly once at the end: after success, stop, or
     failure, and also when `issueRunToken` fails (a token may exist after a lost response;
     revoke is idempotent).
@@ -27,7 +33,8 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
     endpoint with `X-Owner-Id`.
 - **Timeouts and retries**:
   - `executeInSandbox`: start-to-close 30 min (upper bound for one run), heartbeat timeout 30 s.
-  - `issueRunToken`, `revokeRunToken`, `reportState`: start-to-close 30 s, at most 5 attempts.
+  - `issueRunToken`, `deleteSandboxPod`, `revokeRunToken`, `reportState`: start-to-close 30 s,
+    at most 5 attempts.
 - **Failures**: an activity failure ends the run with result `{ state: failed, failureReason }`;
   the workflow itself does not fail. `failureReason` is readable and contains no secrets.
   If `revokeRunToken` or `reportState` still fails after its attempts, the workflow ignores it:

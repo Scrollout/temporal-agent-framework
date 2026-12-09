@@ -11,6 +11,10 @@ use axum::response::Response;
 
 use super::AppState;
 
+/// Request headers a browser may send: the JSON body type, the SSE resume ID, and the header that
+/// the generated UI client adds to every request (`x-ms-useragent`, from `@typespec/ts-http-runtime`).
+const ALLOWED_HEADERS: &str = "content-type, last-event-id, x-ms-useragent";
+
 fn allowed_origin(state: &AppState, headers: &HeaderMap) -> Option<HeaderValue> {
     let origin = headers.get(header::ORIGIN)?;
     let text = origin.to_str().ok()?;
@@ -43,7 +47,7 @@ pub(crate) async fn layer(
             );
             h.insert(
                 header::ACCESS_CONTROL_ALLOW_HEADERS,
-                HeaderValue::from_static("content-type, last-event-id"),
+                HeaderValue::from_static(ALLOWED_HEADERS),
             );
             h.insert(
                 header::ACCESS_CONTROL_MAX_AGE,

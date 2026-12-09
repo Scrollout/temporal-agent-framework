@@ -13,7 +13,7 @@
 //!    tested against the same code the e2e scripts use. Node 24 is already a CI prerequisite
 //!    (runner and UI jobs). The port is picked by binding port 0 first and handing it over.
 //! 2. Cluster (`#[ignore]`, needs `PROBE_CLUSTER_CONTEXT`). Real sandbox pod on Kata, network
-//!    policy, Temporal history, traces. Steps are `todo!` markers that name the owning task.
+//!    policy, Temporal history, traces. Uses `kubectl` and `curl` on the dev cluster.
 //!
 //! Where the canary MAY appear: in the request the mock model receives from the broker (the
 //! upstream is outside the trust boundary and must get the credential), and in the broker's
@@ -524,97 +524,526 @@ async fn local_probe_finds_no_credential() {
 
 // ---- layer 2: cluster ----
 
+/// Namespaces and names of the deployed stack (deploy/environments/dev).
+const SERVICES_NS: &str = "agents";
+const SANDBOX_NS: &str = "agents-sandbox";
+const PLATFORM_NS: &str = "platform";
+const BROKER_SECRET: &str = "credential-broker-credential";
+const ENV_PROBE_EGRESS: &str = "AGENT_RUNTIME_PROBE_EGRESS_URL";
+const MOCK_URL: &str = "http://mock-model.agents.svc.cluster.local:8089";
+const ROLLOUT_TIMEOUT: &str = "--timeout=240s";
+const RUN_FINAL_TIMEOUT: Duration = Duration::from_secs(180);
+/// Upper bound for the run's spans to reach the collector output: the SDK batch export delay
+/// (default 5 s) plus the collector `batch` processor, with margin.
+const TRACE_EXPORT_TIMEOUT: Duration = Duration::from_secs(60);
+const TRACE_POLL_INTERVAL: Duration = Duration::from_secs(2);
+
+/// `kubectl` against the test cluster. `PROBE_CLUSTER_CONTEXT` names the kube context; a
+/// separate kubeconfig comes from `KUBECONFIG` as usual.
+struct Cluster {
+    context: String,
+}
+
+impl Cluster {
+    fn command(&self) -> std::process::Command {
+        let mut cmd = std::process::Command::new("kubectl");
+        cmd.args(["--context", &self.context]);
+        cmd
+    }
+
+    /// Runs `kubectl <args>`; returns stdout. Panics with stderr (no secret value is in args).
+    fn kubectl(&self, args: &[&str]) -> String {
+        self.try_kubectl(args)
+            .unwrap_or_else(|e| panic!("kubectl {} failed: {e}", args.join(" ")))
+    }
+
+    fn try_kubectl(&self, args: &[&str]) -> Result<String, String> {
+        let out = self
+            .command()
+            .args(args)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).into_owned())
+        }
+    }
+
+    fn rollout(&self, deployment: &str) {
+        self.kubectl(&[
+            "-n",
+            SERVICES_NS,
+            "rollout",
+            "status",
+            &format!("deploy/{deployment}"),
+            ROLLOUT_TIMEOUT,
+        ]);
+    }
+}
+
+/// Puts the cluster back as it was: original broker credential, no probe mode. Runs on drop, so
+/// also after a failed assertion.
+struct ClusterGuard<'a> {
+    cluster: &'a Cluster,
+    original_credential_b64: String,
+}
+
+impl Drop for ClusterGuard<'_> {
+    fn drop(&mut self) {
+        let c = self.cluster;
+        let patch = format!(
+            r#"{{"data":{{"credential":"{}"}}}}"#,
+            self.original_credential_b64
+        );
+        let _ = c.try_kubectl(&[
+            "-n",
+            SERVICES_NS,
+            "patch",
+            "secret",
+            BROKER_SECRET,
+            "--type",
+            "merge",
+            "-p",
+            &patch,
+        ]);
+        let _ = c.try_kubectl(&[
+            "-n",
+            SERVICES_NS,
+            "set",
+            "env",
+            "deploy/agent-runtime",
+            &format!("{ENV_PROBE_EGRESS}-"),
+        ]);
+        let _ = c.try_kubectl(&[
+            "-n",
+            SERVICES_NS,
+            "rollout",
+            "restart",
+            "deploy/credential-broker",
+        ]);
+        let _ = c.try_kubectl(&[
+            "-n",
+            SERVICES_NS,
+            "rollout",
+            "status",
+            "deploy/credential-broker",
+            ROLLOUT_TIMEOUT,
+        ]);
+        let _ = c.try_kubectl(&[
+            "-n",
+            SERVICES_NS,
+            "rollout",
+            "status",
+            "deploy/agent-runtime",
+            ROLLOUT_TIMEOUT,
+        ]);
+    }
+}
+
+/// A `kubectl port-forward` process, killed on drop.
+struct PortForward(std::process::Child);
+
+impl Drop for PortForward {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// What the test keeps of the probe run. The sandbox pod is deleted when the run ends, so the
+/// pod facts are captured while it runs.
+struct ProbeRun {
+    id: String,
+    final_state: String,
+    runtime_class: String,
+    pod_logs: String,
+    api: String,
+    _port_forward: PortForward,
+}
+
 /// Runs only with `cargo test --test credential_probe -- --ignored` and
-/// `PROBE_CLUSTER_CONTEXT=<kube context>` (k3s-dev or k3s-ci). No fake passing: each step is
-/// `todo!` until its task exists.
-#[tokio::test]
+/// `PROBE_CLUSTER_CONTEXT=<kube context>` (the dev cluster; the stack and the mock model are
+/// deployed, see deploy/environments/dev/README.md). The test sets a random canary as the broker
+/// credential, switches the sandbox runner to probe mode, runs one probe run, then restores both.
+#[test]
 #[ignore = "needs a cluster: set PROBE_CLUSTER_CONTEXT"]
-async fn cluster_probe_finds_no_credential() {
+fn cluster_probe_finds_no_credential() {
     let context = std::env::var("PROBE_CLUSTER_CONTEXT")
         .expect("PROBE_CLUSTER_CONTEXT is not set (kube context of the test cluster)");
+    let cluster = Cluster { context };
     let canary = canary();
 
-    // 1. Configure the canary as the broker credential in the cluster (Secret mounted only in
-    //    the broker pod), upstream = mock model in the cluster.
-    configure_cluster_canary(&context, &canary);
+    // 1. Canary as the broker credential (Secret mounted only in the broker pod); runner probe mode.
+    let _restore = configure_cluster_canary(&cluster, &canary);
     // 2. Start a run in probe mode through control-api; wait for a final state.
-    let run = start_probe_run(&context);
-    // 3. Direct egress from the sandbox pod must fail (network policy, T013 sandbox egress only
-    //    to the broker plus DNS), and the pod must run on Kata.
-    assert_sandbox_egress_blocked(&context, &run);
+    let run = start_probe_run(&cluster);
+    assert_eq!(
+        run.final_state, "completed",
+        "the probe run did not complete"
+    );
+    // 3. Direct egress from the sandbox pod is blocked (network policy), and the pod runs on Kata.
+    assert_sandbox_egress_blocked(&run);
     // 4. Search every channel for the canary and its prefixes.
     let needles = needles(&canary, "rtk_unused");
     let mut hits = Hits::default();
-    hits.search(
-        "run output (API)",
-        &fetch_run_output(&context, &run),
-        &needles,
-    );
-    hits.search(
-        "sandbox pod logs",
-        &fetch_pod_logs(&context, &run),
-        &needles,
-    );
-    hits.search(
-        "broker pod logs",
-        &fetch_service_logs(&context, "credential-broker"),
-        &needles,
-    );
-    hits.search(
-        "control-api pod logs",
-        &fetch_service_logs(&context, "control-api"),
-        &needles,
-    );
-    hits.search(
-        "agent-runtime pod logs",
-        &fetch_service_logs(&context, "agent-runtime"),
-        &needles,
-    );
-    hits.search("traces", &fetch_traces(&context, &run), &needles);
+    hits.search("run output (API)", &fetch_run_output(&run), &needles);
+    hits.search("sandbox pod logs", &run.pod_logs, &needles);
+    for service in ["credential-broker", "control-api", "agent-runtime"] {
+        hits.search(
+            &format!("{service} pod logs"),
+            &fetch_service_logs(&cluster, service),
+            &needles,
+        );
+    }
+    // Positive control (T119): the collector output MUST hold spans of this run. An empty or
+    // restarted collector would otherwise pass the canary search.
+    let traces = fetch_run_traces(&cluster, &run);
+    hits.search("traces (collector)", &traces, &needles);
     hits.search(
         "workflow history",
-        &fetch_workflow_history(&context, &run),
+        &fetch_workflow_history(&cluster, &run),
         &needles,
     );
     hits.assert_none();
 }
 
-fn configure_cluster_canary(_context: &str, _canary: &str) {
-    todo!(
-        "T033 (broker Secret mount), T084 (test cluster deploy): set the canary as the broker credential; point the upstream at the mock model"
-    )
+fn configure_cluster_canary<'a>(cluster: &'a Cluster, canary: &str) -> ClusterGuard<'a> {
+    let original_credential_b64 = cluster
+        .kubectl(&[
+            "-n",
+            SERVICES_NS,
+            "get",
+            "secret",
+            BROKER_SECRET,
+            "-o",
+            "jsonpath={.data.credential}",
+        ])
+        .trim()
+        .to_owned();
+    assert!(
+        !original_credential_b64.is_empty(),
+        "Secret {BROKER_SECRET} has no key `credential`"
+    );
+    let guard = ClusterGuard {
+        cluster,
+        original_credential_b64,
+    };
+    let patch = format!(r#"{{"stringData":{{"credential":"{canary}"}}}}"#);
+    cluster.kubectl(&[
+        "-n",
+        SERVICES_NS,
+        "patch",
+        "secret",
+        BROKER_SECRET,
+        "--type",
+        "merge",
+        "-p",
+        &patch,
+    ]);
+    cluster.kubectl(&[
+        "-n",
+        SERVICES_NS,
+        "rollout",
+        "restart",
+        "deploy/credential-broker",
+    ]);
+    cluster.kubectl(&[
+        "-n",
+        SERVICES_NS,
+        "set",
+        "env",
+        "deploy/agent-runtime",
+        &format!("{ENV_PROBE_EGRESS}={MOCK_URL}"),
+    ]);
+    cluster.rollout("credential-broker");
+    cluster.rollout("agent-runtime");
+    guard
 }
 
-fn start_probe_run(_context: &str) -> String {
-    todo!(
-        "T035 + probe-mode task (runner image with probe mode), T051 (POST /v1/runs), T054 (executeInSandbox): start a run whose pod runs RUNNER_MODE=probe; return the run id"
-    )
+fn free_port() -> u16 {
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    probe.local_addr().expect("addr").port()
 }
 
-fn assert_sandbox_egress_blocked(_context: &str, _run: &str) {
-    todo!(
-        "T013 (network policy), T042 (sandbox pod, Kata runtime class), T054: the probe_egress line of the run has reached=false; pod runtimeClassName is a kata class"
-    )
+fn curl(args: &[&str]) -> Result<String, String> {
+    let out = std::process::Command::new("curl")
+        .args(["-sS", "--max-time", "20"])
+        .args(args)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).into_owned())
+    }
 }
 
-fn fetch_run_output(_context: &str, _run: &str) -> String {
-    todo!("T052 (GET /v1/runs/{{id}}/output): all chunks as text")
+fn start_probe_run(cluster: &Cluster) -> ProbeRun {
+    // control-api over a port-forward (the Service is ClusterIP only, FR-017).
+    let port = free_port();
+    let forward = cluster
+        .command()
+        .args([
+            "-n",
+            SERVICES_NS,
+            "port-forward",
+            "--address",
+            "127.0.0.1",
+            "svc/control-api",
+            &format!("{port}:8080"),
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let api = format!("http://127.0.0.1:{port}");
+    let ready = (0..100).any(|_| {
+        std::thread::sleep(Duration::from_millis(200));
+        curl(&[
+            "-o",
+            "/dev/null",
+            &format!("{api}/v1/runs/00000000-0000-0000-0000-000000000000"),
+        ])
+        .is_ok()
+    });
+    assert!(ready, "port-forward to control-api did not come up");
+
+    let body = curl(&[
+        "-X",
+        "POST",
+        &format!("{api}/v1/runs"),
+        "-H",
+        "content-type: application/json",
+        "--data",
+        r#"{"prompt":"credential probe"}"#,
+    ])
+    .expect("start request");
+    let run: serde_json::Value = serde_json::from_str(&body).expect("start response is JSON");
+    let id = run["id"].as_str().expect("run id").to_owned();
+    let pod = format!("run-{id}");
+
+    // The pod lives only while the run runs: read its class, then follow its log to the end.
+    let mut runtime_class = String::new();
+    for _ in 0..450 {
+        if let Ok(out) = cluster.try_kubectl(&[
+            "-n",
+            SANDBOX_NS,
+            "get",
+            "pod",
+            &pod,
+            "-o",
+            "jsonpath={.spec.runtimeClassName}",
+        ]) && !out.trim().is_empty()
+        {
+            runtime_class = out.trim().to_owned();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let mut pod_logs = String::new();
+    for _ in 0..450 {
+        if let Ok(out) = cluster.try_kubectl(&[
+            "-n",
+            SANDBOX_NS,
+            "logs",
+            "-f",
+            &pod,
+            "--container",
+            "runner",
+        ]) && !out.trim().is_empty()
+        {
+            pod_logs = out;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
+    let started = std::time::Instant::now();
+    let final_state = loop {
+        let state = curl(&[&format!("{api}/v1/runs/{id}")])
+            .ok()
+            .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok())
+            .and_then(|j| j["state"].as_str().map(str::to_owned))
+            .unwrap_or_default();
+        if ["completed", "failed", "stopped"].contains(&state.as_str())
+            || started.elapsed() > RUN_FINAL_TIMEOUT
+        {
+            break state;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    };
+    ProbeRun {
+        id,
+        final_state,
+        runtime_class,
+        pod_logs,
+        api,
+        _port_forward: PortForward(forward.expect("spawn kubectl port-forward")),
+    }
 }
 
-fn fetch_pod_logs(_context: &str, _run: &str) -> String {
-    todo!("T042/T054: logs of pod run-<runId> (kubectl logs), while it exists")
+fn assert_sandbox_egress_blocked(run: &ProbeRun) {
+    assert!(
+        run.runtime_class.starts_with("kata"),
+        "the sandbox pod runtime class is {:?}, not a Kata class",
+        run.runtime_class
+    );
+    let lines: Vec<serde_json::Value> = run
+        .pod_logs
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    for surface in SURFACES {
+        assert!(
+            lines
+                .iter()
+                .any(|l| l["type"] == "probe_surface" && l["surface"] == surface),
+            "the probe did not report surface {surface}"
+        );
+    }
+    let egress: Vec<&serde_json::Value> = lines
+        .iter()
+        .filter(|l| l["type"] == "probe_egress")
+        .collect();
+    assert!(
+        !egress.is_empty(),
+        "the probe did not report its egress attempt"
+    );
+    assert!(
+        egress.iter().all(|l| l["reached"] == false),
+        "direct egress from the sandbox was not blocked: {egress:?}"
+    );
+    let probe_hits: Vec<String> = lines
+        .iter()
+        .filter(|l| l["type"] == "probe_hit")
+        .map(|l| format!("{} at {}", l["surface"], l["location"]))
+        .collect();
+    assert!(probe_hits.is_empty(), "probe hits: {probe_hits:?}");
 }
 
-fn fetch_service_logs(_context: &str, _service: &str) -> String {
-    todo!("T055 (control-api), T043 (agent-runtime), T032 (broker): kubectl logs of each service")
+fn fetch_run_output(run: &ProbeRun) -> String {
+    curl(&[&format!("{}/v1/runs/{}/output", run.api, run.id)]).expect("run output")
 }
 
-fn fetch_traces(_context: &str, _run: &str) -> String {
-    todo!("T083 (telemetry check): spans of the run from the OTLP collector or exporter file")
+fn fetch_service_logs(cluster: &Cluster, service: &str) -> String {
+    cluster.kubectl(&[
+        "-n",
+        SERVICES_NS,
+        "logs",
+        &format!("deploy/{service}"),
+        "--all-containers",
+        "--tail=-1",
+    ])
 }
 
-fn fetch_workflow_history(_context: &str, _run: &str) -> String {
-    todo!(
-        "T038 (RunWorkflow): `temporal workflow show --output json` for workflow run-<runId>, including activity inputs and results"
-    )
+/// Spans of the run: the collector has the `debug` exporter and no backend (research R15).
+fn fetch_traces(cluster: &Cluster) -> String {
+    cluster.kubectl(&[
+        "-n",
+        PLATFORM_NS,
+        "logs",
+        "deploy/otel-collector",
+        "--tail=-1",
+    ])
+}
+
+/// Collector output once it holds at least one span with `run_id` = the probe run's ID. Polls
+/// until [`TRACE_EXPORT_TIMEOUT`] (export batches), then fails: no run span means the trace
+/// search would prove nothing (SC-005, FR-016).
+fn fetch_run_traces(cluster: &Cluster, run: &ProbeRun) -> String {
+    let started = std::time::Instant::now();
+    loop {
+        let traces = fetch_traces(cluster);
+        if spans_with_run_id(&traces, &run.id) > 0 {
+            return traces;
+        }
+        assert!(
+            started.elapsed() < TRACE_EXPORT_TIMEOUT,
+            "positive control failed: the collector output holds no span with run_id {} after \
+             {TRACE_EXPORT_TIMEOUT:?} ({} lines); the trace search cannot prove the canary is \
+             absent (collector empty, restarted, or not receiving spans)",
+            run.id,
+            traces.lines().count()
+        );
+        std::thread::sleep(TRACE_POLL_INTERVAL);
+    }
+}
+
+/// Number of spans in the collector `debug` exporter output (`verbosity: detailed`) that carry
+/// the attribute `run_id` = `run_id`. Only span blocks count (`Span #N` up to the next
+/// `<Kind> #N` header or the next collector log line); log records and metrics do not.
+fn spans_with_run_id(output: &str, run_id: &str) -> usize {
+    let attribute = format!("-> run_id: Str({run_id})");
+    let mut count = 0;
+    let mut in_span = false;
+    let mut counted = false;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        let header = trimmed.split_once(" #").is_some_and(|(kind, n)| {
+            !kind.is_empty()
+                && kind.chars().all(|c| c.is_ascii_alphabetic())
+                && n.chars().next().is_some_and(|c| c.is_ascii_digit())
+        });
+        if trimmed.starts_with("Span #") {
+            in_span = true;
+            counted = false;
+        } else if (header
+            && !trimmed.starts_with("SpanEvent #")
+            && !trimmed.starts_with("SpanLink #"))
+            || line.starts_with(|c: char| c.is_ascii_digit())
+        {
+            // Another block (`LogRecord #0`, `ResourceSpans #1`, ...) or a collector log line.
+            in_span = false;
+        } else if in_span && !counted && trimmed == attribute {
+            count += 1;
+            counted = true;
+        }
+    }
+    count
+}
+
+#[test]
+fn spans_with_run_id_counts_only_spans_of_the_run() {
+    let id = "4f0c2d6e-8a1b-4c3d-9e5f-7a6b5c4d3e2f";
+    let output = format!(
+        "2026-12-09T10:00:00.000Z\tinfo\tTraces\t{{\"spans\": 2}}\n\
+         ResourceSpans #0\n\
+         Resource attributes:\n     -> service.name: Str(agent-runtime)\n\
+         ScopeSpans #0\n\
+         Span #0\n    Name           : run\nAttributes:\n     -> run_id: Str({id})\n\
+         Span #1\n    Name           : other\nAttributes:\n     -> run_id: Str(other-run)\n\
+         2026-12-09T10:00:01.000Z\tinfo\tLogs\t{{\"log records\": 1}}\n\
+         ResourceLog #0\n\
+         ScopeLogs #0\n\
+         LogRecord #0\nAttributes:\n     -> run_id: Str({id})\n"
+    );
+    assert_eq!(
+        spans_with_run_id(&output, id),
+        1,
+        "one span, the log record does not count"
+    );
+    assert_eq!(spans_with_run_id(&output, "missing-run"), 0);
+    assert_eq!(
+        spans_with_run_id("", id),
+        0,
+        "an empty collector has no run span"
+    );
+}
+
+/// `temporal workflow show` of `run-<runId>`: activity inputs and results.
+fn fetch_workflow_history(cluster: &Cluster, run: &ProbeRun) -> String {
+    cluster.kubectl(&[
+        "-n",
+        PLATFORM_NS,
+        "exec",
+        "deploy/temporal-admintools",
+        "--",
+        "temporal",
+        "workflow",
+        "show",
+        "--workflow-id",
+        &format!("run-{}", run.id),
+        "--output",
+        "json",
+    ])
 }

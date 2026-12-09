@@ -20,6 +20,8 @@
 #   E2E_OTHER_NS       namespace for the outside probe pod (default: default)
 #   E2E_PROBE_IMAGE    image with curl for the outside probe (default: curlimages/curl:8.11.1)
 #   E2E_RUN_TIMEOUT_S  seconds to wait for a final state (default: 60)
+#   E2E_SANDBOX_NS     namespace of the sandbox pods (default: agents-sandbox)
+#   E2E_PLATFORM_NS    namespace of Temporal and the collector (default: platform)
 set -euo pipefail
 
 ctx="${E2E_KUBE_CONTEXT:-}"
@@ -28,7 +30,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --context) ctx="${2:?--context needs a value}"; shift 2 ;;
     --namespace) ns="${2:?--namespace needs a value}"; shift 2 ;;
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -44,6 +46,8 @@ kn=("${kc[@]}" -n "$ns")
 other_ns="${E2E_OTHER_NS:-default}"
 probe_image="${E2E_PROBE_IMAGE:-curlimages/curl:8.11.1}"
 timeout_s="${E2E_RUN_TIMEOUT_S:-60}"
+sandbox_ns="${E2E_SANDBOX_NS:-agents-sandbox}"
+platform_ns="${E2E_PLATFORM_NS:-platform}"
 tmp="$(mktemp -d)"
 pids=()
 probe_pod="e2e-outside-probe-$$"
@@ -98,6 +102,13 @@ if [ -z "$max_runs" ]; then
 fi
 max_runs="${max_runs:-4}"
 
+max_prompt="${E2E_MAX_PROMPT_CHARS:-}"
+if [ -z "$max_prompt" ]; then
+  max_prompt="$("${kn[@]}" get configmap -o json 2>/dev/null \
+    | jq -r '[.items[].data.CONTROL_API_MAX_PROMPT_CHARS // empty][0] // empty' || true)"
+fi
+max_prompt="${max_prompt:-20000}"
+
 # --- helpers over the control-api -------------------------------------------------------------
 
 start_run() { # start_run <prompt> -> prints "<http-status> <body-file>"
@@ -124,6 +135,15 @@ wait_final() { # wait_final <id> -> prints final state, or "timeout"
 
 run_text() { # run_text <id> -> concatenated output text
   curl -fsS "$api/v1/runs/$1/output" | jq -r '[.items[].text] | join("")'
+}
+
+pod_gone() { # pod_gone <run-id>: true once the pod run-<id> does not exist (waits up to 60 s)
+  local id="$1"
+  for _ in $(seq 1 60); do
+    if ! "${kc[@]}" -n "$sandbox_ns" get pod "run-$id" -o name >/dev/null 2>&1; then return 0; fi
+    sleep 1
+  done
+  return 1
 }
 
 mock_reset() { curl -fsS -X DELETE "$mock/_mock/behavior" >/dev/null; }
@@ -164,6 +184,8 @@ if [ "$code_a" = 201 ] && [ "$code_b" = 201 ]; then
   ta="$(run_text "$id_a")"; tb="$(run_text "$id_b")"
   check "run A has output" test -n "$ta"
   check "run B has output" test -n "$tb"
+  check "sandbox pod of run A is deleted after the run ends" pod_gone "$id_a"
+  check "sandbox pod of run B is deleted after the run ends" pod_gone "$id_b"
   # shellcheck disable=SC2016  # the jq and bash text is meant to stay literal
   check "each run has its own output stream (sequence has no gaps)" bash -c '
     for id in "$1" "$2"; do
@@ -172,6 +194,30 @@ if [ "$code_a" = 201 ] && [ "$code_b" = 201 ]; then
     done' _ "$id_a" "$id_b" "$api"
 else
   bad "could not start two runs (got $code_a and $code_b)"
+fi
+mock_reset
+
+# --- a prompt of the maximum length reaches the sandbox pod (research R14) ----------------------
+echo "== Maximum-length prompt ($max_prompt characters)"
+curl -fsS -X POST "$mock/_mock/reply" -H 'content-type: application/json' \
+  --data '{"text":"answer to the long prompt","chunks":8,"chunkDelayMs":1000}' >/dev/null
+long_prompt="$(head -c "$max_prompt" /dev/zero | tr '\0' 'x')"
+read -r code body < <(start_run "$long_prompt")
+if [ "$code" = 201 ]; then
+  id_long="$(jq -r .id "$body")"
+  # The pod is deleted when the run ends: read RUN_PROMPT while the run is running.
+  prompt_len=0
+  for _ in $(seq 1 90); do
+    prompt_len="$("${kc[@]}" -n "$sandbox_ns" get pod "run-$id_long" \
+      -o jsonpath='{.spec.containers[0].env[?(@.name=="RUN_PROMPT")].value}' 2>/dev/null | wc -c | tr -d ' ')"
+    [ "$prompt_len" -gt 0 ] && break
+    sleep 1
+  done
+  check "sandbox pod started with the full prompt in RUN_PROMPT ($max_prompt characters)" test "$prompt_len" = "$max_prompt"
+  check "maximum-length run completed" test "$(wait_final "$id_long")" = completed
+  check "sandbox pod of the maximum-length run is deleted" pod_gone "$id_long"
+else
+  bad "start with a prompt of $max_prompt characters returned $code"
 fi
 mock_reset
 
@@ -194,6 +240,9 @@ else
 fi
 # Let the held runs end (stop is US2); a shorter reply keeps the wait small.
 for id in "${held[@]:-}"; do [ -n "$id" ] && wait_final "$id" >/dev/null; done
+gone=1
+for id in "${held[@]:-}"; do [ -n "$id" ] && { pod_gone "$id" || gone=0; }; done
+check "no sandbox pod remains after the held runs ended" test "$gone" = 1
 mock_reset
 
 # --- scenario 12: revoked credential (edge cases) ---------------------------------------------
@@ -240,19 +289,66 @@ else
     "${kn[@]}" logs "$pod" --all-containers --tail=-1 2>/dev/null | grep -qFf "$tmp/canary" && brokerhits=$((brokerhits + 1)) || true
   done
   check "0 credential hits in broker logs" test "$brokerhits" = 0
+  # Sandbox pods are deleted when a run ends: follow the log of one more run while it runs.
+  curl -fsS -X POST "$mock/_mock/reply" -H 'content-type: application/json' \
+    --data '{"text":"canary search run","chunks":6,"chunkDelayMs":1000}' >/dev/null
+  read -r code body < <(start_run "e2e canary search")
+  if [ "$code" = 201 ]; then
+    id_canary="$(jq -r .id "$body")"
+    for _ in $(seq 1 90); do
+      "${kc[@]}" -n "$sandbox_ns" get pod "run-$id_canary" -o name >/dev/null 2>&1 && break
+      sleep 1
+    done
+    # Retry until the container runs; `logs -f` ends when the pod ends.
+    for _ in $(seq 1 60); do
+      "${kc[@]}" -n "$sandbox_ns" logs -f "run-$id_canary" --all-containers >"$tmp/sandbox.log" 2>/dev/null && [ -s "$tmp/sandbox.log" ] && break
+      sleep 1
+    done
+    wait_final "$id_canary" >/dev/null
+    check "sandbox pod log of a run was captured" test -s "$tmp/sandbox.log"
+    # shellcheck disable=SC2016
+    check "0 credential hits in the sandbox pod log" bash -c '! grep -qFf "$1" "$2"' _ "$tmp/canary" "$tmp/sandbox.log"
+  else
+    bad "start of the canary search run returned $code"
+  fi
+  mock_reset
+  # Logs of sandbox pods that still exist (e.g. a stuck pod).
+  sbhits=0
+  for pod in $("${kc[@]}" -n "$sandbox_ns" get pods -o name 2>/dev/null || true); do
+    "${kc[@]}" -n "$sandbox_ns" logs "$pod" --all-containers --tail=-1 2>/dev/null | grep -qFf "$tmp/canary" && sbhits=$((sbhits + 1)) || true
+  done
+  check "0 credential hits in remaining sandbox pod logs" test "$sbhits" = 0
+  # Workflow history of every run created by this script (activity inputs and results).
+  whits=0
+  wfail=0
+  for id in $(cat "$tmp/run-ids" 2>/dev/null || true); do
+    if hist="$("${kc[@]}" -n "$platform_ns" exec deploy/temporal-admintools -- \
+         temporal workflow show --workflow-id "run-$id" --output json 2>"$tmp/wf.err")" && [ -n "$hist" ]; then
+      printf '%s' "$hist" | grep -qFf "$tmp/canary" && whits=$((whits + 1)) || true
+    else
+      wfail=$((wfail + 1)); echo "workflow history of run-$id not readable: $(cat "$tmp/wf.err")" >&2
+    fi
+  done
+  check "workflow history of every run was read" test "$wfail" = 0
+  check "0 credential hits in workflow history" test "$whits" = 0
   # The mock records request headers by design; the credential MUST appear there only as the
   # broker's upstream credential, never as a run token. Only count requests, never print headers.
   reqs="$(curl -fsS "$mock/_mock/requests" | jq 'length')"
   check "mock model received requests through the broker" test "$reqs" -gt 0
   rm -f "$tmp/canary"
 fi
-if [ -n "${PROBE_CLUSTER_CONTEXT:-}" ]; then
-  echo "Running the cluster credential probe test (PROBE_CLUSTER_CONTEXT is set)."
-  check "cluster credential probe test" \
-    cargo test --manifest-path "$(dirname "$0")/../../services/credential-broker/Cargo.toml" \
-      --test credential_probe cluster_probe_finds_no_credential -- --ignored
+# The cluster credential probe runs by default (dev and test). It fails, never skips, if it cannot
+# run. It sets a random canary as the broker credential and puts the runner in probe mode, then
+# restores both. Needs cargo and node; PROBE_CLUSTER_CONTEXT overrides the kube context.
+echo "Running the cluster credential probe test."
+probe_ctx="${PROBE_CLUSTER_CONTEXT:-${ctx:-$(kubectl config current-context 2>/dev/null || true)}}"
+if [ -z "$probe_ctx" ]; then
+  bad "cluster credential probe test: no kube context (set --context or PROBE_CLUSTER_CONTEXT)"
 else
-  echo "SKIP  cluster credential probe test: set PROBE_CLUSTER_CONTEXT to run it."
+  # shellcheck disable=SC2016
+  check "cluster credential probe test" env PROBE_CLUSTER_CONTEXT="$probe_ctx" SQLX_OFFLINE=true \
+    cargo test --manifest-path "$(dirname "$0")/../../services/credential-broker/Cargo.toml" \
+      --test credential_probe cluster_probe_finds_no_credential -- --ignored --nocapture
 fi
 
 # --- negative access check (FR-017) -----------------------------------------------------------
@@ -336,6 +432,12 @@ for target in "control-api.$ns.svc.cluster.local:8080" "ui.$ns.svc.cluster.local
   fi
   "${kc[@]}" -n "$other_ns" delete pod "$probe_pod" --ignore-not-found --wait=false >/dev/null 2>&1 || true
 done
+
+# --- every run of this script left no sandbox pod (SC-008, constitution VI) ---------------
+echo "== Sandbox pods after the runs"
+left=0
+for id in $(cat "$tmp/run-ids" 2>/dev/null || true); do pod_gone "$id" || left=$((left + 1)); done
+check "no run-<id> sandbox pod remains for any run created by this script" test "$left" = 0
 
 echo
 echo "Result: $passed passed, $failed failed."

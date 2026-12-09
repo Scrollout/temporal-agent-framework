@@ -32,6 +32,10 @@ pub const ENV_RUNNER_MODEL: &str = "AGENT_RUNTIME_RUNNER_MODEL";
 pub const ENV_RUNNER_BACKEND: &str = "AGENT_RUNTIME_RUNNER_BACKEND";
 /// Optional: `runAsUser`/`runAsGroup`. Default [`DEFAULT_RUN_AS_USER`].
 pub const ENV_RUN_AS_USER: &str = "AGENT_RUNTIME_SANDBOX_RUN_AS_USER";
+/// Optional, test clusters only: base URL the runner tries to reach directly. If set, the
+/// sandbox pods start in runner probe mode (`RUNNER_MODE=probe`, `PROBE_EGRESS_URL=<value>`).
+/// Unset in prod: the pods run `RUNNER_MODE=run` (the runner default, no variable).
+pub const ENV_PROBE_EGRESS_URL: &str = "AGENT_RUNTIME_PROBE_EGRESS_URL";
 /// The user of the runner image (`runner/Containerfile`, distroless `nonroot`). It is neither a
 /// host nor a name, so it may default.
 pub const DEFAULT_RUN_AS_USER: i64 = 65532;
@@ -81,6 +85,9 @@ pub struct SandboxConfig {
     pub backend: RunnerBackend,
     /// `runAsUser` and `runAsGroup` (the runner image uses 65532).
     pub run_as_user: i64,
+    /// Probe mode (credential probe test, quickstart scenario 11): `PROBE_EGRESS_URL` of the
+    /// runner. `None` (always in prod): the runner runs normally.
+    pub probe_egress_url: Option<String>,
 }
 
 /// One run. `token_secret_name` is the Secret from `issueRunToken` (key `token`).
@@ -157,7 +164,9 @@ impl SandboxConfig {
                 DEFAULT_RUN_AS_USER
             }),
         };
+        let probe_egress_url = get(ENV_PROBE_EGRESS_URL);
         let config = Self {
+            probe_egress_url,
             namespace,
             image,
             runtime_class,
@@ -233,6 +242,11 @@ impl SandboxConfig {
                 || self.anthropic_base_url.starts_with("https://"))
         {
             problems.push("anthropic_base_url is not an http(s) URL".to_owned());
+        }
+        if let Some(url) = &self.probe_egress_url
+            && !(url.starts_with("http://") || url.starts_with("https://"))
+        {
+            problems.push("probe_egress_url is not an http(s) URL".to_owned());
         }
         if self.run_as_user <= 0 {
             problems.push("run_as_user must be greater than 0".to_owned());
@@ -325,7 +339,7 @@ pub fn build_pod(config: &SandboxConfig, request: &PodRequest) -> Pod {
         value: Some(value.to_owned()),
         value_from: None,
     };
-    let env = vec![
+    let mut env = vec![
         literal("RUN_ID", &request.run_id),
         literal("RUN_PROMPT", &request.prompt),
         literal("ANTHROPIC_BASE_URL", &config.anthropic_base_url),
@@ -345,6 +359,10 @@ pub fn build_pod(config: &SandboxConfig, request: &PodRequest) -> Pod {
         literal("RUNNER_BACKEND", config.backend.as_env_value()),
         literal("RUNNER_STATE_DIR", STATE_DIR),
     ];
+    if let Some(url) = &config.probe_egress_url {
+        env.push(literal("RUNNER_MODE", "probe"));
+        env.push(literal("PROBE_EGRESS_URL", url));
+    }
     let quantities = |cpu: &str, memory: &str| {
         BTreeMap::from([
             ("cpu".to_owned(), Quantity(cpu.to_owned())),

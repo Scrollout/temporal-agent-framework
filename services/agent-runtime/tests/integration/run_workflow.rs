@@ -9,7 +9,7 @@
 //! `temporalio_sdk::testing::WorkflowEnvironment::start_local` starts per test. The Rust SDK has
 //! no in-process time-skipping server, so a dev server is the SDK test environment. The worker
 //! registers MOCK activities with the contract names (`issueRunToken`, `executeInSandbox`,
-//! `revokeRunToken`, `reportState`) and the payload types of `agent_runtime::activities`. So the
+//! `deleteSandboxPod`, `revokeRunToken`, `reportState`) and the payload types of `agent_runtime::activities`. So the
 //! tests check workflow logic only; shared counters record call order and count.
 //!
 //! Setup: `AGENT_RUNTIME_TEST_TEMPORAL` MUST name the Temporal CLI executable (a path), or be
@@ -29,6 +29,10 @@
 //!   `issueRunToken` fails (a token may exist if the response was lost; revoke is idempotent).
 //! - The workflow calls `reportState` with the final state exactly once; the query `state`
 //!   returns the same value as the workflow result.
+//!
+//! - `deleteSandboxPod(runId)` runs exactly once after `executeInSandbox`, whatever its outcome,
+//!   and before `revokeRunToken` (T118). It does not run when `issueRunToken` fails (no pod). A
+//!   failed delete does not change the run state.
 //!
 //! Out of scope here: the `stop` signal and cancellation (T060, `tests/integration/stop.rs`).
 //! Until T038 lands these tests fail with "unimplemented: RunWorkflow (T038)".
@@ -83,22 +87,35 @@ enum Execute {
 struct Calls {
     issue_fails: bool,
     execute: Execute,
+    /// `deleteSandboxPod` fails non-retryably (e.g. the pod API rejects the delete).
+    delete_fails: bool,
     /// Ordered log of activity calls, e.g. `issueRunToken`, `executeInSandbox`.
     log: Mutex<Vec<String>>,
     execute_attempts: AtomicUsize,
     revoked_run_ids: Mutex<Vec<String>>,
+    deleted_run_ids: Mutex<Vec<String>>,
     execute_inputs: Mutex<Vec<ExecuteInSandboxInput>>,
     reports: Mutex<Vec<ReportStateInput>>,
 }
 
 impl Calls {
     fn new(issue_fails: bool, execute: Execute) -> Arc<Self> {
+        Self::build(issue_fails, execute, false)
+    }
+
+    fn with_failing_delete(execute: Execute) -> Arc<Self> {
+        Self::build(false, execute, true)
+    }
+
+    fn build(issue_fails: bool, execute: Execute, delete_fails: bool) -> Arc<Self> {
         Arc::new(Self {
             issue_fails,
             execute,
+            delete_fails,
             log: Mutex::new(Vec::new()),
             execute_attempts: AtomicUsize::new(0),
             revoked_run_ids: Mutex::new(Vec::new()),
+            deleted_run_ids: Mutex::new(Vec::new()),
             execute_inputs: Mutex::new(Vec::new()),
             reports: Mutex::new(Vec::new()),
         })
@@ -119,6 +136,10 @@ impl Calls {
 
     fn position(&self, name: &str) -> Option<usize> {
         self.log.lock().unwrap().iter().position(|n| n == name)
+    }
+
+    fn last_position(&self, name: &str) -> Option<usize> {
+        self.log.lock().unwrap().iter().rposition(|n| n == name)
     }
 
     /// `reportState` calls that carry a final state (anything but `running`).
@@ -186,6 +207,22 @@ impl MockActivities {
     ) -> Result<(), ActivityError> {
         self.calls.record("revokeRunToken");
         self.calls.revoked_run_ids.lock().unwrap().push(run_id);
+        Ok(())
+    }
+
+    #[activity(name = "deleteSandboxPod")]
+    async fn delete_sandbox_pod(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        run_id: String,
+    ) -> Result<(), ActivityError> {
+        self.calls.record("deleteSandboxPod");
+        self.calls.deleted_run_ids.lock().unwrap().push(run_id);
+        if self.calls.delete_fails {
+            return Err(ActivityError::application(
+                ApplicationFailure::non_retryable("kubernetes rejected the pod delete (HTTP 403)"),
+            ));
+        }
         Ok(())
     }
 
@@ -327,6 +364,29 @@ fn assert_revoked_once(calls: &Calls) {
     );
 }
 
+/// The pod is deleted exactly once, for this run, after the last `executeInSandbox` attempt
+/// and before `revokeRunToken` (T118).
+fn assert_pod_deleted_once(calls: &Calls) {
+    assert_eq!(
+        calls.count("deleteSandboxPod"),
+        1,
+        "deleteSandboxPod call count"
+    );
+    assert_eq!(
+        *calls.deleted_run_ids.lock().unwrap(),
+        vec![RUN_ID.to_owned()]
+    );
+    let execute = calls
+        .last_position("executeInSandbox")
+        .expect("executeInSandbox was called");
+    let delete = calls.position("deleteSandboxPod").unwrap();
+    assert!(
+        execute < delete,
+        "deleteSandboxPod must run after the last executeInSandbox attempt"
+    );
+    assert_before(calls, "deleteSandboxPod", "revokeRunToken");
+}
+
 /// Result, query, and the single final `reportState` agree; return the reason for `failed`.
 fn assert_final(calls: &Calls, finished: &Finished, state: RunState) -> Option<String> {
     assert_eq!(finished.result.state, state);
@@ -347,6 +407,18 @@ fn assert_final(calls: &Calls, finished: &Finished, state: RunState) -> Option<S
 fn assert_readable(reason: &str) {
     assert!(!reason.trim().is_empty(), "failure reason is empty");
     assert!(!reason.contains("rtk_"), "failure reason leaks a run token");
+    for activity in [
+        "issueRunToken",
+        "executeInSandbox",
+        "deleteSandboxPod",
+        "revokeRunToken",
+        "reportState",
+    ] {
+        assert!(
+            !reason.contains(activity),
+            "failure reason shows an activity name: {reason}"
+        );
+    }
     assert!(
         !reason.contains(SECRET_NAME),
         "failure reason leaks the secret name"
@@ -363,6 +435,7 @@ async fn happy_path_completes_and_revokes_the_token() {
     assert_eq!(calls.count("executeInSandbox"), 1);
     assert_before(&calls, "issueRunToken", "executeInSandbox");
     assert_before(&calls, "executeInSandbox", "revokeRunToken");
+    assert_pod_deleted_once(&calls);
     assert_revoked_once(&calls);
     let inputs = calls.execute_inputs.lock().unwrap();
     assert_eq!(
@@ -394,6 +467,7 @@ async fn provider_failure_ends_failed_and_still_revokes() {
         "a non-retryable error is not retried"
     );
     assert_before(&calls, "executeInSandbox", "revokeRunToken");
+    assert_pod_deleted_once(&calls);
     assert_revoked_once(&calls);
 }
 
@@ -410,6 +484,8 @@ async fn exhausted_retries_end_failed_and_still_revoke() {
         "executeInSandbox runs until the retry policy is exhausted"
     );
     assert_before(&calls, "executeInSandbox", "revokeRunToken");
+    // `executeInSandbox` keeps the pod on a retryable error; the workflow deletes it (T118).
+    assert_pod_deleted_once(&calls);
     assert_revoked_once(&calls);
 }
 
@@ -425,8 +501,33 @@ async fn issue_token_failure_ends_failed_without_running_the_sandbox() {
         0,
         "no sandbox without a token"
     );
+    assert_eq!(calls.count("deleteSandboxPod"), 0, "no pod to delete");
     // Chosen rule: revoke runs once even here. The broker may have minted a token before the
     // failure was seen (lost response); revokeRunToken is idempotent (contract section 3).
     assert_before(&calls, "issueRunToken", "revokeRunToken");
+    assert_revoked_once(&calls);
+}
+
+/// T118: the pod delete after the last attempt, recorded with the patch marker.
+#[tokio::test(flavor = "multi_thread")]
+async fn exhausted_retries_delete_the_pod_before_revoke() {
+    let calls = Calls::new(false, Execute::AlwaysRetryable);
+    let finished = run_workflow(&calls, "us1-pod-deleted-after-retries").await;
+
+    let reason = assert_final(&calls, &finished, RunState::Failed).expect("failure reason");
+    assert_readable(&reason);
+    assert_pod_deleted_once(&calls);
+    assert_revoked_once(&calls);
+    assert_before(&calls, "revokeRunToken", "reportState");
+}
+
+/// T118: a failed pod delete does not change the run state; revoke and report still run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_pod_delete_keeps_the_run_state() {
+    let calls = Calls::with_failing_delete(Execute::Succeed);
+    let finished = run_workflow(&calls, "us1-pod-delete-failure").await;
+
+    assert_eq!(assert_final(&calls, &finished, RunState::Completed), None);
+    assert_pod_deleted_once(&calls);
     assert_revoked_once(&calls);
 }

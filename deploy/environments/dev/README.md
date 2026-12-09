@@ -134,7 +134,15 @@ Dev and test only. Prod never gets the mock model (it records credentials).
 3. Apply the dev overlays (`services/*/deploy/overlays/dev`, `apps/ui/deploy/overlays/dev`), with the placeholder
    image pins replaced by the local images, and apply `tools/e2e/mock-model/deploy` (dev and test only).
    Set `AGENT_RUNTIME_SANDBOX_IMAGE` to a digest reference. Tag the runner image `repo@sha256:<digest>` with `k3s ctr images tag`.
-4. Run `tools/e2e/us1_start_stream.sh --context <ctx>`. Reference result (2026-12-09): 24 passed, 0 failed, exit 0.
+4. Run `tools/e2e/us1_start_stream.sh --context <ctx>`. Reference result (2026-12-09): 37 passed, 0 failed, exit 0.
+   The script also runs the cluster credential probe (`services/credential-broker/tests/security/credential_probe.rs`).
+   The probe test sets a random canary as the broker credential, sets `AGENT_RUNTIME_PROBE_EGRESS_URL` on the agent-runtime
+   Deployment (sandbox pods then start in runner probe mode), runs one probe run, and restores both. It needs the OpenTelemetry
+   Collector (`install.sh` installs it), `cargo`, and `node`. Never set `AGENT_RUNTIME_PROBE_EGRESS_URL` in prod.
+5. Run the UI browser test against the dev stack. Port-forward `svc/ui` to `8081`, `svc/control-api` to `8080`, and
+   `svc/mock-model` to `8089` (the UI config and the CORS setting of the dev overlays use these ports), then run in `apps/ui`:
+   `E2E_UI_URL=http://localhost:8081 E2E_MOCK_MODEL_URL=http://127.0.0.1:8089 npx playwright test`.
+   Reference result (2026-12-09): `tests/e2e/start_stream.spec.ts` 1 passed (13 s), exit 0.
 
 ## Stop and remove
 

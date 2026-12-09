@@ -59,12 +59,19 @@ async fn allowed_origin_gets_headers_on_requests_and_preflight() {
         .request(reqwest::Method::OPTIONS, format!("{base}/v1/runs"))
         .header("origin", ALLOWED)
         .header("access-control-request-method", "POST")
-        .header("access-control-request-headers", "content-type")
+        .header(
+            "access-control-request-headers",
+            "content-type,x-ms-useragent",
+        )
         .send()
         .await
         .expect("preflight");
     assert_eq!(r.status(), 204);
     assert_eq!(acao(&r).as_deref(), Some(ALLOWED));
+    let headers = r.headers()["access-control-allow-headers"]
+        .to_str()
+        .expect("ascii");
+    assert!(headers.contains("x-ms-useragent"), "{headers}");
     let methods = r.headers()["access-control-allow-methods"]
         .to_str()
         .expect("ascii");

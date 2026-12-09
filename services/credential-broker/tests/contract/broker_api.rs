@@ -1263,3 +1263,57 @@ async fn unreachable_upstream_is_counted_as_upstream_error() {
     assert_eq!((timed[0].0.as_str(), timed[0].1), ("upstream_error", 1));
     env.finish().await;
 }
+
+/// T111 (FR-016, constitution VII): a proxy request of a known run runs inside a span with the
+/// run ID, also if the token is over its limit.
+#[tokio::test]
+async fn proxy_requests_run_inside_a_span_with_the_run_id() {
+    use std::sync::{Arc, Mutex};
+    use tracing_subscriber::layer::SubscriberExt;
+
+    #[derive(Clone, Default)]
+    struct Capture(Arc<Mutex<Vec<String>>>);
+    struct Visitor(Option<String>);
+    impl tracing::field::Visit for Visitor {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "run_id" {
+                self.0 = Some(format!("{value:?}"));
+            }
+        }
+    }
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Capture {
+        fn on_new_span(
+            &self,
+            attrs: &tracing::span::Attributes<'_>,
+            _id: &tracing::Id,
+            _ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            let mut v = Visitor(None);
+            attrs.record(&mut v);
+            if let Some(run_id) = v.0 {
+                self.0.lock().unwrap().push(run_id);
+            }
+        }
+    }
+
+    let capture = Capture::default();
+    let _guard = tracing::subscriber::set_default(
+        tracing_subscriber::Registry::default().with(capture.clone()),
+    );
+    // Parallel tests may have cached "never" for a callsite: ask again.
+    tracing_core::callsite::rebuild_interest_cache();
+    let env = Env::start(CredentialKind::ApiKey, 1).await;
+    let (token, _) = env.issue("run-span").await;
+    assert_eq!(env.proxy("/v1/messages", Some(&token)).await.status(), 200);
+    assert_eq!(env.proxy("/v1/messages", Some(&token)).await.status(), 401);
+    assert_eq!(env.proxy("/v1/messages", None).await.status(), 401);
+
+    let seen = capture.0.lock().unwrap().clone();
+    let count = seen.iter().filter(|r| r.as_str() == "run-span").count();
+    assert!(count >= 2, "a span per known-run request: {seen:?}");
+    assert!(
+        !seen.iter().any(|r| r == "unknown"),
+        "no run span without a token: {seen:?}"
+    );
+    env.finish().await;
+}

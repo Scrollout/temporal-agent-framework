@@ -1,7 +1,8 @@
 //! Temporal activities of agent-runtime (contract: contracts/internal-contracts.md section 1).
 //!
 //! Names and payload types are fixed here. `issueRunToken` and `revokeRunToken` are implemented
-//! in `token` (T039); `executeInSandbox` and `reportState` in `sandbox` (T054).
+//! in `token` (T039); `executeInSandbox` and `reportState` in `sandbox` (T054);
+//! `deleteSandboxPod` in `sandbox` (T118).
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,7 @@ pub const ISSUE_RUN_TOKEN: &str = "issueRunToken";
 pub const EXECUTE_IN_SANDBOX: &str = "executeInSandbox";
 pub const REVOKE_RUN_TOKEN: &str = "revokeRunToken";
 pub const REPORT_STATE: &str = "reportState";
+pub const DELETE_SANDBOX_POD: &str = "deleteSandboxPod";
 
 /// Output of `issueRunToken`: the per-run Secret name. The token itself never leaves the activity.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -119,6 +121,18 @@ impl RunActivities {
             .revoke(&run_id)
             .await
             .map_err(TokenError::into_activity_error)
+    }
+
+    #[activity(name = "deleteSandboxPod")]
+    pub async fn delete_sandbox_pod(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        run_id: String,
+    ) -> Result<(), ActivityError> {
+        self.sandbox
+            .delete_sandbox_pod(&run_id)
+            .await
+            .map_err(SandboxError::into_activity_error)
     }
 
     #[activity(name = "reportState")]

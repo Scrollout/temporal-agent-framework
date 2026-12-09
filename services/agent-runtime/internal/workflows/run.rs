@@ -1,7 +1,8 @@
 //! `agent-runtime.RunWorkflow` (contract: contracts/internal-contracts.md section 1).
 //!
-//! Flow: issueRunToken, executeInSandbox, revokeRunToken, reportState. Any activity failure
-//! ends the run `failed` (a result, not a workflow failure). The `stop` signal belongs to T060.
+//! Flow: issueRunToken, executeInSandbox, deleteSandboxPod, revokeRunToken, reportState. Any
+//! activity failure ends the run `failed` (a result, not a workflow failure). The `stop` signal
+//! belongs to T060.
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -29,12 +30,16 @@ pub const EXECUTE_START_TO_CLOSE: Duration = Duration::from_secs(30 * 60);
 /// after this time and the retry reattaches to the pod.
 pub const EXECUTE_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Token and state activities are short API calls (broker, Kubernetes, control-api).
+/// Token, pod-delete and state activities are short API calls (broker, Kubernetes, control-api).
 pub const SHORT_ACTIVITY_START_TO_CLOSE: Duration = Duration::from_secs(30);
 /// Bounded retries for the short activities; all are idempotent. After this many attempts the
 /// run ends `failed` (issue) or the failure is dropped (revoke, report).
 pub const SHORT_ACTIVITY_MAX_ATTEMPTS: u32 = 5;
 const SHORT_ACTIVITY_RETRY_INITIAL_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Patch marker of `deleteSandboxPod` (T118). Histories recorded before it replay without the
+/// activity; new runs record the marker and delete the pod.
+pub const DELETE_SANDBOX_POD_PATCH: &str = "delete-sandbox-pod";
 
 /// Longest `failureReason` the workflow stores (characters).
 pub const MAX_FAILURE_REASON_CHARS: usize = 500;
@@ -101,6 +106,10 @@ fn short_options() -> ActivityOptions {
         .build()
 }
 
+/// User-facing text per activity. Reasons never show activity names (spec Edge cases).
+const ISSUE_TOKEN_TEXT: &str = "The run could not get access to the model";
+const EXECUTE_TEXT: &str = "The run failed in its sandbox";
+
 /// Readable, bounded, secret-free reason from an activity failure.
 fn failure_reason(what: &str, err: &ActivityExecutionError) -> String {
     let raw = match err {
@@ -127,9 +136,9 @@ fn sanitize_reason(what: &str, raw: &str) -> String {
         .collect();
     let detail = words.join(" ");
     let text = if detail.is_empty() {
-        format!("{what} failed")
+        what.to_owned()
     } else {
-        format!("{what} failed: {detail}")
+        format!("{what}: {detail}")
     };
     if text.chars().count() > MAX_FAILURE_REASON_CHARS {
         let cut: String = text.chars().take(MAX_FAILURE_REASON_CHARS - 3).collect();
@@ -162,7 +171,7 @@ impl RunWorkflow {
         let outcome = match issued {
             Err(e) => RunOutcome {
                 state: RunState::Failed,
-                failure_reason: Some(failure_reason("issueRunToken", &e)),
+                failure_reason: Some(failure_reason(ISSUE_TOKEN_TEXT, &e)),
             },
             Ok(token) => {
                 let executed = ctx
@@ -177,6 +186,18 @@ impl RunWorkflow {
                         execute_options(),
                     )
                     .await;
+                // Delete the pod once, whatever the outcome. `executeInSandbox` cannot delete it
+                // when its retries end on a retryable error or a timeout. A failed delete does
+                // not change the run state.
+                if ctx.patched(DELETE_SANDBOX_POD_PATCH) {
+                    let _ = ctx
+                        .execute_activity(
+                            RunActivities::delete_sandbox_pod,
+                            run_id.clone(),
+                            short_options(),
+                        )
+                        .await;
+                }
                 match executed {
                     Ok(()) => RunOutcome {
                         state: RunState::Completed,
@@ -184,7 +205,7 @@ impl RunWorkflow {
                     },
                     Err(e) => RunOutcome {
                         state: RunState::Failed,
-                        failure_reason: Some(failure_reason("executeInSandbox", &e)),
+                        failure_reason: Some(failure_reason(EXECUTE_TEXT, &e)),
                     },
                 }
             }
@@ -232,9 +253,9 @@ mod tests {
     #[test]
     fn reason_redacts_credentials_and_truncates() {
         let r = sanitize_reason("x", "bad key sk-ant-abc and rtk_zzz here");
-        assert_eq!(r, "x failed: bad key [redacted] and [redacted] here");
+        assert_eq!(r, "x: bad key [redacted] and [redacted] here");
         let long = sanitize_reason("x", &"a ".repeat(1000));
         assert_eq!(long.chars().count(), MAX_FAILURE_REASON_CHARS);
-        assert_eq!(sanitize_reason("x", ""), "x failed");
+        assert_eq!(sanitize_reason("x", ""), "x");
     }
 }

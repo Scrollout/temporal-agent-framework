@@ -15,6 +15,7 @@ use axum::extract::rejection::JsonRejection;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
+use tracing::Instrument;
 
 use super::{AppState, problem};
 use crate::RunWorkflowInput;
@@ -93,15 +94,26 @@ pub(crate) async fn start(
         return problem(StatusCode::BAD_REQUEST, detail);
     }
 
-    let owner_id = state.config.owner_id.as_str();
     let id = uuid::Uuid::now_v7().to_string();
+    start_run(&state, id.clone(), prompt)
+        .instrument(telemetry::run_span(&id))
+        .await
+}
+
+/// Stores the run and starts its workflow. Runs inside the span of the new run.
+async fn start_run(state: &AppState, id: String, prompt: String) -> Response {
+    let owner_id = state.config.owner_id.as_str();
     let run = match state
         .store
         .start(owner_id, &id, &prompt, state.config.max_running_runs)
         .await
     {
-        Ok(StartOutcome::Started(run)) => run,
+        Ok(StartOutcome::Started(run)) => {
+            state.metrics.run_started();
+            run
+        }
         Ok(StartOutcome::LimitReached) => {
+            state.metrics.start_rejected_by_limit();
             return problem(
                 StatusCode::TOO_MANY_REQUESTS,
                 format!(
