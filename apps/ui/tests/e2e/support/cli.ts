@@ -8,11 +8,12 @@
 //   E2E_CLI, or set the CLI's own variable. The test passes its whole environment to the CLI.
 // If E2E_CLI is missing: the tests that use it fail with a message (no silent skip).
 //
-// Output: `--output json` prints JSON lines (FR-009). The contract does not fix the line shapes.
-// Assumed here (same shapes as the HTTP API, api/v1/openapi.yaml):
-// - a line with a string `id` is the Run (its id is the run id);
-// - a line with a string `text` is an output chunk (`seq` orders chunks and drops repeats);
-// - a line with a string `state` is a state; the last one is the final state.
+// Output: `--output json` prints JSON lines (FR-009). The line shapes are fixed in
+// contracts/internal-contracts.md §5; each line has a `type`:
+// - `{"type":"run",...Run}`: the started Run (`run` only, first line);
+// - `{"type":"chunk","seq":N,"text":"..."}`: an output chunk (`seq` orders chunks, drops repeats);
+// - `{"type":"state","state":"...","failureReason"?}`: a state; the last one is the final state.
+//   `follow` of a running run prints a `running` state line first.
 // Exit codes: 0 completed, 2 stopped, 3 failed, 1 usage or connection error.
 import { spawn, type ChildProcess } from "node:child_process";
 
@@ -83,8 +84,12 @@ export class CliProcess {
     return this.lines.map(asRecord).filter((r) => r !== undefined);
   }
 
+  private ofType(type: string): Record<string, unknown>[] {
+    return this.records().filter((r) => r["type"] === type);
+  }
+
   runId(): string | undefined {
-    for (const record of this.records()) {
+    for (const record of this.ofType("run")) {
       if (typeof record["id"] === "string") return record["id"];
     }
     return undefined;
@@ -94,7 +99,7 @@ export class CliProcess {
   text(): string {
     const bySeq = new Map<number, string>();
     let order = 0;
-    for (const record of this.records()) {
+    for (const record of this.ofType("chunk")) {
       const text = record["text"];
       if (typeof text !== "string") continue;
       order += 1;
@@ -107,12 +112,15 @@ export class CliProcess {
       .join("");
   }
 
+  // The states of the state lines, in order.
+  states(): string[] {
+    return this.ofType("state")
+      .map((r) => r["state"])
+      .filter((s): s is string => typeof s === "string");
+  }
+
   lastState(): string | undefined {
-    let state: string | undefined;
-    for (const record of this.records()) {
-      if (typeof record["state"] === "string") state = record["state"];
-    }
-    return state;
+    return this.states().at(-1);
   }
 
   describe(): string {

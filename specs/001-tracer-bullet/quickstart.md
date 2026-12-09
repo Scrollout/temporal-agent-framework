@@ -17,6 +17,11 @@ names below match the contracts.
    (`deploy/environments/dev/`).
 2. Check Kata: run the Kata test pod (research R6).
 3. Deploy the services with the dev overlays. Also apply `tools/e2e/mock-model/deploy` (dev and test only; never prod).
+4. Set up the CLI (scenarios 5–7): build it with `cargo build --manifest-path apps/cli/Cargo.toml`
+   (binary: `apps/cli/target/debug/cli`).
+   Port-forward `svc/control-api` to a local port, e.g. `kubectl -n agents port-forward svc/control-api 8080:8080`.
+   Set `CONTROL_API_URL=http://127.0.0.1:8080`, or pass `--api-url http://127.0.0.1:8080` on each command.
+   The CLI has no default host: without a base URL it exits 1.
 
 ## 2. Scenarios
 

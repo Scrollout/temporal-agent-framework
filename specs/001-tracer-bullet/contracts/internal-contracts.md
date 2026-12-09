@@ -114,6 +114,17 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
 - `--output json` on each command: JSON / JSON lines (FR-009).
 - Stdout holds only results: the answer text, the table, the state, or the JSON lines.
 - Text mode: status lines go to stderr, e.g. `run <id> started`, `state: running` (once), `state: completed`.
+- `follow` reads the run first (`GET /v1/runs/{id}`), as the UI does: the event stream sends only the final state.
+  - If the run is running: text mode prints `state: running` on stderr; JSON mode prints a `running` state line.
+  - If the run is final: no extra output; the stream sends the final state.
+- JSON lines of `run` and `follow` on stdout (one JSON object per line; key order is not fixed):
+  - `{"type":"run",…Run}`: the started Run (`run` only, the first line).
+  - `{"type":"chunk","seq":N,"text":"…"}`: one output chunk, once per `seq`, in `seq` order.
+  - `{"type":"state","state":"…","failureReason"?}`: a state; the last line is the final state; `failureReason` only for `failed`.
+- JSON body of the other commands on stdout (one line):
+  - `list`: the RunPage of `GET /v1/runs`.
+  - `stop`: the Run of `POST /v1/runs/{id}/stop`.
+  - `get`: the Run of `GET /v1/runs/{id}` plus `output`, the text of all chunks so far.
 - `stop` of an ended run: stderr says so in both formats.
 - Errors go to stderr, one per command; the exit code is `1`.
   - Text mode: `error: <text>`.

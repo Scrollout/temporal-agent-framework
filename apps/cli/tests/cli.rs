@@ -4,6 +4,8 @@
 //! services/control-api/api/v1/openapi.yaml. Each test runs the built binary against a mock
 //! control API (httpmock). No test needs a running control API.
 //!
+//! Follow tests mock `GET /v1/runs/{id}` too: `follow` reads the run before the stream (T147).
+//!
 //! Exit codes: `0` completed (and success of `list`, or `get` of a running run), `2` stopped,
 //! `3` failed, `1` usage or connection error.
 
@@ -223,6 +225,7 @@ fn run_without_a_prompt_is_a_usage_error_exit_1() {
 #[test]
 fn follow_exits_2_on_stopped_and_prints_no_text_after_the_stop() {
     let server = MockServer::start();
+    mock_get(&server, run_body("running"));
     mock_events(
         &server,
         &format!(
@@ -243,6 +246,7 @@ fn follow_exits_2_on_stopped_and_prints_no_text_after_the_stop() {
 #[test]
 fn follow_exits_3_on_failed_and_shows_the_failure_reason() {
     let server = MockServer::start();
+    mock_get(&server, run_body("running"));
     mock_events(
         &server,
         &format!(
@@ -264,6 +268,7 @@ fn follow_exits_3_on_failed_and_shows_the_failure_reason() {
 #[test]
 fn follow_output_json_prints_chunk_and_state_lines() {
     let server = MockServer::start();
+    mock_get(&server, run_body("running"));
     mock_events(
         &server,
         &format!("{}{}", chunk(1, "x"), state("failed", Some("Renew it."))),
@@ -275,6 +280,7 @@ fn follow_output_json_prints_chunk_and_state_lines() {
     assert_eq!(
         json_lines(&out),
         vec![
+            json!({ "type": "state", "state": "running" }),
             json!({ "type": "chunk", "seq": 1, "text": "x" }),
             json!({ "type": "state", "state": "failed", "failureReason": "Renew it." }),
         ]
@@ -287,6 +293,7 @@ fn follow_parses_crlf_line_ends_and_multi_line_data() {
     // One chunk whose JSON data is split over two `data:` lines (joined with "\n").
     let body = "event: chunk\r\nid: 1\r\ndata: {\"seq\": 1,\r\ndata: \"text\": \"ok\"}\r\n\r\n\
                 event: state\r\ndata: {\"state\":\"completed\"}\r\n\r\n";
+    mock_get(&server, run_body("completed"));
     mock_events(&server, body);
 
     let out = cli(&server.base_url(), &["follow", RUN_ID]);
@@ -298,6 +305,7 @@ fn follow_parses_crlf_line_ends_and_multi_line_data() {
 #[test]
 fn follow_reconnects_with_last_event_id_and_prints_each_chunk_once() {
     let server = MockServer::start();
+    mock_get(&server, run_body("running"));
     // First connection: the stream ends before the run is final.
     let first = server.mock(|when, then| {
         when.method(GET)
@@ -336,6 +344,7 @@ fn follow_retries_a_reconnect_that_gets_a_declared_500_and_prints_each_chunk_onc
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let server = MockServer::start();
+    mock_get(&server, run_body("running"));
     // First connection: the stream ends before the run is final.
     let first = server.mock(|when, then| {
         when.method(GET)
@@ -384,6 +393,7 @@ fn follow_retries_a_reconnect_that_gets_a_declared_500_and_prints_each_chunk_onc
 #[test]
 fn follow_gives_up_with_exit_1_if_the_stream_keeps_ending_without_a_state() {
     let server = MockServer::start();
+    mock_get(&server, run_body("running"));
     mock_events(&server, &chunk(1, "x"));
 
     let out = cli(&server.base_url(), &["follow", RUN_ID]);
@@ -395,17 +405,126 @@ fn follow_gives_up_with_exit_1_if_the_stream_keeps_ending_without_a_state() {
 #[test]
 fn follow_unknown_run_exits_1_with_the_problem_detail() {
     let server = MockServer::start();
-    server.mock(|when, then| {
-        when.method(GET).path(events_path());
-        then.status(404)
-            .header("content-type", "application/json")
-            .json_body(problem(404, "The run does not exist. Check the run id."));
-    });
+    // The real server answers 404 to both reads; the CLI reads the run first.
+    let read = mock_problem(
+        &server,
+        GET,
+        &format!("/v1/runs/{RUN_ID}"),
+        404,
+        "The run does not exist. Check the run id.",
+    );
+    let events = mock_problem(
+        &server,
+        GET,
+        &events_path(),
+        404,
+        "The run does not exist. Check the run id.",
+    );
 
     let out = cli(&server.base_url(), &["follow", RUN_ID]);
 
+    read.assert();
+    events.assert_calls(0);
     assert_eq!(out.status.code(), Some(1));
     assert!(stderr(&out).contains("The run does not exist."));
+}
+
+// ---------------------------------------------------------------------------------------------
+// follow: the current state first (T147; US3/AC2, FR-008). The real event stream sends a
+// `state` event only for a final state, so no stream body below holds a `running` state.
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn follow_of_a_running_run_shows_state_running_first_in_text_mode() {
+    let server = MockServer::start();
+    let read = mock_get(&server, run_body("running"));
+    mock_events(
+        &server,
+        &format!("{}{}", chunk(1, "x"), state("completed", None)),
+    );
+
+    let out = cli(&server.base_url(), &["follow", RUN_ID]);
+
+    read.assert();
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    assert_eq!(stdout(&out), "x", "stdout holds the answer text only");
+    let err = stderr(&out);
+    let lines: Vec<&str> = err.lines().collect();
+    assert_eq!(lines, vec!["state: running", "state: completed"], "{err}");
+}
+
+#[test]
+fn follow_of_a_running_run_prints_a_running_state_line_first_in_json_mode() {
+    let server = MockServer::start();
+    mock_get(&server, run_body("running"));
+    mock_events(
+        &server,
+        &format!("{}{}", chunk(1, "x"), state("stopped", None)),
+    );
+
+    let out = cli(&server.base_url(), &["--output", "json", "follow", RUN_ID]);
+
+    assert_eq!(out.status.code(), Some(2), "stderr: {}", stderr(&out));
+    assert_eq!(
+        json_lines(&out),
+        vec![
+            json!({ "type": "state", "state": "running" }),
+            json!({ "type": "chunk", "seq": 1, "text": "x" }),
+            json!({ "type": "state", "state": "stopped" }),
+        ]
+    );
+    assert_eq!(stderr(&out), "", "no status lines in JSON mode");
+}
+
+#[test]
+fn follow_of_a_final_run_keeps_the_output_of_the_stream_only() {
+    for format in ["text", "json"] {
+        let server = MockServer::start();
+        mock_get(&server, run_body("completed"));
+        mock_events(
+            &server,
+            &format!("{}{}", chunk(1, "x"), state("completed", None)),
+        );
+
+        let out = cli(&server.base_url(), &["--output", format, "follow", RUN_ID]);
+
+        assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+        if format == "json" {
+            assert_eq!(
+                json_lines(&out),
+                vec![
+                    json!({ "type": "chunk", "seq": 1, "text": "x" }),
+                    json!({ "type": "state", "state": "completed" }),
+                ]
+            );
+        } else {
+            assert_eq!(stdout(&out), "x");
+            assert_eq!(stderr(&out), "state: completed\n");
+        }
+    }
+}
+
+#[test]
+fn follow_reads_the_stream_if_the_first_read_gets_a_server_error() {
+    let server = MockServer::start();
+    let read = mock_problem(
+        &server,
+        GET,
+        &format!("/v1/runs/{RUN_ID}"),
+        500,
+        "The run could not be read. Try again.",
+    );
+    mock_events(
+        &server,
+        &format!("{}{}", chunk(1, "x"), state("completed", None)),
+    );
+
+    let out = cli(&server.base_url(), &["follow", RUN_ID]);
+
+    read.assert();
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    assert_eq!(stdout(&out), "x");
+    assert_eq!(stderr(&out), "state: completed\n");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -826,38 +945,30 @@ fn run_text_shows_state_running_on_stderr_before_the_final_state() {
 }
 
 #[test]
-fn run_text_shows_state_running_once_if_the_stream_also_sends_it() {
+fn run_does_not_read_the_run_again_before_the_stream() {
     let server = MockServer::start();
     mock_start(&server);
+    let read = mock_get(&server, run_body("running"));
     mock_events(
         &server,
-        &format!(
-            "{}{}{}",
-            state("running", None),
-            chunk(1, "x"),
-            state("completed", None)
-        ),
+        &format!("{}{}", chunk(1, "x"), state("completed", None)),
     );
 
     let out = cli(&server.base_url(), &["run", "hi"]);
 
+    read.assert_calls(0);
     assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
     assert_eq!(stdout(&out), "x");
     assert_eq!(count_lines(&stderr(&out), "state: running"), 1);
 }
 
 #[test]
-fn follow_text_shows_state_running_once_if_the_stream_sends_it_first() {
+fn follow_text_shows_state_running_once_from_the_run_read() {
     let server = MockServer::start();
+    mock_get(&server, run_body("running"));
     mock_events(
         &server,
-        &format!(
-            "{}{}{}{}",
-            state("running", None),
-            chunk(1, "x"),
-            state("running", None),
-            state("stopped", None)
-        ),
+        &format!("{}{}", chunk(1, "x"), state("stopped", None)),
     );
 
     let out = cli(&server.base_url(), &["follow", RUN_ID]);
@@ -875,12 +986,7 @@ fn json_mode_keeps_stdout_and_writes_nothing_on_stderr_for_state_running() {
     mock_start(&server);
     mock_events(
         &server,
-        &format!(
-            "{}{}{}",
-            state("running", None),
-            chunk(1, "x"),
-            state("completed", None)
-        ),
+        &format!("{}{}", chunk(1, "x"), state("completed", None)),
     );
 
     let out = cli(&server.base_url(), &["--output", "json", "run", "hi"]);
@@ -952,7 +1058,7 @@ fn json_mode_writes_an_api_error_as_one_json_line_on_stderr() {
         (
             vec!["follow", RUN_ID],
             GET,
-            events_path(),
+            get_path.clone(),
             404,
             "The run does not exist. Check the run id.",
         ),
@@ -1021,6 +1127,7 @@ fn json_mode_writes_a_connection_error_without_status() {
 #[test]
 fn json_mode_writes_a_lost_stream_as_an_error_line_without_status() {
     let server = MockServer::start();
+    mock_get(&server, run_body("running"));
     mock_events(&server, &chunk(1, "x"));
 
     let out = cli(&server.base_url(), &["--output", "json", "follow", RUN_ID]);
@@ -1028,7 +1135,10 @@ fn json_mode_writes_a_lost_stream_as_an_error_line_without_status() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         json_lines(&out),
-        vec![json!({ "type": "chunk", "seq": 1, "text": "x" })],
+        vec![
+            json!({ "type": "state", "state": "running" }),
+            json!({ "type": "chunk", "seq": 1, "text": "x" }),
+        ],
         "stdout keeps the chunk lines"
     );
     let err = stderr(&out);

@@ -22,7 +22,7 @@
 // - the CLI prints the stored text before the final state, so after `stopped` the CLI text and
 //   the UI text are the same (FR-005);
 // - `cli follow <id> --output json` replays the output from the start, so it may begin after
-//   the UI started the run.
+//   the UI started the run; it prints a `running` state line first while the run runs.
 import { expect, test, type Page } from "@playwright/test";
 import { CliProcess, runCli } from "./support/cli.js";
 import { MockModel, type MockReply } from "./support/mock-model.js";
@@ -147,9 +147,17 @@ test("scenario 6 (UI to CLI): start a run in the UI, follow it with the CLI, sam
   const log = page.getByRole("log");
   await expect(status).toContainText("running", { timeout: START_TIMEOUT_MS });
 
-  // Follow the same run from the CLI while it runs (US3 acceptance 2).
+  // Follow the same run from the CLI while it runs (US3 acceptance 2). The UI shows `running`
+  // (above); the CLI reads the run first and shows `running` too (T147), although the event
+  // stream sends only the final state.
   const follower = new CliProcess(["follow", id, "--output", "json"]);
   cli = follower;
+  await expect
+    .poll(() => follower.states()[0], {
+      message: "the cli shows running first",
+      timeout: 30_000,
+    })
+    .toBe("running");
 
   await expect(status).toContainText("completed", { timeout: RUN_TIMEOUT_MS });
   await expect(log).toHaveText(SHORT_ANSWER);
@@ -157,7 +165,7 @@ test("scenario 6 (UI to CLI): start a run in the UI, follow it with the CLI, sam
 
   const exitCode = await cliExit(follower, 30_000);
   expect(exitCode, follower.describe()).toBe(0);
-  expect(follower.lastState(), follower.describe()).toBe("completed");
+  expect(follower.states(), follower.describe()).toEqual(["running", "completed"]);
   const uiText = (await log.textContent()) ?? "";
   expect(follower.text(), follower.describe()).toBe(uiText);
 

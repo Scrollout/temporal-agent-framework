@@ -11,7 +11,9 @@
 //! Output: text by default; `--output json` prints JSON (one value) or JSON lines (`run`,
 //! `follow`). In text mode stdout holds only the run's text (or the table, the state); status
 //! lines go to stderr, e.g. `run <id> started` and `state: running` (once), then the final
-//! `state: <state>`.
+//! `state: <state>`. `follow` reads the run first (`GET /v1/runs/{id}`), as the UI does, because
+//! the event stream sends only the final state: if the run is running, text mode prints
+//! `state: running` on stderr and JSON mode prints `{"type":"state","state":"running"}`.
 //!
 //! Errors go to stderr: `error: <text>` in text mode; with `--output json`, one JSON line
 //! `{"type":"error","status":429,"detail":"..."}` (`status` only if the API answered).
@@ -190,7 +192,7 @@ async fn execute(cli: Cli) -> CliResult<u8> {
     match cli.command {
         Command::Run { prompt } => run(&api, &mut out, prompt).await,
         Command::List { cursor, limit } => list(&api, &mut out, cursor, limit).await,
-        Command::Follow { id } => follow(&api, &mut out, &id).await,
+        Command::Follow { id } => follow_command(&api, &mut out, &id).await,
         Command::Stop { id } => stop(&api, &mut out, &id).await,
         Command::Get { id } => get(&api, &mut out, &id).await,
     }
@@ -376,7 +378,8 @@ impl Printer {
     }
 
     /// Text mode: writes `state: running` to stderr, once per command (US1/AC1). JSON mode
-    /// shows the state in the `run` line, so this writes nothing there.
+    /// shows the state in its own lines (`run`, or the first `state` of `follow`), so this
+    /// writes nothing there.
     fn running(&mut self) {
         if !self.json() && !self.running_shown {
             self.running_shown = true;
@@ -430,8 +433,31 @@ async fn run(api: &Api, out: &mut Printer, prompt: String) -> CliResult<u8> {
     follow(api, out, &run.id).await
 }
 
-/// `follow <id>`: print the output from the start until the run ends. Reconnects with
-/// `Last-Event-ID` if the stream ends early; each chunk is printed once (by `seq`).
+/// `follow <id>`: show the current state, then the output from the start until the run ends.
+///
+/// The event stream sends a `state` event only for a final state, so the current state comes
+/// from `GET /v1/runs/{id}` first, as in the UI (apps/ui/src/views/run.ts). A running run shows
+/// `state: running` (text, stderr) or a `running` state line (JSON, stdout). A final run shows
+/// nothing here: the stream sends its final state. A client error (e.g. `404`) ends the command;
+/// a lost connection or a server error leaves the state to the stream, which retries.
+async fn follow_command(api: &Api, out: &mut Printer, id: &str) -> CliResult<u8> {
+    match api.requests.runs_get().id(id).send().await {
+        Ok(run) if run.state == RunState::Running => {
+            if out.json() {
+                out.json_line(&json!({ "type": "state", "state": RunState::Running }))?;
+            } else {
+                out.running();
+            }
+        }
+        Ok(_) => {}
+        Err(e) if retryable(&e) => {}
+        Err(e) => return Err(api.error(e).await),
+    }
+    follow(api, out, id).await
+}
+
+/// Prints the output of a run from the start until it ends. Reconnects with `Last-Event-ID`
+/// if the stream ends early; each chunk is printed once (by `seq`).
 async fn follow(api: &Api, out: &mut Printer, id: &str) -> CliResult<u8> {
     let mut last_seq: i64 = 0;
     let mut failures: u32 = 0;
@@ -500,8 +526,8 @@ enum Step {
     Ignored,
 }
 
-/// Prints a `chunk` event (if new) or a final `state` event. In text mode, a `running` state
-/// event shows `state: running` once. Other events are ignored.
+/// Prints a `chunk` event (if new) or a final `state` event. Other events are ignored, also a
+/// `running` state event: the server does not send one, and the caller showed that state.
 fn handle_event(out: &mut Printer, event: &SseEvent, last_seq: &mut i64) -> CliResult<Step> {
     let Ok(data) = serde_json::from_str::<Value>(&event.data) else {
         return Ok(Step::Ignored);
@@ -530,7 +556,6 @@ fn handle_event(out: &mut Printer, event: &SseEvent, last_seq: &mut i64) -> CliR
                 return Ok(Step::Ignored);
             };
             if state == RunState::Running {
-                out.running();
                 return Ok(Step::Ignored);
             }
             print_state(out, state, data["failureReason"].as_str())?;

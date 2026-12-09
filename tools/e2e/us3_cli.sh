@@ -250,6 +250,29 @@ for p in "" "   "; do
 done
 check "no run is created for an empty prompt (newest run unchanged)" test "$(newest_run)" = "$before_empty"
 
+# --- errors as one JSON line on stderr with --output json (T146; FR-009, contract §5) ------------
+echo "== JSON error lines"
+# json_error <name> <jq args...>: exit 1, empty stdout, one stderr line that is a JSON error
+# with a non-empty detail, and the jq program (last of the jq args) is true for it.
+json_error() {
+  local name="$1"; shift
+  test "$(rc_of "$name")" = 1 -a ! -s "$tmp/$name.out" -a "$(wc -l <"$tmp/$name.err")" = 1 &&
+    jqt '.type == "error" and (.detail | type == "string" and length > 0)' "$tmp/$name.err" &&
+    jqt "$@" "$tmp/$name.err"
+}
+cli_cap jerr400 --output json run ""
+check "cli --output json run \"\" writes one JSON error line with status 400 and the detail" \
+  json_error jerr400 --arg d "$empty_detail" '.status == 400 and .detail == $d'
+cli_cap jerr404 --output json get 00000000-0000-0000-0000-000000000000
+check "cli --output json get of an unknown id writes one JSON error line with status 404" \
+  json_error jerr404 '.status == 404'
+cli_cap jerr404f --output json follow 00000000-0000-0000-0000-000000000000
+check "cli --output json follow of an unknown id writes one JSON error line with status 404" \
+  json_error jerr404f '.status == 404'
+cli_cap jerrconn --output json --api-url "$dead" list
+check "cli --output json with an unreachable API writes one JSON error line without status" \
+  json_error jerrconn 'has("status") | not'
+
 # --- scenario 5: cli run "<prompt>" --output json (US3-1, FR-009) ------------------------------
 echo "== Scenario 5: cli run --output json"
 answer5="Scenario five answer from the mock model, in eight parts, over about three seconds."
@@ -284,6 +307,9 @@ idt="$(sed -n 's/^run \([^ ]*\) started$/\1/p' "$tmp/txt.err" | head -n 1)"
 check "cli run (text) exits 0" test "$(rc_of txt)" = 0
 check "stdout is the answer text only" test "$(out_of txt)" = "$answer_t"
 check "stderr names the started run" test -n "$idt"
+check "stderr shows state: running (T145)" grep -qx 'state: running' "$tmp/txt.err"
+check "stderr shows state: running once, before state: completed" \
+  test "$(grep -x -e 'state: running' -e 'state: completed' "$tmp/txt.err" | tr '\n' ,)" = "state: running,state: completed,"
 check "stderr shows state: completed" grep -qx 'state: completed' "$tmp/txt.err"
 mock_reset
 
@@ -385,6 +411,8 @@ if wait_file_line "$tmp/bg.ts" '"type":"chunk"'; then
   check "the running cli run exits 2" test "$(rc_of bg)" = 2
   check "cli run ends with state stopped" jqt '.type == "state" and .state == "stopped"' <<<"$(last_line bg)"
   check "cli follow of the same run exits 2" test "$(rc_of fol)" = 2
+  check "cli follow --output json of a running run prints a running state line first (T147)" \
+    jqt -s '[.[] | select(.type == "state")][0] == {"type":"state","state":"running"}' "$tmp/fol.out"
   check "cli follow ends with state stopped" jqt '.type == "state" and .state == "stopped"' <<<"$(last_line fol)"
   sleep "$quiet_s"
   after="$(run_text "$ids")"
@@ -430,6 +458,8 @@ if [ "$code" = 201 ]; then
   echo "$idx" >>"$tmp/run-ids"
   cli_cap folx follow "$idx"
   check "cli follow of a run started elsewhere exits 0" test "$(rc_of folx)" = 0
+  check "cli follow (text) of the running run shows state: running before state: completed (T147)" \
+    test "$(grep -x -e 'state: running' -e 'state: completed' "$tmp/folx.err" | tr '\n' ,)" = "state: running,state: completed,"
   check "cli follow shows the same output as the API" test "$(out_of folx)" = "$(run_text "$idx")"
   check "cli follow shows the whole answer" test "$(out_of folx)" = "$answer_x"
   check "cli follow and the API show the same state (completed)" \

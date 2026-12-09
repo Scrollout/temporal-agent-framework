@@ -121,7 +121,7 @@ the PVC, the Secret and the namespace.
 
 Reference memory (2026-12-08): pods use about 240 MiB in total (`kubectl top`; metrics-server is on).
 
-## Services and mock model (US1 end-to-end) **[verified]**
+## Services, mock model and end-to-end tests (US1–US3, Playwright) **[verified]**
 
 Dev and test only. Prod never gets the mock model (it records credentials).
 
