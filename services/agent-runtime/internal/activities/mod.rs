@@ -1,7 +1,9 @@
 //! Temporal activities of agent-runtime (contract: contracts/internal-contracts.md section 1).
 //!
-//! T036 stub: names and payload types are fixed here; the bodies belong to T039 (token
-//! activities) and to the later tasks for `executeInSandbox` and `reportState`.
+//! Names and payload types are fixed here. `issueRunToken` and `revokeRunToken` are implemented
+//! in `token` (T039); `executeInSandbox` and `reportState` stay stubs until their tasks.
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 use temporalio_macros::activities;
 use temporalio_sdk::{
@@ -10,6 +12,10 @@ use temporalio_sdk::{
 };
 
 use crate::workflows::run::RunState;
+
+pub mod token;
+
+use token::{TokenError, TokenService};
 
 /// Activity names from the contract.
 pub const ISSUE_RUN_TOKEN: &str = "issueRunToken";
@@ -45,8 +51,17 @@ pub struct ReportStateInput {
     pub failure_reason: Option<String>,
 }
 
-/// Activity set of the run workflow. Stub: every body returns a non-retryable "unimplemented".
-pub struct RunActivities;
+/// Activity set of the run workflow. `executeInSandbox` and `reportState` are still stubs: they
+/// return a non-retryable "unimplemented".
+pub struct RunActivities {
+    tokens: TokenService,
+}
+
+impl RunActivities {
+    pub fn new(tokens: TokenService) -> Self {
+        Self { tokens }
+    }
+}
 
 fn unimplemented_activity(name: &str) -> ActivityError {
     ActivityError::application(ApplicationFailure::non_retryable(format!(
@@ -58,10 +73,14 @@ fn unimplemented_activity(name: &str) -> ActivityError {
 impl RunActivities {
     #[activity(name = "issueRunToken")]
     pub async fn issue_run_token(
+        self: Arc<Self>,
         _ctx: ActivityContext,
-        _run_id: String,
+        run_id: String,
     ) -> Result<IssuedToken, ActivityError> {
-        Err(unimplemented_activity(ISSUE_RUN_TOKEN))
+        self.tokens
+            .issue(&run_id)
+            .await
+            .map_err(TokenError::into_activity_error)
     }
 
     #[activity(name = "executeInSandbox")]
@@ -74,10 +93,14 @@ impl RunActivities {
 
     #[activity(name = "revokeRunToken")]
     pub async fn revoke_run_token(
+        self: Arc<Self>,
         _ctx: ActivityContext,
-        _run_id: String,
+        run_id: String,
     ) -> Result<(), ActivityError> {
-        Err(unimplemented_activity(REVOKE_RUN_TOKEN))
+        self.tokens
+            .revoke(&run_id)
+            .await
+            .map_err(TokenError::into_activity_error)
     }
 
     #[activity(name = "reportState")]
