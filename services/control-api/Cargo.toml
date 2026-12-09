@@ -13,7 +13,7 @@ name = "control-api"
 path = "cmd/control-api/main.rs"
 
 [dependencies]
-telemetry = { git = "https://github.com/Scrollout/temporal-agent-framework.git", tag = "telemetry-v0.1.0" }
+telemetry = { git = "https://github.com/Scrollout/temporal-agent-framework.git", tag = "telemetry-v0.2.0" }
 
 [dev-dependencies]
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "migrate"] }

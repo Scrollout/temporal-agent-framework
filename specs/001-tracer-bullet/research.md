@@ -315,8 +315,9 @@ Versions were checked on 2026-12-08 against crates.io, npm, and GitHub releases.
   `otel-collector` (the host already in the overlays). Decision: 2026-12-09, owner.
 - **Rationale**:
   - Constitution VII and FR-016 require emission. They name no backend, retention or query UI.
-  - `libs/telemetry` exports traces only (OTLP/HTTP protobuf, `/v1/traces`). Logs go to stdout. Metrics
-    have no OTLP exporter. Redaction runs before export, so the collector sees redacted spans.
+  - `libs/telemetry` exports traces, logs, and metrics over OTLP/HTTP (`/v1/traces`, `/v1/logs`,
+    `/v1/metrics`; since `telemetry-v0.2.0`, T098). Redaction runs before export, so the collector
+    sees redacted data only.
   - The T029 canary search reads the collector output with `kubectl logs`.
   - Chart: "requires that `mode` is set" (daemonset, deployment, statefulset).
     https://opentelemetry.io/docs/platforms/kubernetes/helm/collector/

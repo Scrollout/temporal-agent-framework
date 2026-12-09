@@ -1,7 +1,7 @@
 # Values for the official OpenTelemetry Collector Helm chart (open-telemetry/opentelemetry-collector), all environments (research R15).
 # Chart version: dev/versions.env (OTEL_COLLECTOR_CHART_VERSION). Image tag and digest: below, checked by check-pins.sh.
 # One replica, OTLP/HTTP on 4318 only, `debug` exporter, no backend. The collector sees spans already redacted by libs/telemetry.
-# Logs and metrics pipelines exist; libs/telemetry exports traces only until the follow-up task adds log and metric export.
+# Traces, logs and metrics pipelines: libs/telemetry (telemetry-v0.2.0) exports all three over OTLP/HTTP.
 # Service: otel-collector.platform.svc.cluster.local:4318 (the value in the service overlays).
 mode: deployment
 fullnameOverride: otel-collector

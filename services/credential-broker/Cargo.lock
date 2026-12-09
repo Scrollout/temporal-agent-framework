@@ -1365,6 +1365,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "opentelemetry-appender-tracing"
+version = "0.33.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1f01f1c53c46ce80e5fd8cb7a646f13766fd8f315a8a5b75b9bad59a08d2c5c7"
+dependencies = [
+ "opentelemetry",
+ "tracing",
+ "tracing-core",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "opentelemetry-http"
 version = "0.33.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2377,10 +2389,11 @@ dependencies = [
 
 [[package]]
 name = "telemetry"
-version = "0.1.0"
-source = "git+https://github.com/Scrollout/temporal-agent-framework.git?tag=telemetry-v0.1.0#b1a55e77c57a5dfbe7f26531841e96d9c63dafaf"
+version = "0.2.0"
+source = "git+https://github.com/Scrollout/temporal-agent-framework.git?tag=telemetry-v0.2.0#bf2413767eabbe6cc40cef3c99935b9c9b2f0995"
 dependencies = [
  "opentelemetry",
+ "opentelemetry-appender-tracing",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
  "thiserror",
