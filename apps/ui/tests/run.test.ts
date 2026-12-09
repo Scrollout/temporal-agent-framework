@@ -460,6 +460,24 @@ describe("Stop button", () => {
     expect(state()).toContain("running");
   });
 
+  it("shows the server reason when the stop fails, and can try again", async () => {
+    let calls = 0;
+    const { client, events } = setupRun(run(), () => {
+      calls += 1;
+      return calls === 1
+        ? Promise.resolve(problem(500, "The run could not be stopped. Try again."))
+        : Promise.resolve(run({ state: RunState.Stopped }));
+    });
+    await events();
+    stopButton().click();
+    await vi.waitFor(() => expect(alertText()).toContain("could not be stopped"));
+    expect(state()).toContain("running");
+    await vi.waitFor(() => expect(stopButton().disabled).toBe(false));
+    stopButton().click();
+    await vi.waitFor(() => expect(alertText()).toBe(""));
+    expect(client.stop).toHaveBeenCalledTimes(2);
+  });
+
   it("shows a readable message when the API cannot be reached, and can try again", async () => {
     let calls = 0;
     const { client, events } = setupRun(run(), () => {

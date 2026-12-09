@@ -334,11 +334,10 @@ async fn assert_response_matches_spec(resp: reqwest::Response, expected: u16) ->
     json
 }
 
-/// A Problem (RFC 9457) body with the given status and a readable `detail`. Not checked
-/// against the spec: only `404` is declared, other errors use the common Problem shape.
+/// A Problem (RFC 9457) body with the given status and a readable `detail`, checked against
+/// the declared answer in openapi.yaml (T126).
 async fn assert_problem_body(resp: reqwest::Response, status: u16) {
-    assert_eq!(resp.status(), status, "POST {STOP_PATH} status");
-    let json: serde_json::Value = resp.json().await.expect("problem is JSON");
+    let json = assert_response_matches_spec(resp, status).await;
     assert_eq!(json["status"], status, "problem status field");
     let detail = json["detail"].as_str().unwrap_or_default();
     assert!(!detail.trim().is_empty(), "problem needs a readable detail");

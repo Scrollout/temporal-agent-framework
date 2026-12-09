@@ -74,7 +74,10 @@ interface Runs {
 
   // FR-007a: newest first
   @summary("List runs, newest first")
-  @get list(@query cursor?: string, @query limit?: int32): RunPage;
+  @get list(@query cursor?: string, @query limit?: int32): RunPage | {
+    @statusCode _: 400; // limit below 1 or not a whole number, or cursor not a run id
+    @body problem: Problem;
+  };
 
   // FR-007
   @summary("Get a run")
@@ -107,6 +110,9 @@ interface Runs {
   @summary("Stop a run")
   @post @route("/{id}/stop") stop(@path id: string): Run | {
     @statusCode _: 404;
+    @body problem: Problem;
+  } | {
+    @statusCode _: 500; // the run could not be stopped; it stays running; try again
     @body problem: Problem;
   };
 }

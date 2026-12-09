@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # End-to-end checks for US2 (T066) against a deployed stack with the mock model.
 # Scenarios (specs/001-tracer-bullet/quickstart.md): 4 (stop a final run), and stop of a
-# streaming run from the command line through POST /v1/runs/{id}/stop (FR-004, FR-005, FR-006).
-# The `cli` binary has no commands before US3 (T071): this script calls the HTTP API with curl.
-# Scenario 3 (stop in the UI) is apps/ui/tests/e2e/stop.spec.ts; scenario 7 comes with US3.
+# streaming run from the command line (FR-004, FR-005, FR-006, FR-008, T123).
+# The CLI stops the streaming run (`cli stop <id>`); a `cli follow <id>` of the same run exits 2
+# and prints no text after the stop. curl checks only the HTTP details (status codes, 404 Problem,
+# stored output and state, idempotent POST /v1/runs/{id}/stop).
+# Scenario 3 (stop in the UI) is apps/ui/tests/e2e/stop.spec.ts; scenario 7 is
+# apps/ui/tests/e2e/cross_client.spec.ts. All CLI commands: tools/e2e/us3_cli.sh.
 #
 # Prerequisites:
 #   - Stack deployed with the dev (or test) overlays; credential-broker upstream = mock-model.
 #   - The kubectl context of that cluster, given explicitly (--context or E2E_KUBE_CONTEXT).
 #     The script never uses the current context, so it cannot check the wrong cluster.
+#   - cargo (to build apps/cli), unless E2E_CLI_BIN names a built binary.
 #   - The mock model is test-only. Never run this against prod.
 #
 # Usage: tools/e2e/us2_stop.sh --context <ctx> [--namespace <ns>]
@@ -17,10 +21,13 @@
 #   E2E_NAMESPACE      namespace of the services (default: agents)
 #   E2E_API_URL        control-api URL (default: port-forward to svc/control-api)
 #   E2E_MOCK_URL       mock-model URL (default: port-forward to svc/mock-model:8089)
+#   E2E_CLI_BIN        CLI binary (default: build apps/cli with cargo, use target/debug/cli)
 #   E2E_RUN_TIMEOUT_S  seconds to wait for a final state (default: 60)
 #   E2E_QUIET_S        seconds to watch a stopped run for new output (default: 5)
 #   E2E_SANDBOX_NS     namespace of the sandbox pods (default: agents-sandbox)
 #   E2E_PLATFORM_NS    namespace of Temporal (default: platform)
+# jq programs use $names in single quotes on purpose (jq variables, not shell ones).
+# shellcheck disable=SC2016
 set -euo pipefail
 
 ctx="${E2E_KUBE_CONTEXT:-}"
@@ -29,7 +36,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --context) ctx="${2:?--context needs a value}"; shift 2 ;;
     --namespace) ns="${2:?--namespace needs a value}"; shift 2 ;;
-    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -50,6 +57,7 @@ timeout_s="${E2E_RUN_TIMEOUT_S:-60}"
 quiet_s="${E2E_QUIET_S:-5}"
 sandbox_ns="${E2E_SANDBOX_NS:-agents-sandbox}"
 platform_ns="${E2E_PLATFORM_NS:-platform}"
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
 tmp="$(mktemp -d)"
 pids=()
 
@@ -94,9 +102,51 @@ forward() { # forward <service> <remote-port> -> prints URL; bound to 127.0.0.1 
   echo "http://127.0.0.1:$lport"
 }
 
+# --- the CLI binary (same approach as tools/e2e/us3_cli.sh) ------------------------------------
+
+cli_bin="${E2E_CLI_BIN:-}"
+if [ -z "$cli_bin" ]; then
+  command -v cargo >/dev/null || { echo "Missing tool: cargo (or set E2E_CLI_BIN)" >&2; exit 2; }
+  echo "Building the CLI (apps/cli)."
+  cargo build --quiet --manifest-path "$repo/apps/cli/Cargo.toml" >&2
+  cli_bin="$repo/apps/cli/target/debug/cli"
+fi
+[ -x "$cli_bin" ] || { echo "The CLI binary is not executable: $cli_bin" >&2; exit 2; }
+
 api="${E2E_API_URL:-}"; [ -n "$api" ] || api="$(forward control-api 8080)"
 mock="${E2E_MOCK_URL:-}"; [ -n "$mock" ] || mock="$(forward mock-model 8089)"
 api="${api%/}"; mock="${mock%/}"
+
+# The API base URL comes only from configuration: here from the environment, as a user sets it.
+export CONTROL_API_URL="$api"
+
+# cli_cap <name> <cli args...>: runs the CLI. Writes $tmp/<name>.out (stdout), .ts (each stdout
+# line with its arrival time in ms), .err (stderr), and .rc (exit code). Never fails.
+cli_cap() {
+  local name="$1"; shift
+  local rc
+  set +e
+  "$cli_bin" "$@" 2>"$tmp/$name.err" \
+    | while IFS= read -r line || [ -n "$line" ]; do printf '%s %s\n' "$(date +%s%3N)" "$line"; done \
+      >"$tmp/$name.ts"
+  # The exit code of the CLI, not of the time-stamp loop.
+  rc="${PIPESTATUS[0]}"
+  set -e
+  cut -d' ' -f2- "$tmp/$name.ts" >"$tmp/$name.out"
+  echo "$rc" >"$tmp/$name.rc"
+}
+rc_of() { cat "$tmp/$1.rc"; }
+jqt() { jq -e "$@" >/dev/null; } # jqt <jq args...>: true if the jq program yields true
+chunk_text() { jq -rj 'select(.type == "chunk") | .text' "$tmp/$1.out"; }
+last_line() { tail -n 1 "$tmp/$1.out"; }
+
+wait_file_line() { # wait_file_line <file> <pattern>: true once a line of <file> matches
+  for _ in $(seq 1 "$((timeout_s * 2))"); do
+    grep -q -- "$2" "$1" 2>/dev/null && return 0
+    sleep 0.5
+  done
+  return 1
+}
 
 # --- helpers over the control-api -------------------------------------------------------------
 
@@ -234,8 +284,8 @@ else
 fi
 mock_reset
 
-# --- stop a streaming run from the command line (US2-1, FR-004, FR-005) -----------------------
-echo "== Stop a streaming run"
+# --- stop a streaming run with the CLI (US2-1, FR-004, FR-005, FR-008) ------------------------
+echo "== Stop a streaming run with the CLI"
 # About 2 minutes of answer: the run still streams when the stop arrives.
 long="$(for i in $(seq 1 120); do printf 'word%d ' "$i"; done)"
 mock_reply "$long" 120 1000
@@ -244,20 +294,38 @@ if [ "$code" = 201 ]; then
   id="$(jq -r .id "$body")"
   check "run is running" test "$(wait_state "$id" running)" = running
   check "run streams some output before the stop" wait_text "$id"
-  read -r code body < <(stop_run "$id")
-  check "stop answers 200" test "$code" = 200
-  check "stop answer shows state stopped" test "$(jq -r .state "$body")" = stopped
-  check "stored state is stopped" test "$(run_state "$id")" = stopped
+  # A CLI client follows the run (FR-007a); then the CLI stops it (FR-004, FR-008).
+  cli_cap fol --output json follow "$id" &
+  fol_pid=$!
+  pids+=("$fol_pid")
+  check "cli follow streams a chunk of the running run" wait_file_line "$tmp/fol.ts" '"type":"chunk"'
+  cli_cap stop --output json stop "$id"
   at_stop="$(run_text "$id")"
+  check "cli stop exits 2" test "$(rc_of stop)" = 2
+  check "cli stop prints the run with state stopped" \
+    jqt --arg id "$id" '.id == $id and .state == "stopped"' "$tmp/stop.out"
+  check "API: stored state is stopped" test "$(run_state "$id")" = stopped
+  fol_done=0
+  for _ in $(seq 1 "$((timeout_s * 2))"); do
+    kill -0 "$fol_pid" 2>/dev/null || { fol_done=1; break; }
+    sleep 0.5
+  done
+  wait "$fol_pid" 2>/dev/null || true
+  check "cli follow ends after the stop (within ${timeout_s} s)" test "$fol_done" = 1
+  check "cli follow of the same run exits 2" test "$(cat "$tmp/fol.rc" 2>/dev/null)" = 2
+  check "cli follow ends with state stopped" \
+    jqt '.type == "state" and .state == "stopped"' <<<"$(last_line fol)"
   sleep "$quiet_s"
   after="$(run_text "$id")"
-  check "no new output after the stop ($quiet_s s)" test "$after" = "$at_stop"
+  check "API: no new output after the stop ($quiet_s s)" test "$after" = "$at_stop"
+  check "cli follow printed no text after the stop (its text equals the stored output)" \
+    test "$(chunk_text fol)" = "$after"
   check "output so far stays (not empty)" test -n "$after"
   check "output is a prefix of the answer, not the whole answer" \
     test "$after" != "$long" -a "${long#"$after"}" != "$long"
   check "output sequence has no gaps" seq_no_gaps "$id"
   read -r code body < <(stop_run "$id")
-  check "a second stop answers 200 stopped (idempotent)" \
+  check "API: a second stop answers 200 stopped (idempotent)" \
     test "$code" = 200 -a "$(jq -r .state "$body")" = stopped
   check "sandbox pod of the stopped run is deleted" pod_gone "$id"
   check "workflow of the stopped run is closed" workflow_closed "$id"

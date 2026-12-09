@@ -58,6 +58,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RunPage'
+        '400':
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /v1/runs/{id}:
     get:
       operationId: Runs_get
@@ -152,6 +158,12 @@ paths:
                 $ref: '#/components/schemas/Run'
         '404':
           description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: Server error
           content:
             application/json:
               schema:

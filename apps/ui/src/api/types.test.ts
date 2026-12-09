@@ -1,9 +1,11 @@
 import { expectTypeOf, it } from "vitest";
-import { type Problem, type Run, type RunsClient } from "./client.js";
+import { type Problem, type Run, type RunPage, type RunsClient } from "./client.js";
 
 it("exposes no any", () => {
   expectTypeOf<Awaited<ReturnType<RunsClient["start"]>>>().toEqualTypeOf<Run | Problem>();
   expectTypeOf<Awaited<ReturnType<RunsClient["get"]>>>().toEqualTypeOf<Run | Problem>();
+  expectTypeOf<Awaited<ReturnType<RunsClient["list"]>>>().toEqualTypeOf<RunPage | Problem>();
+  expectTypeOf<Awaited<ReturnType<RunsClient["stop"]>>>().toEqualTypeOf<Run | Problem>();
   expectTypeOf<Run["createdAt"]>().toEqualTypeOf<Date>();
   expectTypeOf<Awaited<ReturnType<RunsClient["events"]>>>().toEqualTypeOf<string | Problem>();
 });

@@ -11,13 +11,19 @@
 //   in a <time> element with the ISO time in its datetime attribute;
 // - if there are no runs: a message and a link "Start a new run" to "#/";
 // - if the page has a nextCursor: a button "More runs" that appends the next page;
-// - messages in role="alert".
+// - messages in role="alert"; a declared `400` Problem shows its detail.
 // Assumptions (not fixed elsewhere):
 // - the view does not sort: the API returns newest first;
 // - the view asks for one page at a time; a second click on "More runs" while a page loads is
 //   ignored.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RunState, type RunPage, type RunsClient, type RunSummary } from "../src/api/client.js";
+import {
+  RunState,
+  type Problem,
+  type RunPage,
+  type RunsClient,
+  type RunSummary,
+} from "../src/api/client.js";
 import { mountListView } from "../src/views/list.js";
 
 function summary(id: string, state: RunState, createdAt: string): RunSummary {
@@ -52,7 +58,7 @@ afterEach(() => {
 });
 
 type ListOptions = Parameters<RunsClient["list"]>[0];
-type ListFn = (options?: ListOptions) => Promise<RunPage>;
+type ListFn = (options?: ListOptions) => Promise<RunPage | Problem>;
 
 function setup(list: ListFn) {
   const client = { list: vi.fn(list) };
@@ -155,6 +161,19 @@ describe("run list", () => {
   it("shows a readable message if the API cannot be reached", async () => {
     setup(() => Promise.reject(new TypeError("fetch failed")));
     await vi.waitFor(() => expect(alertText()).not.toBe(""));
+    expect(rows()).toHaveLength(0);
+  });
+
+  it("shows the server reason if the API answers with a Problem", async () => {
+    setup(() =>
+      Promise.resolve({
+        type: "about:blank",
+        title: "Bad Request",
+        status: 400,
+        detail: "The cursor is not valid.",
+      }),
+    );
+    await vi.waitFor(() => expect(alertText()).toBe("The cursor is not valid."));
     expect(rows()).toHaveLength(0);
   });
 

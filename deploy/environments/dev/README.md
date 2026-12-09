@@ -139,8 +139,10 @@ Dev and test only. Prod never gets the mock model (it records credentials).
    The probe test sets a random canary as the broker credential, sets `AGENT_RUNTIME_PROBE_EGRESS_URL` on the agent-runtime
    Deployment (sandbox pods then start in runner probe mode), runs one probe run, and restores both. It needs the OpenTelemetry
    Collector (`install.sh` installs it), `cargo`, and `node`. Never set `AGENT_RUNTIME_PROBE_EGRESS_URL` in prod.
-   Run `tools/e2e/us2_stop.sh --context <ctx>` for stop (US2): scenario 4 and stop of a streaming run through the API.
-   Reference result (2026-12-09): 33 passed, 0 failed, exit 0.
+   Run `tools/e2e/us2_stop.sh --context <ctx>` for stop (US2): scenario 4 and stop of a streaming run.
+   The CLI stops the streaming run; a `cli follow` of the run exits 2. `curl` checks the HTTP details.
+   The script builds `apps/cli` with `cargo` (or set `E2E_CLI_BIN`).
+   Reference result (2026-12-09, HEAD `9232da1` plus the T123 working tree): 38 passed, 0 failed, exit 0.
    Run `tools/e2e/us3_cli.sh --context <ctx>` for the CLI (US3): scenario 5 and the CLI commands `run`, `list`, `follow`,
    `stop`, `get` with their exit codes. The script builds `apps/cli` with `cargo` (or set `E2E_CLI_BIN`).
    Reference result (2026-12-09, HEAD `2f8c170` plus the US3 working tree): 74 passed, 0 failed, exit 0.

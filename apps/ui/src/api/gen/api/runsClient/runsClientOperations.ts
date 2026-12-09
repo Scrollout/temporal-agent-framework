@@ -42,7 +42,10 @@ export interface ListOptions extends OperationOptions {
   cursor?: string;
   limit?: number;
 }
-export async function list(client: RunsClientContext, options?: ListOptions): Promise<RunPage> {
+export async function list(
+  client: RunsClientContext,
+  options?: ListOptions,
+): Promise<RunPage | Problem> {
   const path = parse("/v1/runs{?cursor,limit}").expand({
     ...(options?.cursor && { cursor: options.cursor }),
     ...(options?.limit && { limit: options.limit }),
@@ -57,6 +60,9 @@ export async function list(client: RunsClientContext, options?: ListOptions): Pr
   }
   if (+response.status === 200 && response.headers["content-type"]?.includes("application/json")) {
     return jsonRunPageToApplicationTransform(response.body)!;
+  }
+  if (+response.status === 400 && response.headers["content-type"]?.includes("application/json")) {
+    return jsonProblemToApplicationTransform(response.body)!;
   }
   throw createRestError(response);
 }
@@ -160,6 +166,9 @@ export async function stop(
     return jsonRunToApplicationTransform(response.body)!;
   }
   if (+response.status === 404 && response.headers["content-type"]?.includes("application/json")) {
+    return jsonProblemToApplicationTransform(response.body)!;
+  }
+  if (+response.status === 500 && response.headers["content-type"]?.includes("application/json")) {
     return jsonProblemToApplicationTransform(response.body)!;
   }
   throw createRestError(response);

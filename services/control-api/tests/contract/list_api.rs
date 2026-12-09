@@ -19,8 +19,7 @@
 //!   pages hold every run once, also if a new run starts between two pages;
 //! - runs of another owner never appear;
 //! - a `limit` below 1 or not a whole number, or a `cursor` that is not a run id: `400`
-//!   Problem (the contract declares only `200`; errors use the common Problem shape, as
-//!   `GET /v1/runs/{id}/output` does for a bad `afterSeq`).
+//!   Problem, as declared in the contract.
 //!
 //! Assumption the implementation must meet (not fixed elsewhere): the cursor is a position
 //! (the id of the last run of the page), not a session; a client may not build one, but a run
@@ -311,11 +310,10 @@ async fn assert_response_matches_spec(resp: reqwest::Response, expected: u16) ->
     json
 }
 
-/// A Problem (RFC 9457) body with the given status and a readable `detail`. Not checked
-/// against the spec: only `200` is declared for the list.
+/// A Problem (RFC 9457) body with the given status and a readable `detail`, checked against
+/// the declared answer in openapi.yaml.
 async fn assert_problem_body(resp: reqwest::Response, status: u16) {
-    assert_eq!(resp.status(), status, "GET {LIST_PATH} status");
-    let json: serde_json::Value = resp.json().await.expect("problem is JSON");
+    let json = assert_response_matches_spec(resp, status).await;
     assert_eq!(json["status"], status, "problem status field");
     let detail = json["detail"].as_str().unwrap_or_default();
     assert!(!detail.trim().is_empty(), "problem needs a readable detail");

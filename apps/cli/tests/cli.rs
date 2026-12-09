@@ -402,6 +402,22 @@ fn list_output_json_prints_the_run_page() {
     assert_eq!(json_lines(&out), vec![run_page()]);
 }
 
+#[test]
+fn list_with_a_bad_cursor_prints_the_problem_and_exits_1() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/runs");
+        then.status(400)
+            .header("content-type", "application/json")
+            .json_body(problem(400, "The cursor is not valid."));
+    });
+
+    let out = cli(&server.base_url(), &["list", "--cursor", "x"]);
+
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("The cursor is not valid."));
+}
+
 // ---------------------------------------------------------------------------------------------
 // stop
 // ---------------------------------------------------------------------------------------------
@@ -453,6 +469,22 @@ fn stop_unknown_run_exits_1() {
 
     assert_eq!(out.status.code(), Some(1));
     assert!(stderr(&out).contains("The run does not exist."));
+}
+
+#[test]
+fn stop_that_fails_on_the_server_prints_the_problem_and_exits_1() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(POST).path(format!("/v1/runs/{RUN_ID}/stop"));
+        then.status(500)
+            .header("content-type", "application/json")
+            .json_body(problem(500, "The run could not be stopped. Try again."));
+    });
+
+    let out = cli(&server.base_url(), &["stop", RUN_ID]);
+
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("The run could not be stopped. Try again."));
 }
 
 // ---------------------------------------------------------------------------------------------

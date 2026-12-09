@@ -3,9 +3,9 @@
 // run; each row has a link with the run id as text to "#/runs/{id}", the state, and the start
 // time in a <time datetime="ISO">. No runs: a message and a link "Start a new run" to "#/".
 // More pages: a button "More runs" (cursor paging). Messages go to role="alert".
-// Data comes from GET {baseUrl}/v1/runs (RunPage). The API returns newest first; the view does
-// not sort.
-import type { RunSummary, RunsClient } from "../api/client.js";
+// Data comes from GET {baseUrl}/v1/runs (RunPage, or a 400 Problem whose detail is shown).
+// The API returns newest first; the view does not sort.
+import { isProblem, type RunSummary, type RunsClient } from "../api/client.js";
 
 export interface ListViewDeps {
   client: Pick<RunsClient, "list">;
@@ -82,6 +82,10 @@ export function mountListView(root: HTMLElement, deps: ListViewDeps): ListViewHa
       .then(
         (page) => {
           if (disposed) return;
+          if (isProblem(page)) {
+            alert.textContent = page.detail ?? page.title;
+            return;
+          }
           alert.textContent = "";
           body.append(...page.items.map(row));
           nextCursor = page.nextCursor;
