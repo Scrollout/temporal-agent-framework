@@ -6,8 +6,11 @@
 #                    label app.kubernetes.io/name=opentelemetry-collector). Created by the platform install.
 #   agents           control-api, agent-runtime, credential-broker, ui. Pod label
 #                    app.kubernetes.io/name=<service>. Every service listens on TCP 8080
-#                    (control-api: public + /internal/v1 ingest; credential-broker: model
-#                    proxy + /internal/v1 token API; ui: static files).
+#                    (control-api: public /v1; credential-broker: model
+#                    proxy; ui: static files). control-api also listens on TCP 8081
+#                    (/internal/v1 ingest API, agent-runtime only, no edge; T190).
+#                    credential-broker also listens on TCP 8081
+#                    (/internal/v1 token API, agent-runtime only; T188).
 #   agents-sandbox   One pod per run (named run-<runId>). Pod label sandbox="true".
 #                    Created by agent-runtime. No service account token.
 #
@@ -190,7 +193,8 @@ spec:
           podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
       ports: [{protocol: TCP, port: 8080}]
 ---
-# control-api: ingest API from agent-runtime; egress to PostgreSQL and Temporal frontend.
+# control-api: ingest API (8081 only) from agent-runtime; egress to PostgreSQL and Temporal frontend.
+# The public port 8080 is reached only through the edge policies (T190).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: control-api, namespace: agents}
@@ -199,7 +203,7 @@ spec:
   policyTypes: [Ingress, Egress]
   ingress:
     - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: agent-runtime}}}]
-      ports: [{protocol: TCP, port: 8080}]
+      ports: [{protocol: TCP, port: 8081}]
   egress:
     - to:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: platform}}
@@ -211,8 +215,8 @@ spec:
             matchLabels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: frontend}
       ports: [{protocol: TCP, port: 7233}]
 ---
-# agent-runtime: no ingress (Temporal worker polls out). Egress to Temporal, control-api ingest,
-# broker token API, and the Kubernetes API server (pods, secrets in agents-sandbox).
+# agent-runtime: no ingress (Temporal worker polls out). Egress to Temporal, control-api ingest
+# (8081), broker token API (8081), and the Kubernetes API server (pods, secrets in agents-sandbox).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: agent-runtime, namespace: agents}
@@ -228,12 +232,16 @@ spec:
     - to:
         - podSelector:
             matchExpressions:
-              - {key: app.kubernetes.io/name, operator: In, values: [control-api, credential-broker]}
-      ports: [{protocol: TCP, port: 8080}]
+              - {key: app.kubernetes.io/name, operator: In, values: [control-api]}
+      ports: [{protocol: TCP, port: 8081}]
+    - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: credential-broker}}}]
+      ports: [{protocol: TCP, port: 8081}]
     - to: [{ipBlock: {cidr: 192.0.2.10/32}}]   # PLACEHOLDER: API server address (see header)
       ports: [{protocol: TCP, port: 6443}]
 ---
-# credential-broker: ingress from agent-runtime (token API) and sandboxes (model proxy).
+# credential-broker: ingress from agent-runtime (token API, 8081 only) and sandboxes (model proxy,
+# 8080 only). The token API has no caller authentication: the port split is its access control
+# (T188, constitution I and IV). Never admit sandboxes on 8081.
 # Egress to PostgreSQL and the upstream API (443, public addresses only).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -243,7 +251,7 @@ spec:
   policyTypes: [Ingress, Egress]
   ingress:
     - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: agent-runtime}}}]
-      ports: [{protocol: TCP, port: 8080}]
+      ports: [{protocol: TCP, port: 8081}]
     - from:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: agents-sandbox}}
           podSelector: {matchLabels: {sandbox: "true"}}
@@ -282,7 +290,7 @@ spec:
   podSelector: {}
   policyTypes: [Ingress, Egress]
 ---
-# Sandbox egress: credential-broker (8080) and CoreDNS only. Nothing else.
+# Sandbox egress: credential-broker model proxy (8080, not the token API port 8081) and CoreDNS only. Nothing else.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: sandbox-egress, namespace: agents-sandbox}

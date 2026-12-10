@@ -12,6 +12,7 @@ import {
   messagesRequests,
   parseObject,
   runRunner,
+  startRunner,
   startStack,
   tempDir,
   type Backend,
@@ -259,6 +260,28 @@ describe.each(BACKENDS)("backend %s", (backend) => {
       expect(String(lastLine(r)?.["reason"])).toContain("RUNNER_MAX_ANSWER_TOKENS");
       expect(messagesRequests(stack)).toHaveLength(0);
     });
+  });
+
+  describe("SIGTERM (pod deletion)", () => {
+    it("SIGTERM during a stream ends the runner at once with an error line", async () => {
+      await stack.control("POST", "/_mock/reply", LONG_REPLY);
+      const p = startRunner(contractEnv(stack, PROMPT, backend), dir);
+      await p.firstChunk;
+      const sent = Date.now();
+      p.kill("SIGTERM");
+      const r = await p.result;
+      // The runner handles SIGTERM itself: Node as PID 1 ignores it without a handler.
+      expect(Date.now() - sent).toBeLessThan(1_000);
+      expect(r.signal).toBeNull();
+      expect(r.code).toBe(143);
+      expect(lastLine(r)).toEqual({
+        type: "error",
+        reason: "runner stopped: the sandbox received SIGTERM",
+      });
+      expect(r.lines.some((l) => l["type"] === "done")).toBe(false);
+      expect(r.lines.filter((l) => l["type"] === "chunk").length).toBeLessThan(LONG_REPLY.chunks);
+      noSecrets(r);
+    }, 30_000);
   });
 
   describe("error paths", () => {

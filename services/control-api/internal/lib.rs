@@ -100,14 +100,21 @@ pub trait WorkflowStarter: Send + Sync + 'static {
     fn describe_run(&self, run_id: String) -> DescribeFuture<'_>;
 }
 
-/// Builds the router: public API (`/v1/runs...`) and ingest API (`/internal/v1/runs/...`).
-/// `pool` connects as `control_api_runtime`.
-pub fn app(
+/// The two routers of the service (T190): the public API (`/v1/runs...`) and the ingest API
+/// (`/internal/v1/runs/...`). The service serves each on its own port; only the public port has
+/// an edge.
+pub struct Routers {
+    pub public: axum::Router,
+    pub ingest: axum::Router,
+}
+
+/// Builds both routers. They share one state. `pool` connects as `control_api_runtime`.
+pub fn routers(
     config: ControlApiConfig,
     pool: sqlx::PgPool,
     starter: Arc<dyn WorkflowStarter>,
-) -> axum::Router {
-    app_with_meter(
+) -> Routers {
+    routers_with_meter(
         config,
         pool,
         starter,
@@ -115,17 +122,21 @@ pub fn app(
     )
 }
 
-/// Same as [`app`] with an explicit meter (tests use an in-memory exporter).
-pub fn app_with_meter(
+/// Same as [`routers`] with an explicit meter (tests use an in-memory exporter).
+pub fn routers_with_meter(
     config: ControlApiConfig,
     pool: sqlx::PgPool,
     starter: Arc<dyn WorkflowStarter>,
     meter: &telemetry::RedactingMeter,
-) -> axum::Router {
-    http::router(Arc::new(http::AppState {
+) -> Routers {
+    let state = Arc::new(http::AppState {
         config,
         store: store::RunStore::new(pool),
         starter,
         metrics: http::metrics::Metrics::new(meter),
-    }))
+    });
+    Routers {
+        public: http::public_router(state.clone()),
+        ingest: http::ingest_router(state),
+    }
 }

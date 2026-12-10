@@ -14,12 +14,13 @@ configMapGenerator:
       - AGENT_RUNTIME_TEMPORAL_NAMESPACE=default
       # Queue = <prefix>.runs. control-api MUST start workflows on the same queue.
       - AGENT_RUNTIME_TASK_QUEUE_PREFIX=agent-runtime
-      # Broker token API (worker) and model proxy (sandbox).
-      - AGENT_RUNTIME_BROKER_URL=http://credential-broker.agents.svc.cluster.local:8080
+      # Broker token API (worker, port token-api 8081) and model proxy (sandbox, port http 8080).
+      # Separate ports (T188): the network policy admits sandboxes on the proxy port only.
+      - AGENT_RUNTIME_BROKER_URL=http://credential-broker.agents.svc.cluster.local:8081
       - AGENT_RUNTIME_SANDBOX_BROKER_URL=http://credential-broker.agents.svc.cluster.local:8080
       - AGENT_RUNTIME_SANDBOX_NAMESPACE=agents-sandbox
-      # control-api ingest API (chunks and final state).
-      - AGENT_RUNTIME_INGEST_URL=http://control-api.agents.svc.cluster.local:8080
+      # control-api ingest API (chunks and final state): its own port 8081, no edge (T190).
+      - AGENT_RUNTIME_INGEST_URL=http://control-api.agents.svc.cluster.local:8081
       - AGENT_RUNTIME_SANDBOX_RUNTIME_CLASS=kata-qemu-runtime-rs
       - AGENT_RUNTIME_SANDBOX_CPU_REQUEST=250m   # INITIAL
       - AGENT_RUNTIME_SANDBOX_CPU_LIMIT=1   # INITIAL

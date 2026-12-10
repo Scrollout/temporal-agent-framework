@@ -27,7 +27,17 @@ impl WorkflowStarter for NoStarter {
     }
 }
 
+/// Serves both routers (T190: each on its own port). Returns the public base URL; the ingest base
+/// URL comes from [`serve_ingest`].
 async fn serve(origins: Vec<String>) -> String {
+    serve_both(origins).await.0
+}
+
+async fn serve_ingest(origins: Vec<String>) -> String {
+    serve_both(origins).await.1
+}
+
+async fn serve_both(origins: Vec<String>) -> (String, String) {
     let pool = PgPoolOptions::new()
         .acquire_timeout(Duration::from_millis(200))
         .connect_lazy("postgres://u:p@127.0.0.1:1/d")
@@ -40,11 +50,15 @@ async fn serve(origins: Vec<String>) -> String {
         ingest_token: "t".into(),
         cors_allowed_origins: origins,
     };
-    let router = control_api::app(config, pool, Arc::new(NoStarter));
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    tokio::spawn(async move { axum::serve(listener, router).await.expect("serve") });
-    format!("http://{addr}")
+    let routers = control_api::routers(config, pool, Arc::new(NoStarter));
+    let mut bases = Vec::new();
+    for router in [routers.public, routers.ingest] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move { axum::serve(listener, router).await.expect("serve") });
+        bases.push(format!("http://{addr}"));
+    }
+    (bases.remove(0), bases.remove(0))
 }
 
 fn acao(r: &reqwest::Response) -> Option<String> {
@@ -123,7 +137,7 @@ async fn empty_allow_list_sends_no_headers() {
 
 #[tokio::test]
 async fn ingest_api_never_gets_cors_headers() {
-    let base = serve(vec![ALLOWED.into()]).await;
+    let base = serve_ingest(vec![ALLOWED.into()]).await;
     let c = reqwest::Client::new();
     let r = c
         .post(format!("{base}/internal/v1/runs/x/state"))

@@ -2,7 +2,9 @@
 # Secret credential-broker-credential (key: credential) is created by ../create-credential-secret.sh. Never in git.
 # Secret credential-broker-db-app (key: password) comes from create-postgres-secret.sh.
 # Environment values (kind, upstream, TTL, limit, telemetry) come from the overlays via ConfigMap credential-broker-config.
-# No HTTP health endpoint exists: probes check the TCP port.
+# No HTTP health endpoint exists: probes check the TCP ports.
+# Two ports (T188): `http` serves the model proxy (sandboxes), `token-api` the token API (agent-runtime only,
+# NetworkPolicy credential-broker). The overlays set BROKER_TOKEN_API_LISTEN_ADDR to the `token-api` port.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -33,6 +35,7 @@ spec:
           image: credential-broker
           ports:
             - {name: http, containerPort: 8080}
+            - {name: token-api, containerPort: 8081}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -47,6 +50,7 @@ spec:
               value: postgres://credential_broker_app:$(DB_PASSWORD)@postgres.platform.svc.cluster.local:5432/credential_broker
           volumeMounts:
             - {name: credential, mountPath: /var/run/credential, readOnly: true}
+          # Both listeners are bound before either serves; the proxy port stands for both.
           readinessProbe:
             tcpSocket: {port: http}
             periodSeconds: 5

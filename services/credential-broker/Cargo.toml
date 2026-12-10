@@ -23,7 +23,7 @@ serde_json = "1"
 sha2 = "0.10"
 tracing = "0.1.44"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "macros", "migrate"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
 opentelemetry = { version = "=0.33.1", default-features = false, features = ["metrics"] }
 telemetry = { git = "https://github.com/Scrollout/temporal-agent-framework.git", tag = "telemetry-v0.2.0" }
 

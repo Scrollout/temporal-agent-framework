@@ -122,6 +122,7 @@ Related: [ingest API](../../../control-api/api/v1/internal.md) (target of `repor
   - `{"type":"done"}`
   - `{"type":"error","reason":"..."}` — readable, no secrets.
 - **Exit code**: `0` after `done`; non-zero after `error`.
+- **SIGTERM** (pod deletion): the runner aborts the model request, prints `{"type":"error","reason":"runner stopped: the sandbox received SIGTERM"}`, and exits `143` at once.
 - **Sandbox bounds (pod)**: set by agent-runtime from configuration in each overlay; the runner
   does not read them.
   - `activeDeadlineSeconds` from `AGENT_RUNTIME_SANDBOX_ACTIVE_DEADLINE_SECONDS` (T181). At least

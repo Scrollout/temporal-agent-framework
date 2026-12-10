@@ -11,7 +11,10 @@ use axum::http::HeaderValue;
 use crate::{BrokerConfig, CredentialKind};
 
 pub const ENV_DATABASE_URL: &str = "DATABASE_URL";
+/// Model proxy listener: the only broker port that sandboxes may reach (network policy).
 pub const ENV_LISTEN_ADDR: &str = "BROKER_LISTEN_ADDR";
+/// Token API listener: reachable from agent-runtime only (network policy, T188).
+pub const ENV_TOKEN_API_LISTEN_ADDR: &str = "BROKER_TOKEN_API_LISTEN_ADDR";
 pub const ENV_UPSTREAM_BASE_URL: &str = "BROKER_UPSTREAM_BASE_URL";
 pub const ENV_CREDENTIAL_KIND: &str = "BROKER_CREDENTIAL_KIND";
 pub const ENV_CREDENTIAL_FILE: &str = "BROKER_CREDENTIAL_FILE";
@@ -54,7 +57,10 @@ impl std::error::Error for ConfigError {}
 
 /// Settings of the `serve` mode.
 pub struct ServeConfig {
+    /// Model proxy listener.
     pub listen_addr: SocketAddr,
+    /// Token API listener. Never equal to `listen_addr`.
+    pub token_api_listen_addr: SocketAddr,
     /// Login `<db>_app` (Secret `<svc>-db-app`).
     pub database_url: String,
     pub pool_size: u32,
@@ -130,6 +136,7 @@ impl ServeConfig {
             v
         };
         let listen = get(ENV_LISTEN_ADDR);
+        let token_listen = get(ENV_TOKEN_API_LISTEN_ADDR);
         let database_url = get(ENV_DATABASE_URL);
         let upstream = get(ENV_UPSTREAM_BASE_URL);
         let kind = get(ENV_CREDENTIAL_KIND);
@@ -143,6 +150,22 @@ impl ServeConfig {
                 .map_err(|_| invalid.push(format!("{ENV_LISTEN_ADDR} is not a host:port address")))
                 .ok()
         });
+        let token_api_listen_addr = token_listen.and_then(|v| {
+            v.parse::<SocketAddr>()
+                .map_err(|_| {
+                    invalid.push(format!(
+                        "{ENV_TOKEN_API_LISTEN_ADDR} is not a host:port address"
+                    ))
+                })
+                .ok()
+        });
+        // Sandboxes reach the proxy port; the token API must not be served there (T188).
+        if listen_addr.is_some_and(|a| token_api_listen_addr.is_some_and(|t| t.port() == a.port()))
+        {
+            invalid.push(format!(
+                "{ENV_TOKEN_API_LISTEN_ADDR} must use another port than {ENV_LISTEN_ADDR}"
+            ));
+        }
         let kind = kind.and_then(|v| match v.as_str() {
             "api_key" => Some(CredentialKind::ApiKey),
             "subscription_token" => Some(CredentialKind::SubscriptionToken),
@@ -222,6 +245,7 @@ impl ServeConfig {
         // All present when `err` is empty.
         Ok(Self {
             listen_addr: listen_addr.expect("checked"),
+            token_api_listen_addr: token_api_listen_addr.expect("checked"),
             database_url: database_url.expect("checked"),
             pool_size,
             broker: BrokerConfig {
@@ -246,6 +270,7 @@ mod tests {
     fn env(extra: &[(&str, &str)]) -> BTreeMap<String, String> {
         let mut m: BTreeMap<String, String> = [
             (ENV_LISTEN_ADDR, "0.0.0.0:8080"),
+            (ENV_TOKEN_API_LISTEN_ADDR, "0.0.0.0:8081"),
             (ENV_DATABASE_URL, "postgres://u:p@h:5432/d"),
             (ENV_UPSTREAM_BASE_URL, "https://up.example"),
             (ENV_CREDENTIAL_KIND, "api_key"),
@@ -270,6 +295,8 @@ mod tests {
     fn valid_config_loads_and_trims_the_file() {
         let c = load(&env(&[]), &format!("{SECRET}\n")).ok().unwrap();
         assert_eq!(c.broker.credential, SECRET);
+        assert_eq!(c.listen_addr.port(), 8080);
+        assert_eq!(c.token_api_listen_addr.port(), 8081);
         assert_eq!(c.pool_size, DEFAULT_DB_POOL_SIZE);
         assert_eq!(c.broker.request_limit, 100);
     }
@@ -281,6 +308,7 @@ mod tests {
             .unwrap();
         for n in [
             ENV_LISTEN_ADDR,
+            ENV_TOKEN_API_LISTEN_ADDR,
             ENV_DATABASE_URL,
             ENV_UPSTREAM_BASE_URL,
             ENV_CREDENTIAL_KIND,
@@ -386,6 +414,77 @@ mod tests {
         let e = load(&m, SECRET).err().unwrap();
         assert_eq!(e.invalid.len(), 4);
         assert!(!e.to_string().contains("nope-host"));
+    }
+
+    #[test]
+    fn token_api_needs_its_own_valid_address() {
+        // T188: the token API never shares the model proxy listener.
+        let m = env(&[(ENV_TOKEN_API_LISTEN_ADDR, "0.0.0.0:8080")]);
+        let e = load(&m, SECRET).err().unwrap();
+        assert!(e.to_string().contains(ENV_TOKEN_API_LISTEN_ADDR), "{e}");
+        assert!(e.to_string().contains(ENV_LISTEN_ADDR), "{e}");
+        let m = env(&[(ENV_TOKEN_API_LISTEN_ADDR, "nope-host")]);
+        let e = load(&m, SECRET).err().unwrap();
+        assert_eq!(e.invalid.len(), 1);
+        assert!(!e.to_string().contains("nope-host"));
+    }
+
+    /// `configMapGenerator` literals of one kustomization file.
+    fn literals(rel: &str) -> BTreeMap<String, String> {
+        let path = format!(
+            "{}/deploy/{rel}/kustomization.yaml",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(&path).expect("kustomization");
+        let doc: serde_yaml::Value = serde_yaml::from_str(&text).expect("YAML");
+        doc["configMapGenerator"]
+            .as_sequence()
+            .expect("configMapGenerator")
+            .iter()
+            .flat_map(|g| g["literals"].as_sequence().cloned().unwrap_or_default())
+            .filter_map(|l| {
+                let (k, v) = l.as_str()?.split_once('=')?;
+                Some((k.trim().to_owned(), v.trim().to_owned()))
+            })
+            .collect()
+    }
+
+    /// `containerPort` of the named port in base/deployment.yaml.
+    fn container_port(name: &str) -> u16 {
+        let path = format!("{}/deploy/base/deployment.yaml", env!("CARGO_MANIFEST_DIR"));
+        let doc: serde_yaml::Value =
+            serde_yaml::from_str(&std::fs::read_to_string(path).expect("deployment"))
+                .expect("YAML");
+        doc["spec"]["template"]["spec"]["containers"][0]["ports"]
+            .as_sequence()
+            .expect("ports")
+            .iter()
+            .find(|p| p["name"] == name)
+            .and_then(|p| p["containerPort"].as_u64())
+            .unwrap_or_else(|| panic!("no containerPort {name}")) as u16
+    }
+
+    /// T188: each overlay gives the token API its own port, and both listen ports match the
+    /// Deployment ports that the network policy names.
+    #[test]
+    fn every_overlay_serves_the_token_api_on_its_own_port() {
+        let base = literals("base");
+        for overlay in ["dev", "test", "prod"] {
+            let rel = format!("overlays/{overlay}");
+            let mut m = env(&[]);
+            m.remove(ENV_TOKEN_API_LISTEN_ADDR);
+            m.remove(ENV_LISTEN_ADDR);
+            m.extend(base.clone());
+            m.extend(literals(&rel));
+            m.insert(ENV_ALLOW_SUBSCRIPTION_TOKEN.to_owned(), "true".to_owned());
+            let c = load(&m, SECRET).unwrap_or_else(|e| panic!("{overlay}: {e}"));
+            assert_eq!(c.listen_addr.port(), container_port("http"), "{overlay}");
+            assert_eq!(
+                c.token_api_listen_addr.port(),
+                container_port("token-api"),
+                "{overlay}"
+            );
+        }
     }
 
     #[test]

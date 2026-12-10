@@ -3,6 +3,8 @@
 - **Owner**: control-api.
 - **Callers**: agent-runtime.
 - **Network**: internal network only. Not part of the public `openapi.yaml`.
+  Served on its own port (`CONTROL_API_INGEST_LISTEN_ADDR`, 8081 in the deployment), apart from the public API (8080).
+  No edge targets that port; only agent-runtime reaches it (NetworkPolicy `control-api`, T190).
 
 Related: [agent-runtime workflow](../../../agent-runtime/api/v1/README.md) (the `reportState` activity and chunk forwarding call this API).
 

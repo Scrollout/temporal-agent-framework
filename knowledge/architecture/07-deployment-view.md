@@ -4,7 +4,7 @@ title: "7. Deployment View"
 description: "arc42 section 7: the technical infrastructure that executes the system and the mapping of building blocks onto it."
 tags: [arc42, architecture, arc42-section-07]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T18:00:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T22:00:00Z" }
 sources:
   - id: arc42-section-7
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/07_deployment_view.adoc
@@ -34,7 +34,7 @@ sources:
     resource: "repository file deploy/environments/base/check-pins.sh at commit 35623a2 (outside the bundle)"
     title: "Offline check of the version pins"
   - id: network-policies
-    resource: "repository file deploy/environments/base/network/network-policies.yaml at commit 35623a2 (outside the bundle)"
+    resource: "repository file deploy/environments/base/network/network-policies.yaml at the Phase 31 commit (T188, T190: token API and ingest on port 8081) (outside the bundle)"
     title: "Base network policies (namespaces, ports, egress)"
   - id: access-rules
     resource: "repository files deploy/environments/{dev,test,prod}/network/access.yaml at commit 35623a2 (outside the bundle)"
@@ -63,6 +63,9 @@ sources:
   - id: config-rollout
     resource: "repository files tools/checks/config-rollout.py and Taskfile.yml at the working tree of 2026-12-10 (outside the bundle)"
     title: "Offline check: each pod uses a ConfigMap with a content hash"
+  - id: plan-test-credential
+    resource: "repository file specs/001-tracer-bullet/plan.md, Complexity Tracking, at the working tree of 2026-12-10 (outside the bundle)"
+    title: "Implementation plan: deviation of the test credential (task T191)"
 ---
 
 This section shows the infrastructure that runs the framework in dev, test, and prod, and maps
@@ -97,7 +100,7 @@ flowchart TB
 | Deployment | `install.sh`; then `tools/promote.sh dev <ci-run-id>` and `kubectl apply -k` of the dev overlays[^dev-readme] | `tools/promote.sh test <ci-run-id>`, commit and push; ArgoCD on k3s-apps syncs[^test-readme] | `tools/promote.sh prod` copies the test digests after a passed `evals-test` gate, commit and push; ArgoCD on k3s-apps syncs[^promote][^prod-readme] |
 | Sandbox runtime | Kata, runtime class `kata-qemu-runtime-rs` (kata-deploy 4.4.0)[^dev-readme][^overlays] | Same[^overlays] | Same[^overlays] |
 | Model upstream of the broker | Mock model[^overlays] | Mock model[^overlays] | `https://api.anthropic.com`[^overlays] |
-| Credential | Developer's own subscription token[^constitution-v3-0-1][^overlays] | Anthropic API key (test)[^constitution-v3-0-1] | Anthropic API key (prod)[^constitution-v3-0-1] |
+| Credential | Developer's own subscription token[^constitution-v3-0-1][^overlays] | Random value of kind `api_key`, not an Anthropic API key: the upstream is the mock model.[^overlays][^test-readme] This deviates from the constitution (an API key per environment).[^constitution-v3-0-1][^plan-test-credential] | Anthropic API key (prod)[^constitution-v3-0-1] |
 | Access to UI and API | `kubectl port-forward` on `127.0.0.1`[^access-rules] | NodePort 30880 (control-api) and 30881 (UI) from the internal network. The UI calls the control-api edge; control-api allows the UI origin (CORS).[^access-rules][^test-readme] | Traefik with allowlist `lan-only`. One origin: `/v1` goes to control-api, all other paths to the UI, so no CORS.[^access-rules][^test-readme] |
 
 **Motivation.**
@@ -117,7 +120,7 @@ flowchart TB
 
 | Namespace | Workload | Building block |
 | --- | --- | --- |
-| `agents` | Deployments `control-api`, `agent-runtime`, `credential-broker`, `ui` (each on TCP 8080; agent-runtime has no ingress) | control-api, agent-runtime, credential-broker, UI[^network-policies] |
+| `agents` | Deployments `control-api`, `agent-runtime`, `credential-broker`, `ui` (each on TCP 8080; control-api also serves `/internal/v1` on 8081 and credential-broker its token API on 8081; agent-runtime has no ingress) | control-api, agent-runtime, credential-broker, UI[^network-policies] |
 | `agents` | Jobs `control-api-migrate` and `credential-broker-migrate` (mode `migrate`) | Schema migrations of control-api and credential-broker[^overlays] |
 | `agents-sandbox` | One pod `run-<runId>` per run, label `sandbox="true"`, created by agent-runtime | sandbox runner[^network-policies] |
 | `platform` | PostgreSQL, Temporal, OpenTelemetry Collector | Third-party neighbours[^network-policies] |
@@ -165,9 +168,9 @@ PostgreSQL databases: `temporal`, `temporal_visibility`, `control_api`, `credent
 | From | To | Port |
 | --- | --- | --- |
 | control-api | PostgreSQL; Temporal frontend | 5432; 7233 |
-| agent-runtime | Temporal frontend; control-api and credential-broker; Kubernetes API server | 7233; 8080; 6443 |
+| agent-runtime | Temporal frontend; control-api ingest and credential-broker token API; Kubernetes API server | 7233; 8081; 6443 |
 | credential-broker | PostgreSQL; public addresses only (private ranges excluded) | 5432; 443 |
-| Sandbox pod | credential-broker; CoreDNS | 8080; 53 |
+| Sandbox pod | credential-broker model proxy (not the token API); CoreDNS | 8080; 53 |
 | control-api, agent-runtime, credential-broker | OpenTelemetry Collector | 4318 |
 
 All paths come from the base NetworkPolicies.[^network-policies]
@@ -201,3 +204,4 @@ and fails if a pod uses a ConfigMap without the hash. CI runs it.[^config-rollou
 [^promote-test]: Offline test of the prod gating of tools/promote.sh
 [^ci]: CI workflow (image job, config-rollout job)
 [^config-rollout]: Offline check: each pod uses a ConfigMap with a content hash
+[^plan-test-credential]: Implementation plan: deviation of the test credential (task T191)

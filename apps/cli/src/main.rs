@@ -44,10 +44,17 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// The event stream sends a keep-alive comment every 15 s; a longer silence means a lost stream.
 const STREAM_READ_TIMEOUT: Duration = Duration::from_secs(60);
-/// Stream reconnects in a row without new events before `follow` gives up.
-const MAX_RECONNECTS: u32 = 3;
-/// Wait before reconnect n is n times this.
-const RECONNECT_BACKOFF: Duration = Duration::from_millis(250);
+/// Waits before each reconnect in a row without a new chunk; then `follow` gives up. The same
+/// bounded backoff as the UI (`DEFAULT_RECONNECT_DELAYS_MS` in apps/ui/src/views/run.ts): about
+/// 30 s in total, so `follow` outlasts a control-api pod restart (T195). A new chunk restores them.
+const RECONNECT_DELAYS: [Duration; 6] = [
+    Duration::from_millis(500),
+    Duration::from_millis(1_000),
+    Duration::from_millis(2_000),
+    Duration::from_millis(4_000),
+    Duration::from_millis(8_000),
+    Duration::from_millis(15_000),
+];
 
 const EXIT_ERROR: u8 = 1;
 /// `stop` of a run that already ended; the same text as the UI (apps/ui/src/views/run.ts).
@@ -460,7 +467,7 @@ async fn follow_command(api: &Api, out: &mut Printer, id: &str) -> CliResult<u8>
 /// if the stream ends early; each chunk is printed once (by `seq`).
 async fn follow(api: &Api, out: &mut Printer, id: &str) -> CliResult<u8> {
     let mut last_seq: i64 = 0;
-    let mut failures: u32 = 0;
+    let mut failures: usize = 0;
     loop {
         let mut request = api.stream.runs_events().id(id);
         if last_seq > 0 {
@@ -492,8 +499,10 @@ async fn follow(api: &Api, out: &mut Printer, id: &str) -> CliResult<u8> {
             Err(e) if retryable(&e) => api.error(e).await,
             Err(e) => return Err(api.error(e).await),
         };
-        failures = if progress { 0 } else { failures + 1 };
-        if failures > MAX_RECONNECTS {
+        if progress {
+            failures = 0;
+        }
+        let Some(delay) = RECONNECT_DELAYS.get(failures) else {
             // The status of the last failed reconnect, if the API answered it (e.g. a 500).
             return Err(CliError {
                 status: lost.status,
@@ -503,8 +512,9 @@ async fn follow(api: &Api, out: &mut Printer, id: &str) -> CliResult<u8> {
                     lost.message
                 ))
             });
-        }
-        tokio::time::sleep(RECONNECT_BACKOFF * failures.max(1)).await;
+        };
+        failures += 1;
+        tokio::time::sleep(*delay).await;
     }
 }
 

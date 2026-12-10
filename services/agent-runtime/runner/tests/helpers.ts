@@ -145,39 +145,65 @@ export function tempDir(): string {
   return mkdtempSync(join(tmpdir(), "runner-test-"));
 }
 
-/** Runs `node src/main.ts` with only the given env (plus PATH). A missing main.ts fails the run. */
-export function runRunner(
+export interface RunnerProcess {
+  /** Sends a signal to the runner process. */
+  kill: (signal: NodeJS.Signals) => void;
+  /** Resolves at the first `chunk` line on stdout. */
+  firstChunk: Promise<void>;
+  /** Resolves when the runner exits. `signal` is set if a signal ended it. */
+  result: Promise<RunResult & { signal: NodeJS.Signals | null }>;
+}
+
+/** Starts `node src/main.ts` with only the given env (plus PATH). */
+export function startRunner(
   env: Record<string, string>,
   cwd: string,
   timeoutMs = 30_000,
-): Promise<RunResult> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [RUNNER_MAIN], {
-      cwd,
-      env: { PATH: process.env["PATH"] ?? "", ...env },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (c: Buffer) => (stdout += c.toString("utf8")));
-    child.stderr.on("data", (c: Buffer) => (stderr += c.toString("utf8")));
+): RunnerProcess {
+  const child = spawn(process.execPath, [RUNNER_MAIN], {
+    cwd,
+    env: { PATH: process.env["PATH"] ?? "", ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  let onChunk: (() => void) | undefined;
+  const firstChunk = new Promise<void>((r) => {
+    onChunk = r;
+  });
+  child.stdout.on("data", (c: Buffer) => {
+    stdout += c.toString("utf8");
+    if (stdout.includes('{"type":"chunk"')) onChunk?.();
+  });
+  child.stderr.on("data", (c: Buffer) => (stderr += c.toString("utf8")));
+  const result = new Promise<RunResult & { signal: NodeJS.Signals | null }>((resolve, reject) => {
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
       reject(new Error(`runner did not exit within ${timeoutMs} ms`));
     }, timeoutMs);
-    child.on("close", (code) => {
+    child.on("close", (code, signal) => {
       clearTimeout(timer);
       const lines = stdout
         .split("\n")
         .filter((l) => l !== "")
         .map((l) => parseObject(l));
-      resolve({ code, stdout, stderr, lines });
+      resolve({ code, signal, stdout, stderr, lines });
     });
     child.on("error", (e) => {
       clearTimeout(timer);
       reject(e);
     });
   });
+  return { kill: (signal) => child.kill(signal), firstChunk, result };
+}
+
+/** Runs `node src/main.ts` with only the given env (plus PATH). A missing main.ts fails the run. */
+export async function runRunner(
+  env: Record<string, string>,
+  cwd: string,
+  timeoutMs = 30_000,
+): Promise<RunResult> {
+  return startRunner(env, cwd, timeoutMs).result;
 }
 
 /** The contract env for one run. */

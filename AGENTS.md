@@ -32,7 +32,10 @@ Run `task --list` from the repo root. It lists every task with a description, e.
 - End-to-end tests run against a cluster, e.g. `tools/e2e/us1_start_stream.sh --context <ctx>`. Records: `deploy/environments/dev/README.md`.
 - UI browser tests: Playwright in `apps/ui/tests/e2e/`. Environment variables: `deploy/environments/dev/README.md`.
 - Telemetry check: `tools/e2e/telemetry_check.sh --context <ctx>` (run ID in traces and logs, no secrets).
-- Budgets: `task evals:measure -- --context <ctx>`, then `task evals:check` (the CI gate). Rubric: `tools/evals/RUBRIC.md`.
+- Budgets: `task evals:measure -- --context <ctx> --environment <env>`, then `task evals:check -- --environment <env>`.
+  `prod` is refused. Rubric: `tools/evals/RUBRIC.md`. Steps: `tools/evals/README.md`.
+- Budget gate: `task evals:gate` in `.github/workflows/evals-test.yml` measures test after each promotion.
+  `task evals:check` alone only checks the committed results (`task evals:ci`).
 - Deploy to test: CI publishes the artifact `image-digests`. Run `tools/promote.sh test <ci-run-id>`, then commit and push.
   ArgoCD syncs the Applications in `deploy/environments/test/argocd-services.yaml`. Steps and records: `deploy/environments/test/README.md`.
 - Deploy to dev: run `tools/promote.sh dev <ci-run-id>` with the same CI run, then apply by hand (`deploy/environments/dev/README.md`).

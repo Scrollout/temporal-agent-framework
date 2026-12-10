@@ -32,17 +32,21 @@ use crate::{
 pub const WORKFLOW_TYPE: &str = "agent-runtime.RunWorkflow";
 /// Suffix of the task queue name: `<prefix>.runs`.
 pub const TASK_QUEUE_SUFFIX: &str = "runs";
-/// Upper bound for one start call. A start that takes longer fails the run with a readable
-/// reason, so `POST /v1/runs` never hangs on an unavailable Temporal.
-pub const START_TIMEOUT: Duration = Duration::from_secs(10);
 /// Name of the stop signal of the run workflow.
 pub const STOP_SIGNAL: &str = "stop";
-/// Upper bound for one stop signal call, so `POST /v1/runs/{id}/stop` never hangs.
-pub const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Upper bound for one describe (and result read) of a run workflow, so a reconcile pass never
-/// hangs on an unavailable Temporal.
-pub const DESCRIBE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Upper bounds of the Temporal calls (T193: from configuration, `CONTROL_API_*_TIMEOUT_SECS`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TemporalTimeouts {
+    /// One start call. A start that takes longer fails the run with a readable reason, so
+    /// `POST /v1/runs` never hangs on an unavailable Temporal.
+    pub start: Duration,
+    /// One stop signal call, so `POST /v1/runs/{id}/stop` never hangs.
+    pub stop: Duration,
+    /// One describe (and result read) of a run workflow, so a reconcile pass never hangs on an
+    /// unavailable Temporal.
+    pub describe: Duration,
+}
 
 /// The task queue of the run workflow: `<prefix>.runs`.
 pub fn task_queue_name(prefix: &str) -> String {
@@ -84,14 +88,16 @@ impl SignalDefinition for StopSignal {
 pub struct TemporalStarter {
     client: Client,
     task_queue: String,
+    timeouts: TemporalTimeouts,
 }
 
 impl TemporalStarter {
     /// `task_queue_prefix` is the agent-runtime prefix; the queue is `<prefix>.runs`.
-    pub fn new(client: Client, task_queue_prefix: &str) -> Self {
+    pub fn new(client: Client, task_queue_prefix: &str, timeouts: TemporalTimeouts) -> Self {
         Self {
             client,
             task_queue: task_queue_name(task_queue_prefix),
+            timeouts,
         }
     }
 
@@ -102,7 +108,7 @@ impl TemporalStarter {
             .id_reuse_policy(WorkflowIdReusePolicy::RejectDuplicate)
             .build();
         let start = self.client.start_workflow(RunWorkflowType, input, options);
-        match tokio::time::timeout(START_TIMEOUT, start).await {
+        match tokio::time::timeout(self.timeouts.start, start).await {
             Ok(Ok(_)) => Ok(Started::New),
             Ok(Err(WorkflowStartError::AlreadyStarted { .. })) => Ok(Started::Existing),
             Ok(Err(WorkflowStartError::PayloadConversion(_))) => {
@@ -117,7 +123,7 @@ impl TemporalStarter {
             Ok(Err(other)) => Err(format!("Temporal start failed: {other}")),
             Err(_) => Err(format!(
                 "Temporal did not answer within {} s",
-                START_TIMEOUT.as_secs()
+                self.timeouts.start.as_secs()
             )),
         }
     }
@@ -127,7 +133,7 @@ impl TemporalStarter {
             .client
             .get_workflow_handle::<RunWorkflowType>(workflow_id(&run_id));
         let signal = handle.signal(StopSignal, (), WorkflowSignalOptions::default());
-        match tokio::time::timeout(STOP_TIMEOUT, signal).await {
+        match tokio::time::timeout(self.timeouts.stop, signal).await {
             Ok(Ok(())) => Ok(Stopped::Signaled),
             // Unknown or closed workflow: nothing to stop.
             Ok(Err(WorkflowInteractionError::NotFound(_))) => Ok(Stopped::NotRunning),
@@ -140,7 +146,7 @@ impl TemporalStarter {
             Ok(Err(other)) => Err(format!("Temporal stop signal failed: {other}")),
             Err(_) => Err(format!(
                 "Temporal did not answer within {} s",
-                STOP_TIMEOUT.as_secs()
+                self.timeouts.stop.as_secs()
             )),
         }
     }
@@ -148,11 +154,11 @@ impl TemporalStarter {
 
 impl TemporalStarter {
     async fn describe(&self, run_id: String) -> Result<WorkflowStatus, String> {
-        match tokio::time::timeout(DESCRIBE_TIMEOUT, self.describe_unbounded(run_id)).await {
+        match tokio::time::timeout(self.timeouts.describe, self.describe_unbounded(run_id)).await {
             Ok(result) => result,
             Err(_) => Err(format!(
                 "Temporal did not answer within {} s",
-                DESCRIBE_TIMEOUT.as_secs()
+                self.timeouts.describe.as_secs()
             )),
         }
     }

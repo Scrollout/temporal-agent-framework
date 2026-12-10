@@ -15,7 +15,7 @@ import {
   start,
   type StartOptions,
   stop,
-  type StopOptions,
+  StopOptions,
 } from "./api/runsClient/runsClientOperations.js";
 import type { V1ClientOptions } from "./api/v1ClientContext.js";
 import type { StartRun } from "./models/models.js";
@@ -63,6 +63,16 @@ export class RunsClient {
   async events(id: string, options?: EventsOptions) {
     return events(this.#context, id, options);
   }
+  /**
+   * Stop a running run. A final run does not change: the answer is the run as
+   * it is (idempotent). Two `500` cases: - The stop did not reach the run's
+   * workflow. The run stays running. Try again. - The stop was sent, but the
+   * new state was not stored. The run ends `stopped`; the state may not show
+   * yet. Read the run again later.
+   *
+   * @param {string} id
+   * @param {StopOptions} [options]
+   */
   async stop(id: string, options?: StopOptions) {
     return stop(this.#context, id, options);
   }

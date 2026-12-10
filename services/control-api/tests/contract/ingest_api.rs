@@ -5,7 +5,7 @@
 //! Run.ended_at, Run.last_seq, state transitions; "OutputChunk": OutputChunk.seq,
 //! OutputChunk.owner_id; "Data ownership and access control"), spec.md FR-005, FR-006.
 //!
-//! Test-first (T045): `control_api::app` is `todo!()` until T050–T053. These tests fail until
+//! Test-first (T045): the app was `todo!()` until T050–T053. These tests fail until
 //! then.
 //!
 //! Setup per test: a throwaway database (env `CONTROL_API_TEST_DATABASE_URL`, superuser URL),
@@ -37,6 +37,16 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgRow};
 use sqlx::{Connection, PgConnection, Row};
 use tokio::net::TcpListener;
 use tokio::sync::Mutex as AsyncMutex;
+
+/// Serves one router on 127.0.0.1 with a free port. Returns the address.
+async fn serve_router(router: axum::Router) -> std::net::SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        axum::serve(listener, router).await.expect("serve");
+    });
+    addr
+}
 
 const CREATE_DATABASE: &str = include_str!("../integration/sql/create_database.sql");
 const DROP_DATABASE: &str = include_str!("../integration/sql/drop_database.sql");
@@ -178,7 +188,8 @@ const AGENT_RUNTIME: Caller<'static> = Caller {
 
 struct Env {
     db: TestDb,
-    base: String,
+    /// The ingest API has its own port (T190).
+    ingest_base: String,
     client: reqwest::Client,
 }
 
@@ -193,15 +204,11 @@ impl Env {
             ingest_token: INGEST_TOKEN.to_string(),
             cors_allowed_origins: vec![],
         };
-        let router = control_api::app(config, db.runtime_pool().await, Arc::new(NoStarter));
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let addr = listener.local_addr().expect("addr");
-        tokio::spawn(async move {
-            axum::serve(listener, router).await.expect("serve");
-        });
+        let routers = control_api::routers(config, db.runtime_pool().await, Arc::new(NoStarter));
+        let ingest_addr = serve_router(routers.ingest).await;
         Self {
             db,
-            base: format!("http://{addr}"),
+            ingest_base: format!("http://{ingest_addr}"),
             client: reqwest::Client::new(),
         }
     }
@@ -290,7 +297,7 @@ impl Env {
     ) -> reqwest::Response {
         let mut req = self
             .client
-            .post(format!("{}/internal/v1/runs/{id}/{what}", self.base))
+            .post(format!("{}/internal/v1/runs/{id}/{what}", self.ingest_base))
             .json(&body);
         if let Some(token) = caller.token {
             req = req.bearer_auth(token);

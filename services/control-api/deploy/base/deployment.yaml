@@ -1,4 +1,5 @@
-# control-api service: public API (/v1, from the edge) and ingest API (/internal/v1, from agent-runtime).
+# control-api service: public API (/v1, port 8080, from the edge) and ingest API (/internal/v1, port 8081,
+# from agent-runtime only). The edge forwards only port 8080, so /internal/v1 has no edge (T190).
 # Environment values (limits, Temporal, telemetry) come from the overlays via ConfigMap control-api-config.
 # Secret control-api-db-app (key: password, login control_api_app) comes from create-postgres-secret.sh.
 #   The service never uses the migration login (research R10 "Logins").
@@ -6,8 +7,10 @@
 #   agent-runtime mounts the same Secret. It is a mounted file, never an env value.
 # No HTTP health endpoint exists: probes check the TCP port. The port opens only after the
 # database and Temporal connections are ready.
-# Graceful stop: the process drains open requests for 10 s (event streams never end by themselves),
-# below terminationGracePeriodSeconds.
+# Graceful stop: the process drains open requests for CONTROL_API_DRAIN_TIMEOUT_SECS (at most 10 s;
+# event streams never end by themselves), then flushes telemetry (up to 15 s). The service accepts
+# no larger drain time: 10 s + 15 s + 5 s slack = terminationGracePeriodSeconds (T193; a test in
+# internal/config.rs reads this file).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -28,6 +31,7 @@ spec:
         app.kubernetes.io/component: service
     spec:
       automountServiceAccountToken: false
+      # Above the largest drain time plus the telemetry flush (see the header).
       terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
@@ -42,6 +46,7 @@ spec:
           args: [serve]
           ports:
             - {name: http, containerPort: 8080}
+            - {name: ingest, containerPort: 8081}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -61,7 +66,7 @@ spec:
             periodSeconds: 5
           livenessProbe:
             tcpSocket: {port: http}
-            # Startup retries the database and Temporal up to 10 times, 3 s apart.
+            # Startup retries the database and Temporal (CONTROL_API_CONNECT_ATTEMPTS, _DELAY_SECS).
             initialDelaySeconds: 60
             periodSeconds: 20
           resources:

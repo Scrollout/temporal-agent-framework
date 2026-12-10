@@ -17,6 +17,20 @@ configMapGenerator:
       - CONTROL_API_MAX_RUNNING_RUNS=4   # INITIAL (FR-007b)
       # The dev UI (port-forward 8081) calls control-api (port-forward 8080) across origins (T103).
       - CONTROL_API_CORS_ALLOWED_ORIGINS=http://localhost:8081
+      # Temporal call bounds (T193): one start, stop signal, describe. 1-60 s. The start timeout
+      # must stay below CONTROL_API_RECONCILE_MIN_AGE_SECS.
+      - CONTROL_API_START_TIMEOUT_SECS=10   # INITIAL
+      - CONTROL_API_STOP_TIMEOUT_SECS=10   # INITIAL
+      - CONTROL_API_DESCRIBE_TIMEOUT_SECS=10   # INITIAL
+      # Drain time of open requests after SIGTERM, 0-10 s: with the telemetry flush (15 s) it fits
+      # terminationGracePeriodSeconds 30 of deploy/base/deployment.yaml (T193, as T164).
+      - CONTROL_API_DRAIN_TIMEOUT_SECS=10   # INITIAL
+      # Startup connection retry to PostgreSQL and Temporal (each): attempts 1-30, delay 1-30 s,
+      # connect timeouts 1-60 s. The migrate Job sets its own values (deploy/base/migrate-job.yaml).
+      - CONTROL_API_CONNECT_ATTEMPTS=10   # INITIAL
+      - CONTROL_API_CONNECT_DELAY_SECS=3   # INITIAL
+      - CONTROL_API_DB_ACQUIRE_TIMEOUT_SECS=5   # INITIAL
+      - CONTROL_API_TEMPORAL_CONNECT_TIMEOUT_SECS=5   # INITIAL
       - TELEMETRY_OTLP_ENDPOINT=http://otel-collector.platform.svc.cluster.local:4318
       - TELEMETRY_LOG_LEVEL=debug
 # Image pin: CI or promotion replaces newName and digest (same digest as the migrate Job, same digest in every environment, SC-007).

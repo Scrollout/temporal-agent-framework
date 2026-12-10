@@ -179,7 +179,7 @@ jobs:
   image:
     # One image per deployable, built once from its own directory, tagged by digest.
     # The same digest is promoted from test to prod (SC-007).
-    # A matrix entry is skipped until its Containerfile exists (runner: T035, ui: T057).
+    # Each matrix entry needs its Containerfile: a missing one fails the job (T093, T197).
     # mock-model is test-only: deploy it in dev and test, never in prod.
     name: image-${{ matrix.name }}
     needs: [rust, node]
@@ -200,25 +200,19 @@ jobs:
           - { name: mock-model, context: tools/e2e/mock-model }
     steps:
       - uses: actions/checkout@v7
-      - id: check
-        name: Check for Containerfile
+      - name: Check for Containerfile
         run: |
-          if [ -f "${{ matrix.context }}/Containerfile" ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::No Containerfile in ${{ matrix.context }}; image skipped."
-            echo "present=false" >> "$GITHUB_OUTPUT"
+          if [ ! -f "${{ matrix.context }}/Containerfile" ]; then
+            echo "::error::No Containerfile in ${{ matrix.context }}: image-digests would lack ${{ matrix.name }}."
+            exit 1
           fi
-      - if: steps.check.outputs.present == 'true'
-        uses: docker/setup-buildx-action@v4
-      - if: steps.check.outputs.present == 'true'
-        uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ${{ vars.IMAGE_REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - id: build
-        if: steps.check.outputs.present == 'true'
         uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
@@ -230,13 +224,11 @@ jobs:
           tags: |
             ${{ vars.IMAGE_REGISTRY }}/${{ vars.IMAGE_NAMESPACE }}/${{ matrix.name }}:${{ github.sha }}
       - name: Image reference by digest
-        if: steps.check.outputs.present == 'true'
         run: |
           ref="${{ vars.IMAGE_REGISTRY }}/${{ vars.IMAGE_NAMESPACE }}/${{ matrix.name }}@${{ steps.build.outputs.digest }}"
           echo "$ref"
           mkdir -p digest && printf '%s\n' "$ref" > "digest/${{ matrix.name }}"
-      - if: steps.check.outputs.present == 'true'
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
         with:
           name: digest-${{ matrix.name }}
           path: digest/${{ matrix.name }}

@@ -48,6 +48,11 @@ spec:
               valueFrom: {secretKeyRef: {name: control-api-db-migrate, key: password}}
             - name: DATABASE_URL
               value: postgres://control_api:$(DB_PASSWORD)@postgres.platform.svc.cluster.local:5432/control_api
+            # Startup connection retry (T193). Set here, not from ConfigMap control-api-config: this
+            # PreSync hook runs before ArgoCD applies a changed ConfigMap (its name holds a hash).
+            - {name: CONTROL_API_CONNECT_ATTEMPTS, value: "10"}
+            - {name: CONTROL_API_CONNECT_DELAY_SECS, value: "3"}
+            - {name: CONTROL_API_DB_ACQUIRE_TIMEOUT_SECS, value: "5"}
           resources:
             requests: {cpu: 50m, memory: 64Mi}
             limits: {memory: 128Mi}

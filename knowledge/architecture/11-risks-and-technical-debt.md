@@ -4,7 +4,7 @@ title: "11. Risks and Technical Debts"
 description: "arc42 section 11: identified technical risks and technical debts, ordered by priority."
 tags: [arc42, architecture, arc42-section-11]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T18:00:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T20:00:00Z" }
 sources:
   - id: arc42-section-11
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/11_technical_risks.adoc
@@ -79,6 +79,15 @@ sources:
   - id: adr-0017
     resource: /architecture/decisions/adr-0017-data-ownership-rls-cls.md
     title: "ADR-0017: Data ownership, row-level security, and column-level security"
+  - id: plan-test-credential
+    resource: "repository file specs/001-tracer-bullet/plan.md, Complexity Tracking, at the working tree of 2026-12-10 (outside the bundle)"
+    title: "Implementation plan: deviation of the test credential (task T191)"
+  - id: broker-test-overlay
+    resource: "repository file services/credential-broker/deploy/overlays/test/kustomization.yaml at the working tree of 2026-12-10 (outside the bundle)"
+    title: "credential-broker test overlay (upstream: mock model)"
+  - id: research-r4
+    resource: "repository file specs/001-tracer-bullet/research.md, R4, at the working tree of 2026-12-10 (outside the bundle)"
+    title: "Research R4: credential delegation (API-key path not tested live)"
 ---
 
 This section lists the known technical risks and technical debts of the framework, ordered by
@@ -107,6 +116,7 @@ The owner has not set the order of the debts. They are listed by their effect on
 | --- | --- | --- |
 | Services not deployed in prod | test runs the services through ArgoCD with the CI digests.[^test-readme] The prod path exists in the repository: `tools/promote.sh prod` copies the test digests only after a passed `evals-gate-test` job, and `prod/argocd-services.yaml` holds the service Applications.[^promote] Nothing is applied: the prod overlays still pin the placeholder registry `registry.invalid`.[^overlays] | Follow `prod/README.md`, "Services": promote, commit, push, create the Secrets, apply the Applications. Then start a run from the UI and check that the answer streams.[^prod-readme] |
 | Run limit counts per owner, not per environment | FR-007b limits the running runs per environment.[^spec-fr-007b] control-api counts the running runs under row-level security for `app.owner_id` and locks starts per owner, so the limit applies per owner.[^run-limit-queries] Until sign-in, one fixed owner from configuration owns all runs, so per owner equals per environment.[^adr-0017] The owner decided to keep the limit per owner until sign-in.[^owner-decision-run-limit] | With the sign-in feature: count across owners (e.g. a `SECURITY DEFINER` count function and one start lock), or restate FR-007b per owner. |
+| Real provider path first runs in prod | The constitution gives test an Anthropic API key.[^constitution-v3-0-1] The test broker sends the upstream to the mock model, with a random credential.[^broker-test-overlay][^test-readme] The `x-api-key` path to the provider was not tested live.[^research-r4] So a fault in that path (header, upstream URL, key) shows first in prod. Recorded as a deviation in plan.md Complexity Tracking (task T191, option b).[^plan-test-credential] | Revisit before the first prod deploy: an opt-in live check in test (one short run through `api.anthropic.com` with the test API key, outside the default e2e path).[^plan-test-credential] |
 | No telemetry backend | The collector prints telemetry with a debug exporter. There is no backend and no retention.[^adr-0013] | Choose a backend in a later decision. |
 | Formal verification not built | ADR-0016 decides Verus for security-critical Rust functions. No crate has Verus configuration yet.[^adr-0016] | Opt in the first crate when the owner approves ADR-0016. |
 
@@ -134,3 +144,6 @@ The owner has not set the order of the debts. They are listed by their effect on
 [^owner-decision-run-limit]: Owner decision: keep the run limit per owner until sign-in
 [^adr-0017]: ADR-0017: Data ownership, row-level security, and column-level security
 [^dev-readme]: Dev environment: services and end-to-end records
+[^plan-test-credential]: Implementation plan: deviation of the test credential (task T191)
+[^broker-test-overlay]: credential-broker test overlay (upstream: mock model)
+[^research-r4]: Research R4: credential delegation (API-key path not tested live)

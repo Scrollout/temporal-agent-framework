@@ -8,8 +8,8 @@
 //! (model proxy). These tests fail until then.
 //!
 //! Setup per test: a throwaway database (env `CREDENTIAL_BROKER_TEST_DATABASE_URL`, superuser
-//! URL), the migrations from `migrations/`, the broker app in process on 127.0.0.1:0 with a pool
-//! that connects as `credential_broker_runtime`, and a fake upstream on 127.0.0.1:0 that records
+//! URL), the migrations from `migrations/`, the two broker listeners (token API and model proxy,
+//! T188) in process, each on 127.0.0.1:0, with a pool that connects as `credential_broker_runtime`, and a fake upstream on 127.0.0.1:0 that records
 //! the requests it receives.
 //!
 //! Assumptions the implementation must meet:
@@ -59,6 +59,7 @@ const COUNT_TOKEN_HASH_OF: &str = include_str!("sql/count_token_hash_of.sql");
 const COUNT_TOKEN_BYTES: &str = include_str!("sql/count_token_bytes.sql");
 const EXPIRY_IN_FUTURE: &str = include_str!("sql/expiry_in_future.sql");
 const COUNT_REVOKED: &str = include_str!("sql/count_revoked.sql");
+const COUNT_TOKENS_OF_RUN: &str = include_str!("sql/count_tokens_of_run.sql");
 const FAIL_AUDIT_INSERT: &str = include_str!("sql/fail_audit_insert.sql");
 const REVOKE_AUDIT_COMPLETE: &str = include_str!("sql/revoke_audit_complete.sql");
 const TOKEN_REQUEST_COUNT: &str = include_str!("sql/token_request_count.sql");
@@ -284,7 +285,10 @@ fn canary(kind: CredentialKind) -> String {
 
 struct Env {
     db: TestDb,
+    /// Model proxy listener (the only one sandboxes may reach).
     broker: String,
+    /// Token API listener (agent-runtime only, T188).
+    tokens: String,
     upstream: UpstreamState,
     client: reqwest::Client,
     credential: String,
@@ -337,15 +341,13 @@ impl Env {
         };
         tweak(&mut config);
         let pool = db.runtime_pool().await;
-        let broker = serve(credential_broker::app_with_meter(
-            config,
-            pool.clone(),
-            meter,
-        ))
-        .await;
+        let apps = credential_broker::app_with_meter(config, pool.clone(), meter);
+        let broker = serve(apps.proxy).await;
+        let tokens = serve(apps.token_api).await;
         Self {
             db,
             broker,
+            tokens,
             upstream,
             client: reqwest::Client::new(),
             credential,
@@ -365,7 +367,7 @@ impl Env {
     async fn issue(&self, run_id: &str) -> (String, String) {
         let resp = self
             .client
-            .post(format!("{}/internal/v1/run-tokens", self.broker))
+            .post(format!("{}/internal/v1/run-tokens", self.tokens))
             .header("content-type", "application/json")
             .body(format!(r#"{{"runId":"{run_id}"}}"#))
             .send()
@@ -381,7 +383,7 @@ impl Env {
 
     async fn revoke(&self, run_id: &str) -> reqwest::Response {
         self.client
-            .delete(format!("{}/internal/v1/run-tokens/{run_id}", self.broker))
+            .delete(format!("{}/internal/v1/run-tokens/{run_id}", self.tokens))
             .send()
             .await
             .expect("revoke request")
@@ -631,6 +633,88 @@ async fn revoke_is_idempotent_and_ends_the_token() {
     env.finish().await;
 }
 
+/// T188 (constitution I and IV): sandboxes reach only the model proxy listener. A call to the
+/// token API there, with or without a valid run token, mints nothing and revokes nothing. The
+/// token API listener does not serve the model proxy.
+#[tokio::test]
+async fn token_api_is_not_served_on_the_proxy_listener() {
+    let env = Env::start(CredentialKind::ApiKey, 100).await;
+    assert_ne!(
+        env.broker, env.tokens,
+        "token API and model proxy share one listener"
+    );
+    let (victim, _) = env.issue("run-victim").await;
+
+    for key in [None, Some(victim.as_str())] {
+        let mut mint = env
+            .client
+            .post(format!("{}/internal/v1/run-tokens", env.broker))
+            .header("content-type", "application/json")
+            .body(r#"{"runId":"run-minted"}"#);
+        let mut revoke = env
+            .client
+            .delete(format!("{}/internal/v1/run-tokens/run-victim", env.broker));
+        if let Some(key) = key {
+            mint = mint.header("x-api-key", key);
+            revoke = revoke.header("x-api-key", key);
+        }
+        let resp = mint.send().await.expect("mint request");
+        assert_ne!(
+            resp.status(),
+            201,
+            "proxy listener issued a token (key: {})",
+            key.is_some()
+        );
+        let body = resp.text().await.expect("mint body");
+        assert!(!body.contains("rtk_"), "token in a proxy listener answer");
+        let resp = revoke.send().await.expect("revoke request");
+        assert_ne!(
+            resp.status(),
+            204,
+            "proxy listener revoked a token (key: {})",
+            key.is_some()
+        );
+    }
+
+    let mut admin = env.admin().await;
+    assert_eq!(
+        count(&mut admin, COUNT_TOKENS_OF_RUN, &["run-minted"]).await,
+        0,
+        "a token was minted through the proxy listener"
+    );
+    assert_eq!(
+        count(&mut admin, COUNT_REVOKED, &["run-victim"]).await,
+        0,
+        "the token of another run was revoked through the proxy listener"
+    );
+    admin.close().await.expect("close failed");
+    let resp = env.proxy("/v1/messages", Some(&victim)).await;
+    assert_eq!(resp.status(), 200, "the victim token stopped working");
+
+    // The token API listener is not a model proxy: nothing reaches the upstream through it.
+    let seen = env.seen().len();
+    let resp = env
+        .client
+        .post(format!("{}/v1/messages", env.tokens))
+        .header("content-type", "application/json")
+        .header("x-api-key", &victim)
+        .body(REQUEST_BODY)
+        .send()
+        .await
+        .expect("proxy request on the token listener");
+    assert_eq!(
+        resp.status(),
+        404,
+        "token API listener served the model proxy"
+    );
+    assert_eq!(
+        env.seen().len(),
+        seen,
+        "upstream reached through the token API listener"
+    );
+    env.finish().await;
+}
+
 /// The token API spec, emitted from `api/v1/main.tsp` (T096).
 const OPENAPI: &str = include_str!("../../api/v1/openapi.yaml");
 
@@ -700,7 +784,7 @@ async fn token_api_responses_match_the_openapi_spec() {
     const ISSUE: &str = "/internal/v1/run-tokens";
     const REVOKE: &str = "/internal/v1/run-tokens/{runId}";
     let env = Env::start(CredentialKind::ApiKey, 100).await;
-    let url = format!("{}{ISSUE}", env.broker);
+    let url = format!("{}{ISSUE}", env.tokens);
     let post = |body: String| {
         env.client
             .post(&url)
@@ -728,7 +812,7 @@ async fn token_api_responses_match_the_openapi_spec() {
     }
 
     // 204 (also for an unknown run) and 400 on revoke.
-    let revoke_url = |id: &str| format!("{}/internal/v1/run-tokens/{id}", env.broker);
+    let revoke_url = |id: &str| format!("{}/internal/v1/run-tokens/{id}", env.tokens);
     for id in ["run-spec", "run-spec", "run-never-issued"] {
         let resp = env
             .client

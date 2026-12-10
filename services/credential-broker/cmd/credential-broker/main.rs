@@ -4,12 +4,14 @@
 //! Exit codes: 0 ok, 1 runtime or configuration failure, 2 usage error.
 //! Messages never hold secret values.
 
+use std::future::IntoFuture;
 use std::process::ExitCode;
 use std::time::Duration;
 
 use credential_broker::config::{self, ConfigError, ServeConfig};
 use credential_broker::{CredentialKind, app};
 use sqlx::postgres::PgPoolOptions;
+use tokio::sync::watch;
 
 const USAGE: &str = "usage: credential-broker [serve|migrate]";
 const CONNECT_ATTEMPTS: u32 = 10;
@@ -108,14 +110,34 @@ async fn serve() -> Result<(), String> {
         );
     }
     let pool = connect(&cfg.database_url, cfg.pool_size).await?;
-    let listener = tokio::net::TcpListener::bind(cfg.listen_addr)
+    // Two listeners (T188): sandboxes reach only the proxy port (network policy).
+    let proxy_listener = tokio::net::TcpListener::bind(cfg.listen_addr)
         .await
         .map_err(|e| format!("cannot bind listen address: {e}"))?;
-    tracing::info!(addr = %cfg.listen_addr, "credential-broker listening");
-    axum::serve(listener, app(cfg.broker, pool))
-        .with_graceful_shutdown(shutdown_signal())
+    let token_listener = tokio::net::TcpListener::bind(cfg.token_api_listen_addr)
         .await
-        .map_err(|e| format!("server error: {e}"))?;
+        .map_err(|e| format!("cannot bind token API listen address: {e}"))?;
+    tracing::info!(
+        proxy_addr = %cfg.listen_addr,
+        token_api_addr = %cfg.token_api_listen_addr,
+        "credential-broker listening"
+    );
+    let apps = app(cfg.broker, pool);
+    let (stop_tx, stop_rx) = watch::channel(());
+    tokio::spawn(async move {
+        shutdown_signal().await;
+        let _ = stop_tx.send(());
+    });
+    let stopped = |mut rx: watch::Receiver<()>| async move {
+        let _ = rx.changed().await;
+    };
+    let proxy = axum::serve(proxy_listener, apps.proxy)
+        .with_graceful_shutdown(stopped(stop_rx.clone()))
+        .into_future();
+    let tokens = axum::serve(token_listener, apps.token_api)
+        .with_graceful_shutdown(stopped(stop_rx))
+        .into_future();
+    tokio::try_join!(proxy, tokens).map_err(|e| format!("server error: {e}"))?;
     tracing::info!("credential-broker stopped");
     Ok(())
 }

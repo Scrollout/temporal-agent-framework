@@ -2,20 +2,26 @@
 
 - **Owner**: credential-broker.
 - **Callers**: agent-runtime (token API); the sandbox only (model proxy).
-- **Network**: token API internal only; model proxy reachable from the sandbox only, enforced by network policy.
+- **Network**: two ports. Token API on its own port, reachable from agent-runtime only; model proxy
+  port reachable from the sandbox only. Network policy `credential-broker` enforces both (T188).
 
 Related: [agent-runtime workflow and runner process](../../../agent-runtime/api/v1/README.md) (callers of both APIs; the runner sets `x-api-key`).
 
 | Contract | Callers | Network | Files |
 | --- | --- | --- | --- |
-| Token API | agent-runtime | Internal only | [`main.tsp`](main.tsp) (source) → [`openapi.yaml`](openapi.yaml) (generated) |
-| Model proxy | sandbox | Sandbox only (network policy) | This file only; not in the OpenAPI document |
+| Token API | agent-runtime | Own port (`BROKER_TOKEN_API_LISTEN_ADDR`), agent-runtime only | [`main.tsp`](main.tsp) (source) → [`openapi.yaml`](openapi.yaml) (generated) |
+| Model proxy | sandbox | Proxy port (`BROKER_LISTEN_ADDR`), sandbox only | This file only; not in the OpenAPI document |
 
 ## 3. Broker API
 
 ### Token API
 
 Caller: agent-runtime, internal.
+
+- Listener: its own port (`BROKER_TOKEN_API_LISTEN_ADDR`), never the model proxy port. The
+  network policy admits agent-runtime only on it; sandboxes never reach it. The token API has
+  no caller authentication: the port split and the policy are its access control (T188).
+  The token API port answers `404` to every other path; it never proxies.
 
 - Edit `main.tsp` only. Do not edit `openapi.yaml` by hand.
 - Regenerate: `npm ci && npm run build` in this directory.
@@ -39,6 +45,10 @@ Caller: agent-runtime, internal.
 
 Caller: sandbox only, enforced by network policy. Not modeled in `main.tsp`: it is a catch-all
 passthrough of the upstream model API, not a broker-owned API.
+
+- Listener: `BROKER_LISTEN_ADDR`, the only broker port that sandboxes reach. It does not serve
+  the token API: a request to `/internal/v1/run-tokens` there is a proxy request like any other
+  (a run token is needed, and it never issues or revokes a token).
 
 - Any path under `/` is forwarded to the upstream base URL from configuration.
 - The sandbox sends the run token as `x-api-key`. The broker checks it (exists, not expired,

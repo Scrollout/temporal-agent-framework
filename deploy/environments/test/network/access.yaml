@@ -7,7 +7,11 @@
 #   - externalTrafficPolicy Local keeps the client address, so the NetworkPolicy below sees it.
 #   - Source range: policy `edge-lan-ingress`. Edit `cidr` below to change the allowed network.
 #     Everything else stays denied (default-deny in base). No public ingress.
-#   - /internal/v1 is reachable only from agent-runtime and credential-broker (base policies).
+#   - The control-api edge targets port 8080 (public /v1) only. control-api serves /internal/v1 on
+#     its own port 8081, which has no edge; only agent-runtime reaches it (base policy
+#     `control-api`, T190). A request to /internal/v1 through NodePort 30880 gets 404;
+#     tools/e2e/us1_start_stream.sh checks it. Never add port 8081 to an edge Service or to
+#     `edge-lan-ingress`.
 #   - No TLS: internal network only, tracer bullet.
 apiVersion: v1
 kind: Service

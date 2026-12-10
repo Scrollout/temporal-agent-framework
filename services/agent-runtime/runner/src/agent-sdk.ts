@@ -68,6 +68,8 @@ export async function streamAnswerSdk(opts: ModelOptions): Promise<void> {
     failure ??= reason;
     abort.abort();
   };
+  const onStop = (): void => abort.abort();
+  opts.signal?.addEventListener("abort", onStop, { once: true });
   const started = Date.now();
   let sawDelta = false;
   let lastRetry: string | undefined;
@@ -170,6 +172,7 @@ export async function streamAnswerSdk(opts: ModelOptions): Promise<void> {
   } finally {
     idle.stop();
     clearTimeout(retryTimer);
+    opts.signal?.removeEventListener("abort", onStop);
   }
   if (failure !== undefined) {
     console.error("model request failed");

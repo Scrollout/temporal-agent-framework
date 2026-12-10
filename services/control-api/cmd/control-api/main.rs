@@ -2,7 +2,8 @@
 //!
 //! Modes (first argument):
 //! - `serve` (default): reads the configuration, connects to PostgreSQL as `control_api_app`
-//!   and to Temporal, and serves the public and ingest APIs. A reconciler starts the workflow
+//!   and to Temporal, and serves the public API and the ingest API, each on its own port (T190:
+//!   only the public port has an edge). A reconciler starts the workflow
 //!   of runs that have none (T121). SIGTERM or SIGINT stops it: no new
 //!   connections, open requests get a bounded drain time, then telemetry is flushed.
 //! - `migrate` (admin process, factor XII; the T026 Job): applies the embedded `migrations/`
@@ -11,25 +12,26 @@
 //! Exit codes: 0 ok, 1 runtime or configuration failure, 2 usage error.
 //! Messages never hold secret values.
 
+use std::future::IntoFuture;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use control_api::config::{self, ServeConfig};
+use control_api::config::{self, MigrateConfig, ServeConfig};
 use control_api::temporal::TemporalStarter;
 use sqlx::postgres::PgPoolOptions;
 use temporalio_client::{Client, ClientOptions, ConnectionOptions, Url};
 use tokio::sync::watch;
 
 const USAGE: &str = "usage: control-api [serve|migrate]";
-const CONNECT_ATTEMPTS: u32 = 10;
-const CONNECT_DELAY: Duration = Duration::from_secs(3);
-const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
-const TEMPORAL_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const IDENTITY: &str = "control-api";
-/// Time open requests get after a stop signal. Event streams never end by themselves; clients
-/// reconnect with `Last-Event-ID`. Below the default pod termination grace period (30 s).
-const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Bounded retry of a database connection (T193: values from configuration).
+struct DbConnect {
+    attempts: u32,
+    delay: Duration,
+    acquire_timeout: Duration,
+}
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -57,12 +59,17 @@ async fn main() -> ExitCode {
 }
 
 /// Connects with a bounded retry, so a pod that starts before the database exits and restarts.
-async fn connect_db(url: &str, max_connections: u32) -> Result<sqlx::PgPool, String> {
+async fn connect_db(
+    url: &str,
+    max_connections: u32,
+    retry: &DbConnect,
+) -> Result<sqlx::PgPool, String> {
+    let attempts = retry.attempts;
     let mut last = String::new();
-    for attempt in 1..=CONNECT_ATTEMPTS {
+    for attempt in 1..=attempts {
         let pool = PgPoolOptions::new()
             .max_connections(max_connections)
-            .acquire_timeout(ACQUIRE_TIMEOUT)
+            .acquire_timeout(retry.acquire_timeout)
             .connect(url)
             .await;
         match pool {
@@ -70,17 +77,22 @@ async fn connect_db(url: &str, max_connections: u32) -> Result<sqlx::PgPool, Str
             // Error text of sqlx names the cause; the URL is not part of it.
             Err(e) => last = e.to_string(),
         }
-        eprintln!("database connection attempt {attempt}/{CONNECT_ATTEMPTS} failed: {last}");
-        if attempt < CONNECT_ATTEMPTS {
-            tokio::time::sleep(CONNECT_DELAY).await;
+        eprintln!("database connection attempt {attempt}/{attempts} failed: {last}");
+        if attempt < attempts {
+            tokio::time::sleep(retry.delay).await;
         }
     }
     Err(format!("cannot connect to the database: {last}"))
 }
 
 async fn migrate() -> Result<(), String> {
-    let url = config::migrate_database_url(|k| std::env::var(k).ok()).map_err(|e| e.to_string())?;
-    let pool = connect_db(&url, 1).await?;
+    let cfg = MigrateConfig::from_env().map_err(|e| e.to_string())?;
+    let retry = DbConnect {
+        attempts: cfg.connect_attempts,
+        delay: cfg.connect_delay,
+        acquire_timeout: cfg.db_acquire_timeout,
+    };
+    let pool = connect_db(&cfg.database_url, 1, &retry).await?;
     let migrator = sqlx::migrate!("./migrations");
     migrator
         .run(&pool)
@@ -112,21 +124,31 @@ async fn serve() -> Result<(), String> {
     let _guard = telemetry::init(&telemetry_cfg).map_err(|e| format!("telemetry: {e}"))?;
     let mut shutdown = shutdown_signal();
 
-    let pool = connect_db(&cfg.database_url, cfg.pool_size).await?;
-    let Some(client) = connect_temporal(&cfg.temporal, &mut shutdown).await? else {
+    let retry = DbConnect {
+        attempts: cfg.startup.connect_attempts,
+        delay: cfg.startup.connect_delay,
+        acquire_timeout: cfg.startup.db_acquire_timeout,
+    };
+    let pool = connect_db(&cfg.database_url, cfg.pool_size, &retry).await?;
+    let Some(client) = connect_temporal(&cfg.temporal, &cfg.startup, &mut shutdown).await? else {
         tracing::info!("shutdown requested before the Temporal connection was ready");
         return Ok(());
     };
     let starter: Arc<dyn control_api::WorkflowStarter> = Arc::new(TemporalStarter::new(
         client,
         &cfg.temporal.task_queue_prefix,
+        cfg.temporal.timeouts,
     ));
 
     let listener = tokio::net::TcpListener::bind(cfg.listen_addr)
         .await
         .map_err(|e| format!("cannot bind listen address: {e}"))?;
+    let ingest_listener = tokio::net::TcpListener::bind(cfg.ingest_listen_addr)
+        .await
+        .map_err(|e| format!("cannot bind ingest listen address: {e}"))?;
     tracing::info!(
         addr = %cfg.listen_addr,
+        ingest_addr = %cfg.ingest_listen_addr,
         namespace = %cfg.temporal.namespace,
         task_queue = %control_api::temporal::task_queue_name(&cfg.temporal.task_queue_prefix),
         "control-api listening"
@@ -141,21 +163,29 @@ async fn serve() -> Result<(), String> {
         shutdown.clone(),
     ));
 
-    let mut stop = shutdown.clone();
-    let server = axum::serve(listener, control_api::app(cfg.api, pool, starter))
-        .with_graceful_shutdown(async move {
-            let _ = stop.wait_for(|s| *s).await;
-            tracing::info!("shutdown signal received: draining open requests");
-        });
+    let routers = control_api::routers(cfg.api, pool, starter);
+    let graceful = |mut stop: watch::Receiver<bool>, api: &'static str| async move {
+        let _ = stop.wait_for(|s| *s).await;
+        tracing::info!(api, "shutdown signal received: draining open requests");
+    };
+    let public = axum::serve(listener, routers.public)
+        .with_graceful_shutdown(graceful(shutdown.clone(), "public"))
+        .into_future();
+    let ingest = axum::serve(ingest_listener, routers.ingest)
+        .with_graceful_shutdown(graceful(shutdown.clone(), "ingest"))
+        .into_future();
+    let drain_timeout = cfg.drain_timeout;
     let drain_deadline = async {
         let _ = shutdown.wait_for(|s| *s).await;
-        tokio::time::sleep(DRAIN_TIMEOUT).await;
+        tokio::time::sleep(drain_timeout).await;
     };
     tokio::select! {
-        result = server => result.map_err(|e| format!("server error: {e}"))?,
+        result = async { tokio::try_join!(public, ingest) } => {
+            result.map_err(|e| format!("server error: {e}"))?;
+        }
         () = drain_deadline => tracing::info!(
             "drain time of {} s ended: closing open requests",
-            DRAIN_TIMEOUT.as_secs()
+            drain_timeout.as_secs()
         ),
     }
     reconciler.abort();
@@ -167,15 +197,17 @@ async fn serve() -> Result<(), String> {
 /// last attempt. Returns `None` if a shutdown signal arrives first.
 async fn connect_temporal(
     temporal: &config::TemporalConfig,
+    startup: &config::StartupConfig,
     shutdown: &mut watch::Receiver<bool>,
 ) -> Result<Option<Client>, String> {
+    let attempts = startup.connect_attempts;
     let target =
         Url::parse(&temporal.address).map_err(|_| "Temporal address is not a URL".to_owned())?;
     let mut last = String::new();
-    for attempt in 1..=CONNECT_ATTEMPTS {
+    for attempt in 1..=attempts {
         let connection = ConnectionOptions::new(target.clone())
             .identity(IDENTITY.to_owned())
-            .connect_timeout(TEMPORAL_CONNECT_TIMEOUT)
+            .connect_timeout(startup.temporal_connect_timeout)
             .build();
         let client_options = ClientOptions::new(temporal.namespace.as_str()).build();
         tokio::select! {
@@ -185,10 +217,10 @@ async fn connect_temporal(
             },
             _ = shutdown.wait_for(|stop| *stop) => return Ok(None),
         }
-        eprintln!("Temporal connection attempt {attempt}/{CONNECT_ATTEMPTS} failed: {last}");
-        if attempt < CONNECT_ATTEMPTS {
+        eprintln!("Temporal connection attempt {attempt}/{attempts} failed: {last}");
+        if attempt < attempts {
             tokio::select! {
-                _ = tokio::time::sleep(CONNECT_DELAY) => {}
+                _ = tokio::time::sleep(startup.connect_delay) => {}
                 _ = shutdown.wait_for(|stop| *stop) => return Ok(None),
             }
         }

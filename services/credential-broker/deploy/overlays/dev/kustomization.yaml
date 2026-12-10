@@ -8,6 +8,9 @@ configMapGenerator:
   - name: credential-broker-config
     behavior: merge
     literals:
+      # Token API listener (T188): agent-runtime only; must differ from the proxy port in base
+      # (BROKER_LISTEN_ADDR) and match containerPort token-api in base/deployment.yaml.
+      - BROKER_TOKEN_API_LISTEN_ADDR=0.0.0.0:8081
       - BROKER_CREDENTIAL_KIND=subscription_token
       - BROKER_ALLOW_SUBSCRIPTION_TOKEN=true
       # Default: test-only mock model (tools/e2e/mock-model/deploy). Live model is opt-in: set this to https://api.anthropic.com.

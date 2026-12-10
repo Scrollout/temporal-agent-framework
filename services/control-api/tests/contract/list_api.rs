@@ -39,6 +39,16 @@ use sqlx::{Connection, PgConnection};
 use tokio::net::TcpListener;
 use tokio::sync::Mutex as AsyncMutex;
 
+/// Serves one router on 127.0.0.1 with a free port. Returns the address.
+async fn serve_router(router: axum::Router) -> std::net::SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        axum::serve(listener, router).await.expect("serve");
+    });
+    addr
+}
+
 const CREATE_DATABASE: &str = include_str!("../integration/sql/create_database.sql");
 const DROP_DATABASE: &str = include_str!("../integration/sql/drop_database.sql");
 const INSERT_RUN_FIXTURE: &str = include_str!("sql/insert_run_fixture.sql");
@@ -172,12 +182,8 @@ impl Env {
             ingest_token: "ingest-test-token".to_string(),
             cors_allowed_origins: vec![],
         };
-        let router = control_api::app(config, db.runtime_pool().await, Arc::new(NoStarter));
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let addr = listener.local_addr().expect("addr");
-        tokio::spawn(async move {
-            axum::serve(listener, router).await.expect("serve");
-        });
+        let routers = control_api::routers(config, db.runtime_pool().await, Arc::new(NoStarter));
+        let addr = serve_router(routers.public).await;
         Self {
             db,
             base: format!("http://{addr}"),
@@ -521,12 +527,8 @@ async fn list_whose_store_fails_gives_500() {
         ingest_token: "ingest-test-token".to_string(),
         cors_allowed_origins: vec![],
     };
-    let router = control_api::app(config, pool, Arc::new(NoStarter));
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    tokio::spawn(async move {
-        axum::serve(listener, router).await.expect("serve");
-    });
+    let routers = control_api::routers(config, pool, Arc::new(NoStarter));
+    let addr = serve_router(routers.public).await;
     let resp = reqwest::get(format!("http://{addr}{LIST_PATH}"))
         .await
         .expect("get request");

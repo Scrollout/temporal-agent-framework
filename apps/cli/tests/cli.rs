@@ -390,6 +390,65 @@ fn follow_retries_a_reconnect_that_gets_a_declared_500_and_prints_each_chunk_onc
     assert_eq!(stdout(&out), "one two");
 }
 
+/// T195: a control-api pod restart takes longer than 1.5 s. `follow` keeps the reconnect window
+/// of the UI (about 30 s, bounded backoff), so it outlasts the restart and prints each chunk once.
+#[test]
+fn follow_outlasts_reconnects_that_fail_for_longer_than_1_5_s_and_prints_each_chunk_once() {
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    const OUTAGE: Duration = Duration::from_millis(2_500);
+    let server = MockServer::start();
+    mock_get(&server, run_body("running"));
+    // First connection: one chunk, then the stream ends (the pod goes away).
+    let first = server.mock(|when, then| {
+        when.method(GET)
+            .path(events_path())
+            .header_missing("last-event-id");
+        then.status(200)
+            .header("content-type", "text/event-stream")
+            .body(chunk(1, "one "));
+    });
+    // Reconnects from seq 1 fail (declared 500) until the outage is over, then the run completes.
+    let outage_start: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
+    let start = Arc::clone(&outage_start);
+    let reconnect = server.mock(|when, then| {
+        when.method(GET)
+            .path(events_path())
+            .header("last-event-id", "1");
+        then.respond_with(move |_| {
+            let since = *start.lock().unwrap().get_or_insert_with(Instant::now);
+            if since.elapsed() < OUTAGE {
+                return httpmock::HttpMockResponse::builder()
+                    .status(500)
+                    .header("content-type", "application/problem+json")
+                    .body(problem(500, "The event stream failed. Try again.").to_string())
+                    .build();
+            }
+            httpmock::HttpMockResponse::builder()
+                .status(200)
+                .header("content-type", "text/event-stream")
+                .body(format!(
+                    "{}{}{}",
+                    chunk(1, "one "),
+                    chunk(2, "two"),
+                    state("completed", None)
+                ))
+                .build()
+        });
+    });
+
+    let out = cli(&server.base_url(), &["follow", RUN_ID]);
+
+    first.assert();
+    assert!(
+        reconnect.calls() >= 2,
+        "reconnects failed first, then one completed"
+    );
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    assert_eq!(stdout(&out), "one two", "each chunk once");
+}
+
 #[test]
 fn follow_gives_up_with_exit_1_if_the_stream_keeps_ending_without_a_state() {
     let server = MockServer::start();

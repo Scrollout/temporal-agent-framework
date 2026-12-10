@@ -39,6 +39,8 @@ export interface ModelOptions {
   stateDir?: string;
   /** Limits from the environment; tests inject shorter ones. Unset values use LIMITS. */
   limits?: Partial<Limits>;
+  /** Aborts the model request, e.g. on SIGTERM (main.ts). */
+  signal?: AbortSignal;
 }
 
 export function limitsOf(opts: ModelOptions): Limits {
@@ -114,6 +116,8 @@ export async function streamAnswer(opts: ModelOptions): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     let seq = 0;
     const abort = new AbortController();
+    const onStop = (): void => abort.abort();
+    opts.signal?.addEventListener("abort", onStop, { once: true });
     let stalled = false;
     const idle = idleWatch(limits.idleMs, () => {
       stalled = true;
@@ -162,6 +166,7 @@ export async function streamAnswer(opts: ModelOptions): Promise<void> {
       await sleep(wait);
     } finally {
       idle.stop();
+      opts.signal?.removeEventListener("abort", onStop);
     }
   }
 }

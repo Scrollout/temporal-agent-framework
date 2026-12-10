@@ -95,6 +95,10 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
 ## 3. Broker API (owner: credential-broker)
 
 - **Token API** (caller: agent-runtime, internal):
+  - Listener: its own port (`BROKER_TOKEN_API_LISTEN_ADDR`), never the model proxy port. The
+    network policy admits agent-runtime only on it; sandboxes never reach it. The token API has
+    no caller authentication: the port split and the policy are its access control (T188).
+    The token API port answers `404` to every other path; it never proxies.
   - `POST /internal/v1/run-tokens` body `{ runId }` → `201 { token, expiresAt }`.
   - `DELETE /internal/v1/run-tokens/{runId}` → `204` (idempotent).
   - Errors (all `application/problem+json`, body `{ title, status }`, never a token, credential,
@@ -104,6 +108,9 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
   - Run tokens: `rtk_<base64url>` (prefix `rtk_`, then `A-Za-z0-9_-`, no padding), at least 32
     characters in total; the broker mints them in this shape so telemetry can redact them.
 - **Model proxy** (caller: sandbox only, enforced by network policy):
+  - Listener: `BROKER_LISTEN_ADDR`, the only broker port that sandboxes reach. It does not serve
+    the token API: a request to `/internal/v1/run-tokens` there is a proxy request like any other
+    (a run token is needed, and it never issues or revokes a token).
   - Any path under `/` is forwarded to the upstream base URL from configuration.
   - The sandbox sends the run token as `x-api-key`. The broker checks it (exists, not expired,
     not revoked, under the request limit), removes it, and writes a `CredentialUseRecord`
@@ -151,6 +158,7 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
   - `{"type":"done"}`
   - `{"type":"error","reason":"..."}` — readable, no secrets.
 - **Exit code**: `0` after `done`; non-zero after `error`.
+- **SIGTERM** (pod deletion): the runner aborts the model request, prints `{"type":"error","reason":"runner stopped: the sandbox received SIGTERM"}`, and exits `143` at once.
 - **Sandbox bounds (pod)**: set by agent-runtime from configuration in each overlay; the runner
   does not read them.
   - `activeDeadlineSeconds` from `AGENT_RUNTIME_SANDBOX_ACTIVE_DEADLINE_SECONDS` (T181). At least

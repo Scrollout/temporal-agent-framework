@@ -1,6 +1,7 @@
 //! credential-broker library.
 //!
 //! Token API (T030), model proxy (T031) and startup configuration (T032, `config`) are in place.
+//! The token API and the model proxy have separate listeners (T188, [`BrokerApps`]).
 //! Contract: `api/v1/README.md`.
 //!
 //! Queries live in `queries/**/*.sql` and are checked at compile time (`sqlx::query_file!`).
@@ -40,11 +41,18 @@ pub struct BrokerConfig {
     pub request_limit: u32,
 }
 
-/// Builds the broker router: token API (`/internal/v1/run-tokens`) and model proxy (fallback).
-/// `pool` connects as `credential_broker_runtime`.
-///
-/// Every other method and path is the model proxy (fallback).
-pub fn app(config: BrokerConfig, pool: sqlx::PgPool) -> Router {
+/// The two broker routers. Each runs on its own listener (T188, constitution I and IV):
+/// sandboxes reach only the model proxy port; the token API port admits agent-runtime only
+/// (network policy `credential-broker`).
+pub struct BrokerApps {
+    /// Token API (`/internal/v1/run-tokens`). Every other path is `404`; it never proxies.
+    pub token_api: Router,
+    /// Model proxy: every method and path. It never serves the token API.
+    pub proxy: Router,
+}
+
+/// Builds the broker routers. `pool` connects as `credential_broker_runtime`.
+pub fn app(config: BrokerConfig, pool: sqlx::PgPool) -> BrokerApps {
     app_with_meter(config, pool, telemetry::meter(METER_NAME))
 }
 
@@ -57,7 +65,7 @@ pub fn app_with_meter(
     config: BrokerConfig,
     pool: sqlx::PgPool,
     meter: telemetry::RedactingMeter,
-) -> Router {
+) -> BrokerApps {
     let proxy = Router::new()
         .fallback(proxy::handle)
         .with_state(proxy::ProxyState::new(config.clone(), pool.clone(), &meter));
@@ -66,9 +74,9 @@ pub fn app_with_meter(
         token_ttl: config.token_ttl,
         request_limit: config.request_limit,
     };
-    Router::new()
+    let token_api = Router::new()
         .route("/internal/v1/run-tokens", post(tokens::issue))
         .route("/internal/v1/run-tokens/{run_id}", delete(tokens::revoke))
-        .with_state(state)
-        .fallback_service(proxy)
+        .with_state(state);
+    BrokerApps { token_api, proxy }
 }

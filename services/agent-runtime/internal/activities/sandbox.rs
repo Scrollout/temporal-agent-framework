@@ -71,7 +71,8 @@ use super::{
 use crate::sandbox::pod::{PodRequest, SandboxConfig, build_pod, pod_name};
 use crate::workflows::run::RunOutcome;
 
-/// Required: base URL of the control-api ingest API, e.g. `http://control-api:8080`.
+/// Required: base URL of the control-api ingest API, e.g. `http://control-api:8081`
+/// (its own port, apart from the public API; T190).
 pub const ENV_INGEST_URL: &str = "AGENT_RUNTIME_INGEST_URL";
 /// Required: path of the mounted file that holds the ingest credential. The value is never in an
 /// environment variable.
@@ -101,7 +102,7 @@ const MAX_RUN_ID_LEN: usize = 200;
 /// `Debug` hides the ingest credential.
 #[derive(Clone)]
 pub struct ExecuteConfig {
-    /// Base URL of the control-api ingest API, e.g. `http://control-api:8080`.
+    /// Base URL of the control-api ingest API, e.g. `http://control-api:8081`.
     pub ingest_url: String,
     /// Service credential of the ingest API (`Authorization: Bearer <value>`).
     pub ingest_token: String,

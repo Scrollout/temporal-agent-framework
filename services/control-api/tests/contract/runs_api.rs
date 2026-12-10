@@ -5,7 +5,7 @@
 //! data-model.md ("Run", "OutputChunk", row-level security), spec.md FR-002, FR-003, FR-007,
 //! FR-007b, research.md R5 (SSE, live fan-out).
 //!
-//! Test-first (T044): `control_api::app` is `todo!()` until T050–T053. These tests fail until
+//! Test-first (T044): the app was `todo!()` until T050–T053. These tests fail until
 //! then.
 //!
 //! Setup per test: a throwaway database (env `CONTROL_API_TEST_DATABASE_URL`, superuser URL),
@@ -39,6 +39,16 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgRow};
 use sqlx::{Connection, PgConnection, Row};
 use tokio::net::TcpListener;
 use tokio::sync::Mutex as AsyncMutex;
+
+/// Serves one router on 127.0.0.1 with a free port. Returns the address.
+async fn serve_router(router: axum::Router) -> std::net::SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        axum::serve(listener, router).await.expect("serve");
+    });
+    addr
+}
 
 const CREATE_DATABASE: &str = include_str!("../integration/sql/create_database.sql");
 const DROP_DATABASE: &str = include_str!("../integration/sql/drop_database.sql");
@@ -176,6 +186,8 @@ impl WorkflowStarter for FakeStarter {
 struct Env {
     db: TestDb,
     base: String,
+    /// The ingest API has its own port (T190).
+    ingest_base: String,
     client: reqwest::Client,
     starter: Arc<FakeStarter>,
 }
@@ -200,16 +212,18 @@ impl Env {
             ingest_token: INGEST_TOKEN.to_string(),
             cors_allowed_origins: vec![],
         };
-        let router =
-            control_api::app_with_meter(config, db.runtime_pool().await, starter.clone(), meter);
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let addr = listener.local_addr().expect("addr");
-        tokio::spawn(async move {
-            axum::serve(listener, router).await.expect("serve");
-        });
+        let routers = control_api::routers_with_meter(
+            config,
+            db.runtime_pool().await,
+            starter.clone(),
+            meter,
+        );
+        let addr = serve_router(routers.public).await;
+        let ingest_addr = serve_router(routers.ingest).await;
         Self {
             db,
             base: format!("http://{addr}"),
+            ingest_base: format!("http://{ingest_addr}"),
             client: reqwest::Client::new(),
             starter,
         }
@@ -295,7 +309,7 @@ impl Env {
     async fn ingest(&self, id: &str, what: &str, body: serde_json::Value) {
         let resp = self
             .client
-            .post(format!("{}/internal/v1/runs/{id}/{what}", self.base))
+            .post(format!("{}/internal/v1/runs/{id}/{what}", self.ingest_base))
             .bearer_auth(INGEST_TOKEN)
             .header("X-Owner-Id", OWNER)
             .json(&body)
@@ -860,12 +874,8 @@ async fn serve_with_failing_store() -> (String, Arc<FakeStarter>) {
         ingest_token: INGEST_TOKEN.to_string(),
         cors_allowed_origins: vec![],
     };
-    let router = control_api::app(config, pool, starter.clone());
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    tokio::spawn(async move {
-        axum::serve(listener, router).await.expect("serve");
-    });
+    let routers = control_api::routers(config, pool, starter.clone());
+    let addr = serve_router(routers.public).await;
     (format!("http://{addr}"), starter)
 }
 

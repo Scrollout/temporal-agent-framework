@@ -20,7 +20,7 @@ use std::time::Duration;
 use base64::Engine;
 use control_api::reconcile::{self, ReconcileReport};
 use control_api::store::{FinalState, RunState, RunStore, StartOutcome};
-use control_api::temporal::TemporalStarter;
+use control_api::temporal::{TemporalStarter, TemporalTimeouts};
 use control_api::{
     DescribeFuture, RunWorkflowInput, StartFuture, Started, StopFuture, Stopped, WorkflowStarter,
     WorkflowStatus,
@@ -39,6 +39,12 @@ use temporalio_sdk::testing::{
 const ENV_VAR: &str = "CONTROL_API_TEST_TEMPORAL";
 const PREFIX: &str = "agent-runtime-test";
 const RUN_ID: &str = "0193a5b2-7c00-7000-8000-000000000001";
+/// Bounds of the Temporal calls; in production they come from configuration (T193).
+const TIMEOUTS: TemporalTimeouts = TemporalTimeouts {
+    start: Duration::from_secs(10),
+    stop: Duration::from_secs(10),
+    describe: Duration::from_secs(10),
+};
 
 fn server_executable() -> EphemeralExe {
     let value = std::env::var(ENV_VAR).unwrap_or_else(|_| {
@@ -92,7 +98,7 @@ async fn start_temporal() -> WorkflowEnvironment<LocalServer> {
 async fn starts_run_workflow_per_contract_and_a_second_start_is_a_success() {
     let env = start_temporal().await;
     let client = env.client().clone();
-    let starter = TemporalStarter::new(client.clone(), PREFIX);
+    let starter = TemporalStarter::new(client.clone(), PREFIX, TIMEOUTS);
     let input = RunWorkflowInput {
         run_id: RUN_ID.to_owned(),
         owner_id: "owner-a".to_owned(),
@@ -164,7 +170,7 @@ async fn signals(client: &temporalio_client::Client, workflow_id: &str) -> Vec<s
 async fn stop_signals_a_running_workflow_and_reports_a_missing_or_closed_one() {
     let env = start_temporal().await;
     let client = env.client().clone();
-    let starter = TemporalStarter::new(client.clone(), PREFIX);
+    let starter = TemporalStarter::new(client.clone(), PREFIX, TIMEOUTS);
     let run_id = "0193a5b2-7c00-7000-8000-000000000002";
     let input = RunWorkflowInput {
         run_id: run_id.to_owned(),
@@ -312,7 +318,7 @@ async fn workflow_exists(client: &temporalio_client::Client, run_id: &str) -> bo
 async fn reconciler_starts_the_workflow_of_a_run_that_has_none() {
     let env = start_temporal().await;
     let client = env.client().clone();
-    let starter = TemporalStarter::new(client.clone(), PREFIX);
+    let starter = TemporalStarter::new(client.clone(), PREFIX, TIMEOUTS);
     let db = TestDb::new().await;
 
     // A run whose workflow never started (control-api stopped in between).
@@ -399,7 +405,7 @@ async fn stored(db: &TestDb, id: &str) -> control_api::store::StoredRun {
 async fn reconciler_ends_a_running_run_whose_workflow_is_closed() {
     let env = start_temporal().await;
     let client = env.client().clone();
-    let starter = TemporalStarter::new(client.clone(), PREFIX);
+    let starter = TemporalStarter::new(client.clone(), PREFIX, TIMEOUTS);
     let db = TestDb::new().await;
 
     let closed = db.start("closed prompt").await;

@@ -431,10 +431,13 @@ async fn local_probe_finds_no_credential() {
         token_ttl: Duration::from_secs(3600),
         request_limit: 100,
     };
-    let broker = serve(credential_broker::app(config, db.runtime_pool().await)).await;
+    let apps = credential_broker::app(config, db.runtime_pool().await);
+    // The runner gets only the proxy listener, as in the cluster (T188).
+    let broker = serve(apps.proxy).await;
+    let token_api = serve(apps.token_api).await;
     let client = reqwest::Client::new();
     let run_id = uuid::Uuid::now_v7().to_string();
-    let token = issue_token(&client, &broker, &run_id).await;
+    let token = issue_token(&client, &token_api, &run_id).await;
     let needles = needles(&canary, &token);
 
     let scratch = std::env::temp_dir().join(format!("credential-probe-{}", uuid::Uuid::now_v7()));

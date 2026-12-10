@@ -8,9 +8,10 @@
 #     the allowed network. No host rule and no public DNS name: no public ingress.
 #   - Pod level: policy `edge-ingress` (base) lets only Traefik reach control-api and ui on 8080.
 #     A NetworkPolicy cannot filter by client address here: the pod sees Traefik, not the client.
-#   - Open point: Service `traefik` has externalTrafficPolicy Cluster. If ServiceLB or kube-proxy
-#     rewrites the client address, ipAllowList sees a node or pod address. After the first deploy
-#     check from a LAN host (200) and from a host outside the LAN range (403).
+#   - Client address: Service `traefik` has externalTrafficPolicy Local
+#     (cluster/traefik-config.yaml), so ipAllowList sees the client address, not a node address.
+#   - Open point: this is not yet checked on prod. After the first deploy check from a LAN host
+#     (200) and from a host outside the LAN range (403).
 #   - No TLS: internal network only, tracer bullet. Add TLS with the sign-in feature.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware

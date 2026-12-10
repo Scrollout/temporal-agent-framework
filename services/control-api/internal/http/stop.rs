@@ -10,7 +10,9 @@
 //!    `running`, and the client can try again.
 //! 4. Store `stopped`. From then on the ingest API accepts no chunk for the run (FR-005). The
 //!    later `stopped` report of the workflow changes nothing. If the run ended in between, it
-//!    keeps that state: final states never change.
+//!    keeps that state: final states never change. If storing fails after the signal reached
+//!    the workflow: `500` that says the stop was sent (T194). The workflow ends the run
+//!    `stopped` and reports it; the state shows then.
 //!
 //! A workflow that no longer runs (never started, or closed) gets no signal; the run still
 //! ends `stopped`, so it does not stay `running`.
@@ -30,6 +32,8 @@ use crate::store::{FinalOutcome, FinalState, StoredRun};
 const NOT_FOUND_DETAIL: &str = "The run does not exist. Check the run id.";
 const STOP_FAILED_DETAIL: &str =
     "The run could not be stopped because of an internal error. Try again.";
+/// The signal reached the workflow, but storing `stopped` failed (T194).
+const STOP_SENT_DETAIL: &str = "The stop was sent. The state may not show yet.";
 
 /// `POST /v1/runs/{id}/stop`. The run span comes from the router layer.
 pub(crate) async fn stop(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
@@ -43,13 +47,14 @@ pub(crate) async fn stop(State(state): State<Arc<AppState>>, Path(id): Path<Stri
         return ok(run);
     }
 
-    match state.starter.stop_run(run.id.clone()).await {
-        Ok(Stopped::Signaled) => {}
+    let signaled = match state.starter.stop_run(run.id.clone()).await {
+        Ok(Stopped::Signaled) => true,
         Ok(Stopped::NotRunning) => {
             tracing::warn!(run_id = %run.id, "the run has no running workflow; it ends stopped");
+            false
         }
         Err(e) => return stop_failed(&run.id, "signaling stop to RunWorkflow failed", &e),
-    }
+    };
 
     match state
         .store
@@ -62,6 +67,11 @@ pub(crate) async fn stop(State(state): State<Arc<AppState>>, Path(id): Path<Stri
         }
         Ok(FinalOutcome::Unchanged(run)) => ok(run),
         Ok(FinalOutcome::NotFound) => problem(StatusCode::NOT_FOUND, NOT_FOUND_DETAIL),
+        Err(e) if signaled => {
+            tracing::error!(run_id = %run.id, error = %e, "storing the stopped state failed after the stop signal");
+            problem(StatusCode::INTERNAL_SERVER_ERROR, STOP_SENT_DETAIL)
+        }
+        // No workflow got a signal: the run stays `running`, and a new try can end it.
         Err(e) => stop_failed(&run.id, "storing the stopped state failed", &e),
     }
 }

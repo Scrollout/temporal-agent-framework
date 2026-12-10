@@ -4,8 +4,8 @@
 
 | Contract | Callers | Network | Files |
 | --- | --- | --- | --- |
-| Public API | UI, CLI | Edge (Traefik in prod, NodePort in test) | [`main.tsp`](main.tsp) (source) → [`openapi.yaml`](openapi.yaml) (generated) |
-| Internal ingest API | agent-runtime | Internal network only | [`internal.md`](internal.md) |
+| Public API | UI, CLI | Edge (Traefik in prod, NodePort in test), port 8080 | [`main.tsp`](main.tsp) (source) → [`openapi.yaml`](openapi.yaml) (generated) |
+| Internal ingest API | agent-runtime | Internal network only, own port 8081, no edge (T190) | [`internal.md`](internal.md) |
 
 ## Public API
 

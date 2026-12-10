@@ -1,6 +1,8 @@
 # Directory Update Log
 
 ## 2026-12-10
+* **Update**: Recorded the separate internal ports (tasks T188, T190) in [7](architecture/07-deployment-view.md): control-api serves `/internal/v1` and credential-broker its token API on TCP 8081, reachable only from agent-runtime; sandbox pods reach only the broker model proxy on 8080.
+* **Update**: Recorded the test credential deviation (task T191, option b): test uses the mock model and a random credential, not an Anthropic API key; the real provider path first runs in prod. Fixed the test credential row in [7](architecture/07-deployment-view.md) and added the debt "Real provider path first runs in prod" to [11](architecture/11-risks-and-technical-debt.md). Source: plan.md Complexity Tracking.
 * **Update**: Recorded the prod path for the tested build (task T179) in [7](architecture/07-deployment-view.md) and [11](architecture/11-risks-and-technical-debt.md): `tools/promote.sh prod` copies the test digests only after a passed `evals-gate-test` job (tested offline by `task promote`); `prod/argocd-services.yaml` holds the service Applications; nothing applied to prod.
 * **Update**: Recorded the owner decision to keep the run limit per owner until sign-in (task T184) as a debt in [11](architecture/11-risks-and-technical-debt.md), against FR-007b (per environment).
 * **Update**: The budget gate on test is active (task T168): runner `k3s-ci-evals` registered; first run passed. Updated [10](architecture/10-quality-requirements.md) and removed the "gate not active" debt from [11](architecture/11-risks-and-technical-debt.md).

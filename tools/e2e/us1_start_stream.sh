@@ -26,6 +26,7 @@
 #   E2E_RUN_TIMEOUT_S  seconds to wait for a final state (default: 60)
 #   E2E_SANDBOX_NS     namespace of the sandbox pods (default: agents-sandbox)
 #   E2E_PLATFORM_NS    namespace of Temporal and the collector (default: platform)
+#   E2E_EDGE_HOST      host of the NodePort edges, e.g. 192.168.1.50 (default: first node InternalIP)
 set -euo pipefail
 
 ctx="${E2E_KUBE_CONTEXT:-}"
@@ -34,7 +35,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --context) ctx="${2:?--context needs a value}"; shift 2 ;;
     --namespace) ns="${2:?--namespace needs a value}"; shift 2 ;;
-    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -376,6 +377,38 @@ for svc in control-api ui; do
   type="$("${kn[@]}" get svc "$svc" -o jsonpath='{.spec.type}')"
   check "service $svc is ClusterIP (no NodePort or LoadBalancer)" test "$type" = ClusterIP
 done
+# The ingest API (/internal/v1) has its own port with no edge (T190, FR-017). The public port
+# answers 404 for it, not 401: the route does not exist there, so no edge of that port reaches it.
+# A probe without a credential is enough; it can never write data.
+ingest_probe() { # ingest_probe <base-url> -> prints the HTTP status of an ingest call
+  curl -s -o /dev/null -w '%{http_code}' --max-time 10 -X POST \
+    -H 'content-type: application/json' --data '{"state":"completed"}' \
+    "$1/internal/v1/runs/00000000-0000-0000-0000-000000000000/state" || true
+}
+check "the public port of control-api does not serve /internal/v1 (404)" \
+  test "$(ingest_probe "$api")" = 404
+# Every NodePort or LoadBalancer Service of control-api (e.g. control-api-edge in test) is an edge.
+# It must target the public port only, and /internal/v1 through it must answer 404.
+edges="$("${kn[@]}" get svc -o json | jq -c '[.items[]
+  | select(.spec.selector["app.kubernetes.io/name"] == "control-api")
+  | select(.spec.type == "NodePort" or .spec.type == "LoadBalancer")
+  | {name: .metadata.name, ports: [.spec.ports[] | {target: (.targetPort | tostring), node: .nodePort}]}]')"
+if [ "$(jq 'length' <<<"$edges")" = 0 ]; then
+  echo "SKIP  control-api edge Service check: none in namespace $ns (dev uses port-forward)."
+else
+  edge_host="${E2E_EDGE_HOST:-}"
+  [ -n "$edge_host" ] || edge_host="$("${kc[@]}" get nodes \
+    -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')"
+  while read -r edge; do
+    name="$(jq -r .name <<<"$edge")"
+    check "edge $name targets only the public port of control-api (8080 or http)" \
+      test "$(jq '[.ports[].target | select(. != "8080" and . != "http")] | length' <<<"$edge")" = 0
+    for node_port in $(jq -r '.ports[].node // empty' <<<"$edge"); do
+      check "/internal/v1 through edge $name ($edge_host:$node_port) answers 404" \
+        test "$(ingest_probe "http://$edge_host:$node_port")" = 404
+    done
+  done < <(jq -c '.[]' <<<"$edges")
+fi
 # Count Ingress and IngressRoute objects that point at control-api or ui. Each kind is queried
 # alone. A missing CRD counts as zero routes for that kind. Any other kubectl error fails the check.
 count_routes() { # count_routes <kind> -> prints the count; returns 1 on an unexpected error

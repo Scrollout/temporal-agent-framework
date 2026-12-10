@@ -32,9 +32,9 @@ pub(crate) struct AppState {
     pub metrics: metrics::Metrics,
 }
 
-/// All routes of the service.
-pub(crate) fn router(state: Arc<AppState>) -> axum::Router {
-    let public = axum::Router::new()
+/// Routes of the public API (`/v1`). Only this router has an edge (T190).
+pub(crate) fn public_router(state: Arc<AppState>) -> axum::Router {
+    axum::Router::new()
         .route("/v1/runs", post(runs::start).get(runs_list::list))
         .route("/v1/runs/{id}", get(runs_read::get))
         .route("/v1/runs/{id}/output", get(runs_read::output))
@@ -43,10 +43,15 @@ pub(crate) fn router(state: Arc<AppState>) -> axum::Router {
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             cors::layer,
-        ));
-    // The ingest routes get no CORS layer: only agent-runtime calls them, never a browser.
+        ))
+        .layer(axum::middleware::from_fn(run_span_layer))
+        .with_state(state)
+}
+
+/// Routes of the ingest API (`/internal/v1`), served on their own port (T190). No CORS layer:
+/// only agent-runtime calls them, never a browser.
+pub(crate) fn ingest_router(state: Arc<AppState>) -> axum::Router {
     axum::Router::new()
-        .merge(public)
         .route("/internal/v1/runs/{id}/chunks", post(ingest::chunks))
         .route("/internal/v1/runs/{id}/state", post(ingest::state))
         .layer(axum::middleware::from_fn(run_span_layer))

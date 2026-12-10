@@ -19,6 +19,8 @@
 //! - a workflow that no longer runs: the run still ends `stopped`;
 //! - the signal fails: the run stays `running`, the response is a `500` Problem, so the client
 //!   can try again;
+//! - the signal reaches the workflow, but storing `stopped` fails: a `500` Problem whose detail
+//!   says the stop was sent (T194), not "try again";
 //! - unknown run, run of another owner, id that is not a UUID: `404`, no signal.
 //!
 //! SQL rule (constitution VIII): all SQL lives in `tests/**/sql/*.sql`. `run_sql` is the single
@@ -36,11 +38,22 @@ use sqlx::{Connection, PgConnection, Row};
 use tokio::net::TcpListener;
 use tokio::sync::Mutex as AsyncMutex;
 
+/// Serves one router on 127.0.0.1 with a free port. Returns the address.
+async fn serve_router(router: axum::Router) -> std::net::SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        axum::serve(listener, router).await.expect("serve");
+    });
+    addr
+}
+
 const CREATE_DATABASE: &str = include_str!("../integration/sql/create_database.sql");
 const DROP_DATABASE: &str = include_str!("../integration/sql/drop_database.sql");
 const INSERT_CHUNK: &str = include_str!("../integration/sql/insert_chunk.sql");
 const INSERT_RUN_FIXTURE: &str = include_str!("sql/insert_run_fixture.sql");
 const RUN_ROW: &str = include_str!("sql/run_row.sql");
+const BLOCK_STOPPED_STATE: &str = include_str!("sql/block_stopped_state.sql");
 
 /// The published public contract, emitted from `api/v1/main.tsp`.
 const OPENAPI: &str = include_str!("../../api/v1/openapi.yaml");
@@ -144,19 +157,24 @@ enum StopAnswer {
     Signaled,
     NotRunning,
     Fail,
+    /// The signal reaches the workflow; then the store rejects the state `stopped` (T194).
+    SignaledThenStoreFails,
 }
 
 /// Records each stop signal. Starts are not part of these tests.
 struct FakeStarter {
     stops: Mutex<Vec<String>>,
     answer: StopAnswer,
+    /// Admin login of the test database: [`StopAnswer::SignaledThenStoreFails`] breaks the store.
+    admin: PgConnectOptions,
 }
 
 impl FakeStarter {
-    fn new(answer: StopAnswer) -> Self {
+    fn new(answer: StopAnswer, admin: PgConnectOptions) -> Self {
         Self {
             stops: Mutex::new(Vec::new()),
             answer,
+            admin,
         }
     }
 }
@@ -168,12 +186,25 @@ impl WorkflowStarter for FakeStarter {
 
     fn stop_run(&self, run_id: String) -> StopFuture<'_> {
         self.stops.lock().expect("lock").push(run_id);
-        let result = match self.answer {
-            StopAnswer::Signaled => Ok(Stopped::Signaled),
-            StopAnswer::NotRunning => Ok(Stopped::NotRunning),
-            StopAnswer::Fail => Err("temporal frontend unavailable".to_owned()),
-        };
-        Box::pin(async move { result })
+        let answer = self.answer;
+        let admin = self.admin.clone();
+        Box::pin(async move {
+            match answer {
+                StopAnswer::Signaled => Ok(Stopped::Signaled),
+                StopAnswer::NotRunning => Ok(Stopped::NotRunning),
+                StopAnswer::Fail => Err("temporal frontend unavailable".to_owned()),
+                StopAnswer::SignaledThenStoreFails => {
+                    let mut conn = PgConnection::connect_with(&admin)
+                        .await
+                        .expect("cannot connect as admin");
+                    run_sql(&mut conn, BLOCK_STOPPED_STATE, &[])
+                        .await
+                        .expect("block the stopped state");
+                    conn.close().await.expect("close failed");
+                    Ok(Stopped::Signaled)
+                }
+            }
+        })
     }
     fn describe_run(&self, run_id: String) -> control_api::DescribeFuture<'_> {
         panic!("the stop tests describe no workflow: {run_id}");
@@ -183,6 +214,8 @@ impl WorkflowStarter for FakeStarter {
 struct Env {
     db: TestDb,
     base: String,
+    /// The ingest API has its own port (T190).
+    ingest_base: String,
     client: reqwest::Client,
     starter: Arc<FakeStarter>,
 }
@@ -194,7 +227,7 @@ impl Env {
 
     async fn start_with(answer: StopAnswer) -> Self {
         let db = TestDb::create().await;
-        let starter = Arc::new(FakeStarter::new(answer));
+        let starter = Arc::new(FakeStarter::new(answer, db.options.clone()));
         let config = ControlApiConfig {
             owner_id: OWNER.to_string(),
             max_prompt_chars: 100,
@@ -203,15 +236,13 @@ impl Env {
             ingest_token: INGEST_TOKEN.to_string(),
             cors_allowed_origins: vec![],
         };
-        let router = control_api::app(config, db.runtime_pool().await, starter.clone());
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let addr = listener.local_addr().expect("addr");
-        tokio::spawn(async move {
-            axum::serve(listener, router).await.expect("serve");
-        });
+        let routers = control_api::routers(config, db.runtime_pool().await, starter.clone());
+        let addr = serve_router(routers.public).await;
+        let ingest_addr = serve_router(routers.ingest).await;
         Self {
             db,
             base: format!("http://{addr}"),
+            ingest_base: format!("http://{ingest_addr}"),
             client: reqwest::Client::new(),
             starter,
         }
@@ -287,7 +318,7 @@ impl Env {
     /// Ingest API call (internal.md). Returns the status.
     async fn ingest_chunk(&self, id: &str, seq: i64, text: &str) -> u16 {
         self.client
-            .post(format!("{}/internal/v1/runs/{id}/chunks", self.base))
+            .post(format!("{}/internal/v1/runs/{id}/chunks", self.ingest_base))
             .bearer_auth(INGEST_TOKEN)
             .header("X-Owner-Id", OWNER)
             .json(&serde_json::json!({"items": [{"seq": seq, "text": text}]}))
@@ -410,6 +441,33 @@ async fn stop_whose_signal_fails_keeps_the_run_running() {
     // The client can try again.
     assert_problem_body(env.stop(&id).await, 500).await;
     assert_eq!(env.stops().len(), 2);
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn stop_sent_whose_state_store_fails_says_the_stop_was_sent() {
+    let env = Env::start_with(StopAnswer::SignaledThenStoreFails).await;
+    let id = env.fixture_run(OWNER, "running", "", &["a"]).await;
+
+    let resp = env.stop(&id).await;
+    let json = assert_response_matches_spec(resp, 500).await;
+    assert_eq!(json["status"], 500, "problem status field");
+    let detail = json["detail"].as_str().unwrap_or_default();
+    assert_eq!(
+        detail, "The stop was sent. The state may not show yet.",
+        "the workflow got the signal: the run ends stopped, so no \"try again\""
+    );
+    assert_eq!(env.stops(), vec![id.clone()], "one signal");
+    assert_eq!(env.stored_state(&id).await, "running", "the store failed");
+
+    // The contract states both 500 cases of the stop.
+    let description = spec()["paths"][STOP_PATH]["post"]["description"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    for case in ["stays running", "stop was sent"] {
+        assert!(description.contains(case), "{case}: {description}");
+    }
     env.finish().await;
 }
 

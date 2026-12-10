@@ -11,7 +11,11 @@ resources:
 configMapGenerator:
   - name: control-api-config
     literals:
+      # Public API (/v1): port 8080, the only port with an edge. Ingest API (/internal/v1): its own
+      # port 8081, no edge; only agent-runtime reaches it (NetworkPolicy control-api, T190).
+      # Both ports match the containerPorts in deployment.yaml.
       - CONTROL_API_LISTEN_ADDR=0.0.0.0:8080
+      - CONTROL_API_INGEST_LISTEN_ADDR=0.0.0.0:8081
       - CONTROL_API_INGEST_TOKEN_FILE=/var/run/ingest/token
       # Each open event stream holds one connection (LISTEN): the pool also bounds open streams.
       - CONTROL_API_DB_POOL_SIZE=20   # INITIAL
@@ -21,7 +25,7 @@ configMapGenerator:
       # Most runs in one page of GET /v1/runs; also the page size if the client sends no limit.
       - CONTROL_API_MAX_PAGE_SIZE=100   # INITIAL
       # Run reconciler (T121): starts the workflow of a running run that has none. The minimum age
-      # must exceed the 10 s workflow start timeout.
+      # must exceed CONTROL_API_START_TIMEOUT_SECS (set per overlay).
       - CONTROL_API_RECONCILE_INTERVAL_SECS=60   # INITIAL
       - CONTROL_API_RECONCILE_MIN_AGE_SECS=60   # INITIAL
       - TELEMETRY_SERVICE_NAME=control-api

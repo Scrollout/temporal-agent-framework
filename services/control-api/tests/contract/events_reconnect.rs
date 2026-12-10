@@ -42,6 +42,16 @@ use sqlx::{Connection, PgConnection, Row};
 use tokio::net::TcpListener;
 use tokio::sync::Mutex as AsyncMutex;
 
+/// Serves one router on 127.0.0.1 with a free port. Returns the address.
+async fn serve_router(router: axum::Router) -> std::net::SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        axum::serve(listener, router).await.expect("serve");
+    });
+    addr
+}
+
 const CREATE_DATABASE: &str = include_str!("../integration/sql/create_database.sql");
 const DROP_DATABASE: &str = include_str!("../integration/sql/drop_database.sql");
 const INSERT_CHUNK: &str = include_str!("../integration/sql/insert_chunk.sql");
@@ -167,6 +177,8 @@ impl WorkflowStarter for AcceptingStarter {
 struct Env {
     db: TestDb,
     base: String,
+    /// The ingest API has its own port (T190).
+    ingest_base: String,
     client: reqwest::Client,
 }
 
@@ -185,19 +197,17 @@ impl Env {
             ingest_token: INGEST_TOKEN.to_string(),
             cors_allowed_origins: vec![],
         };
-        let router = control_api::app(
+        let routers = control_api::routers(
             config,
             db.runtime_pool(pool_size).await,
             Arc::new(AcceptingStarter),
         );
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let addr = listener.local_addr().expect("addr");
-        tokio::spawn(async move {
-            axum::serve(listener, router).await.expect("serve");
-        });
+        let addr = serve_router(routers.public).await;
+        let ingest_addr = serve_router(routers.ingest).await;
         Self {
             db,
             base: format!("http://{addr}"),
+            ingest_base: format!("http://{ingest_addr}"),
             client: reqwest::Client::new(),
         }
     }
@@ -252,7 +262,7 @@ impl Env {
     async fn ingest(&self, id: &str, what: &str, body: serde_json::Value, expected: u16) {
         let resp = self
             .client
-            .post(format!("{}/internal/v1/runs/{id}/{what}", self.base))
+            .post(format!("{}/internal/v1/runs/{id}/{what}", self.ingest_base))
             .bearer_auth(INGEST_TOKEN)
             .header("X-Owner-Id", OWNER)
             .json(&body)

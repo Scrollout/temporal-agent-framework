@@ -5,6 +5,19 @@ import { emit } from "./emit.ts";
 import { RunnerError, streamAnswer } from "./model.ts";
 import { runProbe } from "./probe.ts";
 
+/** Exit code after SIGTERM: 128 + 15, as a shell reports a process ended by SIGTERM. */
+const SIGTERM_EXIT = 143;
+const SIGTERM_REASON = "runner stopped: the sandbox received SIGTERM";
+
+// agent-runtime deletes the sandbox pod on stop (pod.rs, 10 s grace). Node runs as PID 1 in the
+// image and PID 1 ignores SIGTERM without a handler: abort the model request and exit at once.
+const stop = new AbortController();
+process.once("SIGTERM", () => {
+  stop.abort();
+  emit({ type: "error", reason: SIGTERM_REASON });
+  process.exit(SIGTERM_EXIT);
+});
+
 async function run(): Promise<void> {
   const parsed = parseConfig(process.env);
   if (!parsed.ok) throw new RunnerError(parsed.reason);
@@ -17,6 +30,7 @@ async function run(): Promise<void> {
     prompt: config.prompt,
     stateDir: config.stateDir,
     limits: config.limits,
+    signal: stop.signal,
   };
   if (config.backend === "agent_sdk") await streamAnswerSdk(model);
   else await streamAnswer(model);

@@ -75,3 +75,7 @@ path = "tests/contract/list_api.rs"
 [[test]]
 name = "events_reconnect"
 path = "tests/contract/events_reconnect.rs"
+
+[[test]]
+name = "ingest_port"
+path = "tests/contract/ingest_port.rs"

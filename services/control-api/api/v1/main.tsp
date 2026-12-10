@@ -138,13 +138,20 @@ interface Runs {
     @body problem: Problem;
   };
 
+  /**
+   * Stop a running run. A final run does not change: the answer is the run as it is (idempotent).
+   *
+   * Two `500` cases:
+   * - The stop did not reach the run's workflow. The run stays running. Try again.
+   * - The stop was sent, but the new state was not stored. The run ends `stopped`; the state may not show yet. Read the run again later.
+   */
   // FR-004, FR-005: idempotent
   @summary("Stop a run")
   @post @route("/{id}/stop") stop(@path id: string): Run | {
     @statusCode _: 404;
     @body problem: Problem;
   } | {
-    @statusCode _: 500; // the run could not be stopped; it stays running; try again
+    @statusCode _: 500; // the stop did not reach the workflow (try again), or the stop was sent and the state is not stored yet
     @body problem: Problem;
   };
 }
