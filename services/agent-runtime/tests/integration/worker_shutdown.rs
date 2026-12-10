@@ -30,8 +30,17 @@
 //! - The ingest fake saw each `seq` from 1 to 25 exactly once, in order.
 //! - The run ends `completed`, and the pod is deleted.
 //!
+//! Second test (T158): [`WORKER_SHUTDOWNS`] worker shutdowns in one run. A worker shutdown is a
+//! worker loss; it does not use the budget of `EXECUTE_MAX_ATTEMPTS` sandbox errors. Workers 1 to
+//! 3 shut down one after the other while the run streams; worker 4 ends the run. The run ends
+//! `completed`, with one pod create and each `seq` forwarded once, in order.
+//!
+//! Third test (T158): with the real activity, retryable sandbox errors (control-api answers `503`
+//! to chunks) still end the run `failed` after `EXECUTE_MAX_ATTEMPTS` attempts, although the
+//! server allows more for worker loss. The count travels in the heartbeat details.
+//!
 //! Setup: `AGENT_RUNTIME_TEST_TEMPORAL` (path of the Temporal CLI, or `download`), as in
-//! `run_workflow.rs`. Duration: a few seconds.
+//! `run_workflow.rs`. Duration: a few seconds per test.
 
 #[path = "../support/worker_fakes.rs"]
 #[allow(dead_code)]
@@ -46,7 +55,10 @@ use std::{
 use agent_runtime::{
     sandbox::pod::pod_name,
     worker,
-    workflows::run::{EXECUTE_HEARTBEAT_TIMEOUT, RunInput, RunOutcome, RunState, RunWorkflow},
+    workflows::run::{
+        EXECUTE_HEARTBEAT_TIMEOUT, EXECUTE_MAX_ATTEMPTS, RunInput, RunOutcome, RunState,
+        RunWorkflow,
+    },
 };
 use temporalio_client::{
     Client, ClientOptions, ConnectionOptions, Url, WorkflowGetResultOptions, WorkflowStartOptions,
@@ -89,6 +101,11 @@ struct StoppingWorker {
 
 impl StoppingWorker {
     fn start(server: Url, task_queue: String, fake_addr: SocketAddr) -> Self {
+        Self::start_as(STOPPING_WORKER_IDENTITY, server, task_queue, fake_addr)
+    }
+
+    fn start_as(identity: &str, server: Url, task_queue: String, fake_addr: SocketAddr) -> Self {
+        let identity = identity.to_owned();
         let (signal, signalled) = tokio::sync::oneshot::channel::<()>();
         let thread = std::thread::spawn(move || {
             let rt = tokio::runtime::Builder::new_current_thread()
@@ -96,9 +113,7 @@ impl StoppingWorker {
                 .build()
                 .expect("worker 1 runtime");
             rt.block_on(async move {
-                let connection = ConnectionOptions::new(server)
-                    .identity(STOPPING_WORKER_IDENTITY.to_owned())
-                    .build();
+                let connection = ConnectionOptions::new(server).identity(identity).build();
                 let client = Client::connect(connection, ClientOptions::new("default").build())
                     .await
                     .expect("worker 1 connects");
@@ -115,6 +130,18 @@ impl StoppingWorker {
             })
         });
         Self { signal, thread }
+    }
+
+    /// Starts the graceful shutdown and waits until the worker has stopped.
+    async fn shut_down(self) -> Result<(), String> {
+        let _ = self.signal.send(());
+        wait_for(
+            "the worker stops after the grace period",
+            STOP_LIMIT,
+            || self.thread.is_finished(),
+        )
+        .await;
+        self.thread.join().expect("worker thread")
     }
 }
 
@@ -307,4 +334,224 @@ async fn a_worker_shutdown_hands_the_run_to_another_worker_at_once() {
         .filter(|p| p.ends_with("/state"))
         .count();
     assert_eq!(state_reports, 1, "one reportState");
+}
+
+/// Worker shutdowns in one run for the T158 test: more than the sandbox error budget.
+const WORKER_SHUTDOWNS: u32 = 3;
+/// Chunks the runner prints while each worker holds the run.
+const CHUNKS_PER_WORKER: u32 = 5;
+
+/// T158: worker loss does not use the sandbox error budget. [`WORKER_SHUTDOWNS`] workers shut down
+/// during one run (as in three rollouts), each after it forwarded its chunks. The run still ends
+/// `completed`, on one pod, with each `seq` once.
+#[tokio::test(flavor = "multi_thread")]
+async fn worker_shutdowns_beyond_the_sandbox_error_budget_do_not_fail_the_run() {
+    assert!(WORKER_SHUTDOWNS >= EXECUTE_MAX_ATTEMPTS as u32);
+    let port = free_port();
+    let env = WorkflowEnvironment::start_local(
+        LocalWorkflowEnvironmentOptions::builder()
+            .server_executable(server_executable())
+            .port(port)
+            .startup_timeout(Duration::from_secs(30))
+            .build(),
+    )
+    .await
+    .expect("start the Temporal dev server");
+    let client = env.client().clone();
+    let server: Url = format!("http://127.0.0.1:{port}").parse().unwrap();
+    let task_queue = format!("agent-runtime-shutdowns-test-{}", std::process::id());
+    let fake: Shared = Arc::new(Mutex::new(Fake::default()));
+    let fake_addr = serve(fake.clone()).await;
+    let start_worker = |n: u32| {
+        StoppingWorker::start_as(
+            &format!("agent-runtime-worker-{n}"),
+            server.clone(),
+            task_queue.clone(),
+            fake_addr,
+        )
+    };
+
+    let mut worker = start_worker(1);
+    let handle = client
+        .start_workflow(
+            RunWorkflow::run,
+            RunInput {
+                run_id: RUN_ID.to_owned(),
+                owner_id: OWNER_ID.to_owned(),
+                prompt: PROMPT.to_owned(),
+            },
+            WorkflowStartOptions::new(task_queue.as_str(), format!("run-{RUN_ID}")).build(),
+        )
+        .await
+        .expect("start RunWorkflow");
+    wait_for("worker 1 follows the runner log", WAIT_LIMIT, || {
+        fake.lock().unwrap().count("GET log") == 1
+    })
+    .await;
+
+    for n in 1..=WORKER_SHUTDOWNS {
+        // Worker n forwards its chunks, and the server holds their heartbeat.
+        let last = n * CHUNKS_PER_WORKER;
+        fake.lock()
+            .unwrap()
+            .print_chunks(last - CHUNKS_PER_WORKER + 1..=last);
+        wait_for("the worker forwarded its chunks", WAIT_LIMIT, || {
+            fake.lock().unwrap().chunks.len() >= last as usize
+        })
+        .await;
+        let deadline = Instant::now() + WAIT_LIMIT;
+        while server_heartbeat(&handle).await != Some(last) {
+            assert!(
+                Instant::now() < deadline,
+                "the server holds the heartbeat lastSeq {last}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        // Worker n+1 starts; worker n shuts down. Worker n+1 must get the retry.
+        let next = start_worker(n + 1);
+        worker
+            .shut_down()
+            .await
+            .unwrap_or_else(|e| panic!("worker {n} stops cleanly: {e}"));
+        worker = next;
+        let deadline = Instant::now() + RETRY_LIMIT;
+        while fake.lock().unwrap().count("GET log") != (n + 1) as usize {
+            if Instant::now() >= deadline {
+                let ended = tokio::time::timeout(
+                    Duration::from_secs(5),
+                    handle.get_result(WorkflowGetResultOptions::default()),
+                )
+                .await;
+                panic!(
+                    "worker {} did not reattach after {n} worker shutdowns; the run: {ended:?}",
+                    n + 1
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    // The last worker ends the run.
+    let last = (WORKER_SHUTDOWNS + 1) * CHUNKS_PER_WORKER;
+    {
+        let mut f = fake.lock().unwrap();
+        f.print_chunks(WORKER_SHUTDOWNS * CHUNKS_PER_WORKER + 1..=last);
+        f.print_done();
+    }
+    let result: RunOutcome = tokio::time::timeout(
+        WAIT_LIMIT,
+        handle.get_result(WorkflowGetResultOptions::default()),
+    )
+    .await
+    .expect("workflow result within the time limit")
+    .expect("workflow completes with a result");
+    let (attempt, _, _) = execute_started(&handle).await;
+    // Replay history of this case (tests/replay/README.md): `RECORD_HISTORY_DIR` set.
+    if let Ok(dir) = std::env::var("RECORD_HISTORY_DIR") {
+        let json = handle
+            .fetch_history(Default::default())
+            .to_json()
+            .await
+            .expect("history");
+        std::fs::write(
+            std::path::Path::new(&dir).join("us4-worker-shutdowns.json"),
+            json,
+        )
+        .expect("write the history");
+    }
+    worker.shut_down().await.expect("the last worker stops");
+    env.shutdown().await.expect("stop the Temporal dev server");
+
+    let f = fake.lock().unwrap();
+    assert_eq!(
+        result,
+        RunOutcome {
+            state: RunState::Completed,
+            failure_reason: None
+        },
+        "kube requests: {:?}",
+        f.requests
+    );
+    assert_eq!(
+        attempt,
+        u64::from(WORKER_SHUTDOWNS) + 1,
+        "one attempt per worker"
+    );
+    assert_eq!(f.count("POST pods"), 1, "one pod: {:?}", f.requests);
+    assert_eq!(
+        f.count(&format!("DELETE pod {}", pod_name(RUN_ID))),
+        1,
+        "the workflow deletes the pod once, at the end: {:?}",
+        f.requests
+    );
+    assert!(f.pod.is_none(), "no pod remains after the run");
+    let expected: Vec<(u64, String)> = (1..=last).map(|s| (u64::from(s), text(s))).collect();
+    assert_eq!(f.chunks, expected, "each seq forwarded once, in order");
+}
+
+/// T158: the real activity ends the retries after `EXECUTE_MAX_ATTEMPTS` sandbox errors.
+#[tokio::test(flavor = "multi_thread")]
+async fn sandbox_errors_still_end_the_run_after_the_budget() {
+    let port = free_port();
+    let env = WorkflowEnvironment::start_local(
+        LocalWorkflowEnvironmentOptions::builder()
+            .server_executable(server_executable())
+            .port(port)
+            .startup_timeout(Duration::from_secs(30))
+            .build(),
+    )
+    .await
+    .expect("start the Temporal dev server");
+    let client = env.client().clone();
+    let server: Url = format!("http://127.0.0.1:{port}").parse().unwrap();
+    let task_queue = format!("agent-runtime-budget-test-{}", std::process::id());
+    let fake: Shared = Arc::new(Mutex::new(Fake {
+        chunks_unavailable: true,
+        ..Fake::default()
+    }));
+    let fake_addr = serve(fake.clone()).await;
+    let worker = StoppingWorker::start(server, task_queue.clone(), fake_addr);
+    let handle = client
+        .start_workflow(
+            RunWorkflow::run,
+            RunInput {
+                run_id: RUN_ID.to_owned(),
+                owner_id: OWNER_ID.to_owned(),
+                prompt: PROMPT.to_owned(),
+            },
+            WorkflowStartOptions::new(task_queue.as_str(), format!("run-{RUN_ID}")).build(),
+        )
+        .await
+        .expect("start RunWorkflow");
+    wait_for("the runner log is followed", WAIT_LIMIT, || {
+        fake.lock().unwrap().count("GET log") == 1
+    })
+    .await;
+    {
+        let mut f = fake.lock().unwrap();
+        f.print_chunks(1..=3);
+        f.print_done();
+    }
+    let result: RunOutcome = tokio::time::timeout(
+        WAIT_LIMIT,
+        handle.get_result(WorkflowGetResultOptions::default()),
+    )
+    .await
+    .expect("the run ends within the time limit")
+    .expect("workflow completes with a result");
+    let (attempt, _, _) = execute_started(&handle).await;
+    worker.shut_down().await.expect("the worker stops");
+    env.shutdown().await.expect("stop the Temporal dev server");
+
+    assert_eq!(result.state, RunState::Failed, "{result:?}");
+    let reason = result.failure_reason.unwrap_or_default();
+    assert!(reason.contains("HTTP 503"), "readable reason: {reason}");
+    assert_eq!(
+        attempt, EXECUTE_MAX_ATTEMPTS as u64,
+        "sandbox errors end the retries"
+    );
+    let f = fake.lock().unwrap();
+    assert!(f.chunks.is_empty(), "no chunk accepted");
+    assert!(f.pod.is_none(), "the workflow deletes the pod");
 }

@@ -14,5 +14,11 @@ configMapGenerator:
       - AGENT_RUNTIME_INGEST_TOKEN_FILE=/var/run/ingest/token
       # Longest wait for running activities on SIGTERM (T154). Below terminationGracePeriodSeconds.
       - AGENT_RUNTIME_SHUTDOWN_GRACE_SECONDS=5
+      # Sandbox runner limits (contract section 4): passed to the pod as RUNNER_* variables.
+      - AGENT_RUNTIME_RUNNER_MAX_REQUESTS=5
+      - AGENT_RUNTIME_RUNNER_RETRY_WINDOW_SECONDS=40
+      - AGENT_RUNTIME_RUNNER_REQUEST_TIMEOUT_SECONDS=30
+      # Keep it above the retry window: a wait between retries must not trip it.
+      - AGENT_RUNTIME_RUNNER_IDLE_TIMEOUT_SECONDS=60
 generatorOptions:
   disableNameSuffixHash: true

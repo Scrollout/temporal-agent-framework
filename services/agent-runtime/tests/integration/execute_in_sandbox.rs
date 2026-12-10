@@ -241,7 +241,8 @@ struct LogQuery {
     container: Option<String>,
 }
 
-/// Plays the script. Like the real API: `400` while the container has not started.
+/// Plays the script. Like the real API: `400` while the container has not started, and the
+/// stream ends when the pod is deleted.
 async fn pod_log(
     State(s): State<SharedKube>,
     Path((ns, name)): Path<(String, String)>,
@@ -278,6 +279,8 @@ async fn pod_log(
         (steps.into_iter(), s.clone()),
         |(mut steps, s)| async move {
             loop {
+                // The stream ends when the pod is deleted.
+                s.lock().unwrap().pod.as_ref()?;
                 match steps.next() {
                     Some(Step::Pause(d)) => tokio::time::sleep(d).await,
                     Some(Step::Line(line)) => {
@@ -395,6 +398,7 @@ fn sandbox_config() -> SandboxConfig {
         backend: RunnerBackend::MessagesApi,
         run_as_user: 65532,
         probe_egress_url: None,
+        runner_limits: Default::default(),
     }
 }
 
@@ -416,6 +420,11 @@ struct Fixture {
 
 impl Fixture {
     async fn new(kube: Kube) -> Self {
+        Self::metered(kube, None).await
+    }
+
+    /// Like [`new`](Self::new), with the meter that receives the sandbox metrics (T157).
+    async fn metered(kube: Kube, meter: Option<&telemetry::RedactingMeter>) -> Self {
         let kube = Arc::new(Mutex::new(kube));
         let ingest = Arc::new(Mutex::new(Ingest::default()));
         let kube_addr = serve(
@@ -449,8 +458,12 @@ impl Fixture {
             batch_max_delay: Duration::from_millis(100),
             heartbeat_interval: HEARTBEAT_INTERVAL,
         };
+        let service = match meter {
+            Some(meter) => SandboxService::with_meter(sandbox_config(), execute, client, meter),
+            None => SandboxService::new(sandbox_config(), execute, client),
+        };
         Self {
-            service: SandboxService::new(sandbox_config(), execute, client).unwrap(),
+            service: service.unwrap(),
             kube,
             ingest,
             heartbeats: Arc::new(Mutex::new(Vec::new())),
@@ -775,8 +788,8 @@ async fn a_retry_reattaches_and_forwards_only_chunks_after_the_heartbeat() {
     let requests = f.kube_requests();
     assert_eq!(
         requests.iter().filter(|r| r.starts_with("DELETE")).count(),
-        1,
-        "the pod is deleted once, after the run completed: {requests:?}"
+        0,
+        "the activity never deletes the pod; `deleteSandboxPod` does (T159): {requests:?}"
     );
     assert!(
         f.kube.lock().unwrap().created.len() <= 1,
@@ -801,16 +814,18 @@ async fn sandbox_activities_run_in_a_span_with_the_run_id() {
     );
 }
 
+/// T159: the activity never deletes the pod. Only `RunWorkflow` deletes it, through
+/// `deleteSandboxPod`, once the run has ended.
 #[tokio::test]
-async fn the_pod_is_deleted_when_the_run_completes() {
+async fn the_pod_stays_when_the_run_completes() {
     let f = Fixture::new(Kube::new(Start::Runs, vec![chunk(1, "one"), done()], 0)).await;
     f.execute(0).await.expect("completed");
-    assert!(f.kube.lock().unwrap().pod.is_none(), "no pod remains");
-    assert_eq!(f.deletes(), 1, "{:?}", f.kube_requests());
+    assert!(f.kube.lock().unwrap().pod.is_some(), "the pod stays");
+    assert_eq!(f.deletes(), 0, "{:?}", f.kube_requests());
 }
 
 #[tokio::test]
-async fn the_pod_is_deleted_when_the_run_fails() {
+async fn the_pod_stays_when_the_run_fails() {
     let f = Fixture::new(Kube::new(
         Start::Runs,
         vec![chunk(1, "one"), error_line("model refused")],
@@ -818,17 +833,50 @@ async fn the_pod_is_deleted_when_the_run_fails() {
     ))
     .await;
     f.execute(0).await.expect_err("failed");
-    assert!(f.kube.lock().unwrap().pod.is_none(), "no pod remains");
-    assert_eq!(f.deletes(), 1, "{:?}", f.kube_requests());
+    assert!(f.kube.lock().unwrap().pod.is_some(), "the pod stays");
+    assert_eq!(f.deletes(), 0, "{:?}", f.kube_requests());
 }
 
+/// T159 (T153 case): two live attempts on one run. The old attempt runs on a worker that lost
+/// the server; the server timed it out, and the retry follows the same pod. The old attempt
+/// reaches `done` first. It must not delete the pod: the retry follows the pod to `done` too,
+/// so the workflow sees a completed run. Kubernetes ends a log stream when its pod is deleted.
 #[tokio::test]
-async fn a_missing_pod_at_delete_time_is_not_an_error() {
-    let f = Fixture::new(Kube::new(Start::Runs, vec![done()], 0)).await;
-    f.execute(0).await.expect("completed");
-    // A second run of the same activity (a retry after the pod went away) is idempotent.
-    f.service.delete_pod(RUN_ID).await;
-    assert_eq!(f.deletes(), 2, "second delete got 404 and was ignored");
+async fn an_old_attempt_that_ends_first_keeps_the_pod_of_a_live_retry() {
+    let f = Arc::new(Fixture::new(Kube::new(Start::Runs, long_answer(), 0)).await);
+    let (_keep_old, old_cancel) = tokio::sync::oneshot::channel::<()>();
+    let old = {
+        let f = f.clone();
+        tokio::spawn(async move { f.execute_cancellable(old_cancel).await })
+    };
+    let deadline = Instant::now() + EXECUTE_TIMEOUT;
+    while f.forwarded().len() < 2 {
+        assert!(Instant::now() < deadline, "no chunks forwarded");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // The retry reattaches from the last heartbeat that reached the server.
+    let retry = {
+        let f = f.clone();
+        tokio::spawn(async move { f.execute(1).await })
+    };
+
+    let old_end = old.await.unwrap().expect("the old attempt completes");
+    assert_eq!(old_end, ExecuteEnd::Done);
+    let retry_end = retry
+        .await
+        .unwrap()
+        .expect("the retry completes: the old attempt kept the pod");
+    assert_eq!(retry_end, ExecuteEnd::Done);
+    assert_eq!(f.deletes(), 0, "{:?}", f.kube_requests());
+    assert!(
+        f.kube.lock().unwrap().pod.is_some(),
+        "the workflow deletes the pod"
+    );
+    assert_eq!(
+        f.kube.lock().unwrap().created.len(),
+        1,
+        "the retry reattaches, it does not create"
+    );
 }
 
 #[tokio::test]
@@ -947,16 +995,16 @@ async fn a_run_that_ends_first_is_not_cancelled() {
     let end = f.execute_cancellable(cancelled).await.expect("completed");
     assert_eq!(end, ExecuteEnd::Done);
     assert_eq!(f.forwarded(), expected(&[(1, "one")]));
-    assert_eq!(f.deletes(), 1, "{:?}", f.kube_requests());
+    assert_eq!(f.deletes(), 0, "{:?}", f.kube_requests());
 }
 
 // ---------- the run ended in control-api (T124) ----------
 
 /// A stop stores `stopped` in control-api before the cancel reaches the activity (heartbeat
 /// answer, up to 1 s). The next chunk batch then gets `409`. That ends forwarding; it is not a
-/// failure.
+/// failure. The pod stays; the workflow deletes it (T159).
 #[tokio::test]
-async fn a_409_on_chunks_ends_forwarding_and_deletes_the_pod() {
+async fn a_409_on_chunks_ends_forwarding_and_keeps_the_pod() {
     let f = Arc::new(Fixture::new(Kube::new(Start::Runs, long_answer(), 0)).await);
     f.ingest.lock().unwrap().chunks_409_after = Some(2);
     // No cancel arrives: the stop is still on its way to the activity.
@@ -968,8 +1016,8 @@ async fn a_409_on_chunks_ends_forwarding_and_deletes_the_pod() {
         .expect("a 409 on chunks is not a failure");
 
     assert_eq!(end, ExecuteEnd::RunEnded);
-    assert!(f.kube.lock().unwrap().pod.is_none(), "the pod is deleted");
-    assert_eq!(f.deletes(), 1, "{:?}", f.kube_requests());
+    assert!(f.kube.lock().unwrap().pod.is_some(), "the pod stays");
+    assert_eq!(f.deletes(), 0, "{:?}", f.kube_requests());
     let chunk_calls = || {
         f.ingest_calls()
             .iter()
@@ -993,7 +1041,8 @@ async fn a_409_on_the_first_batch_also_ends_as_run_ended() {
     let end = f.execute(0).await.expect("not a failure");
 
     assert_eq!(end, ExecuteEnd::RunEnded);
-    assert!(f.kube.lock().unwrap().pod.is_none(), "the pod is deleted");
+    assert!(f.kube.lock().unwrap().pod.is_some(), "the pod stays");
+    assert_eq!(f.deletes(), 0, "{:?}", f.kube_requests());
 }
 
 /// T118: `deleteSandboxPod` removes the pod that a retryable error left, and is idempotent.
@@ -1036,6 +1085,190 @@ async fn an_unavailable_control_api_is_retryable() {
     let err = f.execute(0).await.expect_err("chunks not accepted");
     assert!(err.retryable, "a retry reattaches and continues: {err}");
     assert!(!err.message.contains(INGEST_TOKEN), "no ingest credential");
+}
+
+// ---------- metrics (T157) ----------
+
+/// T157 (FR-016, constitution VII): runner events and `executeInSandbox` outcomes are counted.
+/// Attributes are fixed and few: no run id, no reason text.
+#[tokio::test]
+async fn sandbox_activities_emit_event_and_outcome_metrics() {
+    use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+    use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
+
+    let exporter = InMemoryMetricExporter::default();
+    let provider = SdkMeterProvider::builder()
+        .with_reader(PeriodicReader::builder(exporter.clone()).build())
+        .build();
+    let meter = telemetry::RedactingMeter::new(opentelemetry::metrics::MeterProvider::meter(
+        &provider,
+        "agent-runtime",
+    ));
+    let never = || tokio::sync::oneshot::channel::<()>();
+    let reason = "model refused the request";
+
+    // A run that completes: pod created, 3 chunks, runner `done`.
+    let f = Fixture::metered(
+        Kube::new(
+            Start::Runs,
+            vec![chunk(1, "a"), chunk(2, "b"), chunk(3, "c"), done()],
+            0,
+        ),
+        Some(&meter),
+    )
+    .await;
+    let (_keep, cancel) = never();
+    f.execute_cancellable(cancel).await.expect("completed");
+    // A retry that reattaches and forwards chunk 3 only.
+    let f = Fixture::metered(
+        Kube::new(
+            Start::Runs,
+            vec![chunk(1, "a"), chunk(2, "b"), chunk(3, "c"), done()],
+            0,
+        ),
+        Some(&meter),
+    )
+    .await
+    .with_existing_pod();
+    f.service
+        .execute_or_cancel(&input(), 2, &|_| {}, std::future::pending())
+        .await
+        .expect("completed");
+    // A runner `error` line.
+    let f = Fixture::metered(
+        Kube::new(Start::Runs, vec![chunk(1, "a"), error_line(reason)], 1),
+        Some(&meter),
+    )
+    .await;
+    let (_keep, cancel) = never();
+    f.execute_cancellable(cancel)
+        .await
+        .expect_err("runner error");
+    // control-api unavailable: a retryable error.
+    let f = Fixture::metered(
+        Kube::new(Start::Runs, vec![chunk(1, "a"), done()], 0),
+        Some(&meter),
+    )
+    .await;
+    f.ingest.lock().unwrap().status = Some(503);
+    let (_keep, cancel) = never();
+    f.execute_cancellable(cancel).await.expect_err("retryable");
+    // control-api answers `409`: the run has ended there.
+    let f = Fixture::metered(
+        Kube::new(Start::Runs, vec![chunk(1, "a"), done()], 0),
+        Some(&meter),
+    )
+    .await;
+    f.ingest.lock().unwrap().chunks_409_after = Some(0);
+    let (_keep, cancel) = never();
+    let end = f.execute_cancellable(cancel).await.expect("run ended");
+    assert_eq!(end, ExecuteEnd::RunEnded);
+    // A cancel that is there before the attempt starts.
+    let f = Fixture::metered(Kube::new(Start::Never, vec![done()], 0), Some(&meter)).await;
+    let (cancel_now, cancel) = tokio::sync::oneshot::channel();
+    cancel_now.send(()).unwrap();
+    let end = f.execute_cancellable(cancel).await.expect("cancelled");
+    assert_eq!(end, ExecuteEnd::Cancelled);
+    // The workflow's pod delete and state report.
+    f.service.delete_sandbox_pod(RUN_ID).await.expect("deleted");
+    f.service
+        .report_state(&report(RunState::Completed, None))
+        .await
+        .expect("reported");
+
+    provider.force_flush().unwrap();
+    let finished = exporter.get_finished_metrics().unwrap();
+    let last = finished.last().expect("exported metrics");
+    let attrs_of = |attrs: Vec<&opentelemetry::KeyValue>| -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = attrs
+            .iter()
+            .map(|kv| (kv.key.as_str().to_owned(), kv.value.to_string()))
+            .collect();
+        out.sort();
+        out
+    };
+    let mut events: Vec<(String, u64)> = Vec::new();
+    let mut chunks = 0;
+    let mut outcomes: Vec<(String, String, u64)> = Vec::new();
+    let mut timed: Vec<(String, String, u64)> = Vec::new();
+    for sm in last.scope_metrics() {
+        for m in sm.metrics() {
+            match (m.name(), m.data()) {
+                ("agent_runtime.sandbox.events", AggregatedMetrics::U64(MetricData::Sum(s))) => {
+                    for dp in s.data_points() {
+                        let attrs = attrs_of(dp.attributes().collect());
+                        assert_eq!(attrs.len(), 1, "one attribute: {attrs:?}");
+                        assert_eq!(attrs[0].0, "event");
+                        events.push((attrs[0].1.clone(), dp.value()));
+                    }
+                }
+                (
+                    "agent_runtime.sandbox.chunks_forwarded",
+                    AggregatedMetrics::U64(MetricData::Sum(s)),
+                ) => {
+                    for dp in s.data_points() {
+                        assert_eq!(dp.attributes().count(), 0, "no attributes");
+                        chunks += dp.value();
+                    }
+                }
+                (
+                    "agent_runtime.activity.executions",
+                    AggregatedMetrics::U64(MetricData::Sum(s)),
+                ) => {
+                    for dp in s.data_points() {
+                        let attrs = attrs_of(dp.attributes().collect());
+                        assert_eq!(attrs.len(), 2, "bounded attributes: {attrs:?}");
+                        outcomes.push((attrs[0].1.clone(), attrs[1].1.clone(), dp.value()));
+                    }
+                }
+                (
+                    "agent_runtime.activity.duration",
+                    AggregatedMetrics::F64(MetricData::Histogram(h)),
+                ) => {
+                    for dp in h.data_points() {
+                        let attrs = attrs_of(dp.attributes().collect());
+                        assert_eq!(attrs.len(), 2, "bounded attributes: {attrs:?}");
+                        timed.push((attrs[0].1.clone(), attrs[1].1.clone(), dp.count()));
+                    }
+                }
+                (other, _) => panic!("unexpected metric {other}"),
+            }
+        }
+    }
+    events.sort();
+    outcomes.sort();
+    timed.sort();
+    let owned = |v: &[(&str, u64)]| -> Vec<(String, u64)> {
+        v.iter().map(|(e, n)| ((*e).to_owned(), *n)).collect()
+    };
+    assert_eq!(
+        events,
+        owned(&[
+            ("cancelled", 1),
+            ("pod_created", 4),
+            ("pod_reattached", 1),
+            ("run_ended", 1),
+            ("runner_done", 2),
+            ("runner_error", 1),
+        ])
+    );
+    assert_eq!(chunks, 3 + 1 + 1, "chunks accepted by control-api");
+    let expected: Vec<(String, String, u64)> = [
+        ("deleteSandboxPod", "ok", 1),
+        ("executeInSandbox", "cancelled", 1),
+        ("executeInSandbox", "fatal_error", 1),
+        ("executeInSandbox", "ok", 3),
+        ("executeInSandbox", "retryable_error", 1),
+        ("reportState", "ok", 1),
+    ]
+    .iter()
+    .map(|(a, o, n)| ((*a).to_owned(), (*o).to_owned(), *n))
+    .collect();
+    assert_eq!(outcomes, expected, "(activity, outcome, count)");
+    assert_eq!(timed, expected, "each outcome is timed");
+    let dump = format!("{finished:?}");
+    assert!(!dump.contains(RUN_ID), "metrics carry the run id");
+    assert!(!dump.contains(reason), "metrics carry a reason");
 }
 
 // ---------- reportState (T054) ----------

@@ -2,12 +2,20 @@
 // Needed because a subscription token only works with real Claude Code traffic.
 // No tools, no MCP servers, no settings files, no custom system prompt (SDK default only).
 // Limits (contract section 4): the CLI retries on 429/529; the runner stops the retries after
-// retryWindowMs. The answer itself has no total limit: it ends if no message arrives for idleMs.
+// retryWindowMs. The answer has no time limit: it ends if no message arrives for idleMs. Its
+// length is capped at maxAnswerTokens (CLAUDE_CODE_MAX_OUTPUT_TOKENS); a cut answer ends in an error.
 import { mkdirSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { emit } from "./emit.ts";
-import { RunnerError, idleReason, idleWatch, limitsOf, type ModelOptions } from "./model.ts";
+import {
+  RunnerError,
+  idleReason,
+  idleWatch,
+  limitsOf,
+  maxTokensReason,
+  type ModelOptions,
+} from "./model.ts";
 
 /** Reasons per assistant error kind. Never includes the request, headers or the key. */
 export function describeSdkError(kind: string | undefined, status?: number | null): string {
@@ -86,7 +94,10 @@ export async function streamAnswerSdk(opts: ModelOptions): Promise<void> {
     // Retry cap (contract): the first request plus at most maxRequests - 1 retries.
     CLAUDE_CODE_MAX_RETRIES: String(limits.maxRequests - 1),
     API_TIMEOUT_MS: String(limits.requestTimeoutMs),
+    // Answer-token cap (contract): Claude Code sends it as `max_tokens`.
+    CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(limits.maxAnswerTokens),
   };
+  const cut = maxTokensReason(limits.maxAnswerTokens);
   let seq = 0;
   try {
     const q = query({
@@ -111,6 +122,8 @@ export async function streamAnswerSdk(opts: ModelOptions): Promise<void> {
       },
     });
     for await (const m of q) {
+      // After a stop, Claude Code can still send messages until it ends: write no more output.
+      if (abort.signal.aborted) continue;
       idle.touch();
       if (m.type === "stream_event") {
         const ev = m.event;
@@ -118,6 +131,9 @@ export async function streamAnswerSdk(opts: ModelOptions): Promise<void> {
           sawDelta = true;
           seq += 1;
           emit({ type: "chunk", seq, text: ev.delta.text });
+        } else if (ev.type === "message_delta" && ev.delta.stop_reason === "max_tokens") {
+          // Stop at once: Claude Code would otherwise ask the model to go on in new requests.
+          stop(cut);
         }
       } else if (m.type === "system" && m.subtype === "api_retry") {
         // The CLI retries on its own. Contract: no retry on 401, at most maxRequests requests
@@ -133,7 +149,9 @@ export async function streamAnswerSdk(opts: ModelOptions): Promise<void> {
           stop(describeSdkError(m.error));
         }
       } else if (m.type === "assistant") {
-        if (m.error !== undefined) {
+        if (m.error === "max_output_tokens") {
+          stop(cut);
+        } else if (m.error !== undefined) {
           failure ??= describeSdkError(m.error);
         } else if (!sawDelta) {
           const t = textOf(m.message.content);

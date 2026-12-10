@@ -19,17 +19,27 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
     per-run Kubernetes Secret; the token never enters workflow history.
   - `executeInSandbox({ runId, ownerId, prompt, secretName })` — creates the pod (name
     `run-<runId>`), follows its log stream, forwards events to control-api (with `X-Owner-Id`),
-    heartbeats `lastSeq`. On retry it reattaches to the same pod. On cancel it stops
-    forwarding and keeps the pod: a cancel is not always a stop (e.g. a timed-out attempt whose
-    retry already follows the pod). After a stop, the workflow deletes the pod through
-    `deleteSandboxPod`.
+    heartbeats `{ lastSeq, sandboxErrors }` (before T158: a bare `lastSeq`; both are read). On
+    retry it reattaches to the same pod and continues after `lastSeq`. It never deletes the pod:
+    two attempts can be live at once (e.g. a timed-out attempt on a worker that lost the server,
+    and its retry), and the attempt that ends first must not delete the pod that the other
+    follows. On cancel it stops forwarding; a cancel is not always a stop.
     If control-api answers `409` to chunks (the run has ended there, e.g. a stored stop), it
-    stops forwarding, deletes the pod, and succeeds.
-    Retry policy: at most 3 attempts; a runner `error` line is non-retryable. When attempts
-    end, the run ends `failed`.
+    stops forwarding and succeeds.
+    Retries (T158): sandbox errors and worker loss have separate budgets.
+    - Sandbox errors: at most 3 attempts end with a retryable sandbox error (e.g. control-api or
+      the pod API unavailable). The activity counts them in `sandboxErrors`; the third is
+      non-retryable. A runner `error` line is non-retryable at once.
+    - Worker loss: every other end of an attempt (a `WorkerShutdown` failure, a heartbeat
+      timeout, a start-to-close timeout) leaves `sandboxErrors` unchanged. The server keeps the
+      heartbeat details across all of them. Safety cap: the retry policy allows
+      3 + `MAX_WORKER_LOSSES` (20) attempts in all, so the retries always end.
+    - When the retries end, the run ends `failed`. Workflow patch marker: `worker-loss-budget`
+      (histories without it replay with the old policy: at most 3 attempts in all).
   - `deleteSandboxPod(runId)` — deletes the pod `run-<runId>`. The workflow calls it once after
     `executeInSandbox`, whatever its outcome (success, stop, failure, retries used up,
-    heartbeat or start-to-close timeout), and before `revokeRunToken`. The pod is deleted when the run ends.
+    heartbeat or start-to-close timeout), and before `revokeRunToken`. It is the only delete of
+    the pod: the pod lives until the run ends (SC-008: no per-run compute after that).
     A missing pod (`404`) is success. If the delete still fails after its attempts, the
     workflow ignores it; the run state does not change. Workflow patch marker:
     `delete-sandbox-pod` (histories without it replay without the call).
@@ -44,11 +54,12 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
 - **Timeouts and retries**:
   - `executeInSandbox`: start-to-close 30 min (upper bound for one run), heartbeat timeout 30 s.
   - Worker shutdown (SIGTERM): the worker stops polling and waits for running activities at most
-    `AGENT_RUNTIME_SHUTDOWN_GRACE_SECONDS` (5 s). Then a running `executeInSandbox` stops
-    forwarding, keeps the pod, and ends with a retryable failure (`WorkerShutdown`) that carries
-    the last heartbeat. Another worker retries at once (no wait for the heartbeat timeout) and
-    reattaches from `lastSeq`. The Deployment's `terminationGracePeriodSeconds` exceeds the grace
-    period plus the telemetry flush.
+    `AGENT_RUNTIME_SHUTDOWN_GRACE_SECONDS` (5 s; at most 10 s). Then a running
+    `executeInSandbox` stops forwarding, keeps the pod, and ends with a retryable failure
+    (`WorkerShutdown`) that carries the last heartbeat. Another worker retries at once (no wait
+    for the heartbeat timeout) and reattaches from `lastSeq`. This is a worker loss: it does not
+    use the sandbox error budget. The Deployment's `terminationGracePeriodSeconds` (30 s) exceeds
+    the largest grace period plus the telemetry flush (15 s).
   - `issueRunToken`, `deleteSandboxPod`, `revokeRunToken`: start-to-close 30 s, at most 5
     attempts.
   - `reportState`: start-to-close 30 s; retries until it succeeds (backoff from 0.5 s, at most
@@ -98,13 +109,30 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
   `ANTHROPIC_BASE_URL` (the broker), `ANTHROPIC_API_KEY` (the run token, not the credential),
   `RUNNER_MODEL` (model name, required), `RUNNER_BACKEND` (`messages_api` or `agent_sdk`,
   required), `RUNNER_STATE_DIR` (absolute path to a writable directory; required for
-  `agent_sdk`), limits from configuration. A missing variable gives an
-  `error` line that names it.
-- **Retries**: on `429` or `529`, at most 5 model requests in total and at most 40 s; then
+  `agent_sdk`). A missing variable gives an `error` line that names it.
+- **Limits (environment)**: tuning values. If unset or empty: the default applies. Each is a
+  whole number greater than 0. An invalid value gives an `error` line that names the variable.
+  - `RUNNER_MAX_REQUESTS`: model requests in total, retries included. Default 5.
+  - `RUNNER_RETRY_WINDOW_SECONDS`: time limit for retries. Default 40.
+  - `RUNNER_REQUEST_TIMEOUT_SECONDS`: time limit for the response headers of one request.
+    Default 30.
+  - `RUNNER_IDLE_TIMEOUT_SECONDS`: time limit with no stream data. Default 60. It must be
+    greater than `RUNNER_RETRY_WINDOW_SECONDS`.
+  - `RUNNER_MAX_ANSWER_TOKENS`: answer-token cap of both backends. Default 8192.
+    `messages_api` sends it as `max_tokens`. `agent_sdk` sets `CLAUDE_CODE_MAX_OUTPUT_TOKENS`.
+  - agent-runtime sets each variable from `AGENT_RUNTIME_RUNNER_<same suffix>`, e.g.
+    `AGENT_RUNTIME_RUNNER_MAX_ANSWER_TOKENS` → `RUNNER_MAX_ANSWER_TOKENS`. If that is unset:
+    the pod gets no variable.
+- **Retries**: on `429` or `529`, at most 5 model requests in total and at most 40 s (defaults); then
   `error`. On `401`, the `error` reason tells the user to renew the credential; `messages_api`
   does not retry, `agent_sdk` sends at most 3 requests (the Claude Code CLI retries internally).
-- **Answer length**: no total limit; the 40 s limit applies only to retries, before the first
+- **Answer length**: no time limit; the 40 s limit applies only to retries, before the first
   `chunk`. The `executeInSandbox` start-to-close timeout is the outer limit.
+- **Answer-token cap**: if the model stops at the cap (`stop_reason` `max_tokens`), the runner
+  keeps the `chunk` lines it wrote. It then writes an `error` line, e.g.
+  "The answer reached the maximum length of 8192 tokens.", and the run ends `failed`.
+  `agent_sdk`: Claude Code can start up to 3 requests to continue the answer before the runner
+  stops it. The runner writes no text from them.
 - **Stalled stream**: if no stream data arrives for 60 s, the runner stops the request.
   It then writes an `error` line, e.g. "model stream stalled: no data from the model for 60 s".
   The 60 s limit is longer than the 40 s retry limit, so a wait between retries never trips it.

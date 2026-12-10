@@ -4,7 +4,7 @@ task_queues: []   # control-api starts workflows; it runs no worker
 api_versions:
   - v1   # api/v1/main.tsp
 budgets:
-  # Placeholders. Values come from evals (T077); do not set by hand.
+  # Placeholders. Values come from the evals (T081, T082); do not set by hand.
   time_to_first_output_ms: null
   stop_latency_ms: null
   memory_mib: null

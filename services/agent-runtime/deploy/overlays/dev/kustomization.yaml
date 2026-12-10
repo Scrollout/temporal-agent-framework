@@ -27,6 +27,8 @@ configMapGenerator:
       - AGENT_RUNTIME_SANDBOX_MEMORY_LIMIT=512Mi   # INITIAL
       - AGENT_RUNTIME_RUNNER_MODEL=claude-haiku-5-5
       - AGENT_RUNTIME_RUNNER_BACKEND=agent_sdk
+      # Answer-token cap of both runner backends; a longer answer ends the run as failed.
+      - AGENT_RUNTIME_RUNNER_MAX_ANSWER_TOKENS=8192   # INITIAL
       # PLACEHOLDER: runner image digest. CI or promotion replaces it (same digest in every environment, SC-007).
       - AGENT_RUNTIME_SANDBOX_IMAGE=registry.invalid/agent-runtime-runner@sha256:0000000000000000000000000000000000000000000000000000000000000000
       # Longest wait for running activities on SIGTERM. Keep it below terminationGracePeriodSeconds

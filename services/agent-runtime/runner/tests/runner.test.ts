@@ -32,6 +32,7 @@ afterAll(async () => {
 beforeEach(async () => {
   stack.captured.length = 0;
   stack.stallAfterDeltas = undefined;
+  stack.stopReason = undefined;
   await stack.control("DELETE", "/_mock/behavior");
 });
 
@@ -104,11 +105,17 @@ describe.each(BACKENDS)("backend %s", (backend) => {
     }, 30_000);
 
     it("a long answer after a 429 retry completes: the retry limit ends with the retries", async () => {
+      // agent_sdk: Claude Code starts in 0.7-1.6 s and waits about 0.6 s before its retry
+      // (it ignores `retry-after: 0`), so the first chunk comes at up to about 2.2 s. A 4 s retry
+      // limit clears that; the answer (about 6 s) still lasts longer than every limit.
+      const text = LONG_TEXT + LONG_TEXT.slice(0, 16); // 24 chunks of 2 characters
+      const limits = { ...SHORT, retryWindowMs: 4_000, idleMs: 5_000 };
       await stack.control("POST", "/_mock/rate-limit", { count: 1, retryAfterSeconds: 0 });
-      await stack.control("POST", "/_mock/reply", LONG_REPLY);
-      const r = await runInProcess(backend, SHORT);
+      await stack.control("POST", "/_mock/reply", { ...LONG_REPLY, text, chunks: 24 });
+      const r = await runInProcess(backend, limits);
       expect(r.error).toBeUndefined();
-      expect(r.chunks.map((c) => c["text"]).join("")).toBe(LONG_TEXT);
+      expect(r.ms).toBeGreaterThan(limits.idleMs);
+      expect(r.chunks.map((c) => c["text"]).join("")).toBe(text);
       expect(messagesRequests(stack)).toHaveLength(2);
     }, 30_000);
 
@@ -185,6 +192,70 @@ describe.each(BACKENDS)("backend %s", (backend) => {
       await runRunner(contractEnv(stack, PROMPT, backend), dir);
       expect(stack.captured.length).toBeGreaterThan(0);
       expect(stack.captured.every((c) => c.path.startsWith("/v1/messages"))).toBe(true);
+    });
+  });
+
+  describe("limits from the environment", () => {
+    it("sends RUNNER_MAX_ANSWER_TOKENS as the answer-token cap", async () => {
+      const env = { ...contractEnv(stack, PROMPT, backend), RUNNER_MAX_ANSWER_TOKENS: "777" };
+      const r = await runRunner(env, dir);
+      expect(r.code).toBe(0);
+      const reqs = messagesRequests(stack);
+      expect(reqs.length).toBeGreaterThan(0);
+      for (const q of reqs) expect(parseObject(q.body)["max_tokens"]).toBe(777);
+    });
+
+    it("an answer cut at the cap ends in a readable error and keeps the chunks", async () => {
+      stack.stopReason = "max_tokens";
+      const env = { ...contractEnv(stack, PROMPT, backend), RUNNER_MAX_ANSWER_TOKENS: "777" };
+      const r = await runRunner(env, dir);
+      expect(r.code).not.toBe(0);
+      const chunks = r.lines.filter((l) => l["type"] === "chunk");
+      expect(chunks.map((c) => c["text"]).join("")).toBe(MOCK_TEXT);
+      expect(lastLine(r)).toEqual({
+        type: "error",
+        reason: "The answer reached the maximum length of 777 tokens.",
+      });
+      expect(r.lines.some((l) => l["type"] === "done")).toBe(false);
+      // agent_sdk: Claude Code asks the model to go on (at most 3 more requests) before the stop
+      // takes effect. The runner writes none of that text.
+      const n = messagesRequests(stack).length;
+      expect(n).toBeGreaterThanOrEqual(1);
+      expect(n).toBeLessThanOrEqual(backend === "agent_sdk" ? 4 : 1);
+      noSecrets(r);
+    }, 30_000);
+
+    it("RUNNER_MAX_REQUESTS caps the requests on a persistent 429", async () => {
+      await stack.control("POST", "/_mock/rate-limit", { count: 50, retryAfterSeconds: 0 });
+      const env = { ...contractEnv(stack, PROMPT, backend), RUNNER_MAX_REQUESTS: "2" };
+      const r = await runRunner(env, dir, 40_000);
+      expect(lastLine(r)?.["type"]).toBe("error");
+      expect(String(lastLine(r)?.["reason"])).toMatch(/rate limit or overload/);
+      expect(messagesRequests(stack)).toHaveLength(2);
+    }, 60_000);
+
+    it("RUNNER_IDLE_TIMEOUT_SECONDS ends a stalled stream", async () => {
+      await stack.control("POST", "/_mock/reply", LONG_REPLY);
+      stack.stallAfterDeltas = 1;
+      const env = {
+        ...contractEnv(stack, PROMPT, backend),
+        RUNNER_RETRY_WINDOW_SECONDS: "1",
+        RUNNER_IDLE_TIMEOUT_SECONDS: "2",
+      };
+      const r = await runRunner(env, dir);
+      expect(lastLine(r)).toEqual({
+        type: "error",
+        reason: "model stream stalled: no data from the model for 2 s",
+      });
+    }, 30_000);
+
+    it("an invalid limit gives an error line that names it and sends no request", async () => {
+      const env = { ...contractEnv(stack, PROMPT, backend), RUNNER_MAX_ANSWER_TOKENS: "0" };
+      const r = await runRunner(env, dir);
+      expect(r.code).not.toBe(0);
+      expect(lastLine(r)?.["type"]).toBe("error");
+      expect(String(lastLine(r)?.["reason"])).toContain("RUNNER_MAX_ANSWER_TOKENS");
+      expect(messagesRequests(stack)).toHaveLength(0);
     });
   });
 

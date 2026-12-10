@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseConfig } from "../src/config.ts";
+import { LIMIT_ENV, parseConfig } from "../src/config.ts";
 
 const base = {
   RUN_ID: "r1",
@@ -43,5 +43,49 @@ describe("parseConfig", () => {
   });
   it("rejects an unknown mode", () => {
     expect(parseConfig({ ...base, RUNNER_MODE: "x" }).ok).toBe(false);
+  });
+
+  it("defaults the limits to the contract values", () => {
+    const r = parseConfig(base);
+    expect(r.ok && r.config.limits).toEqual({
+      maxRequests: 5,
+      retryWindowMs: 40_000,
+      requestTimeoutMs: 30_000,
+      idleMs: 60_000,
+      maxAnswerTokens: 8192,
+    });
+  });
+  it("reads the limits from the environment", () => {
+    const r = parseConfig({
+      ...base,
+      RUNNER_MAX_REQUESTS: "3",
+      RUNNER_RETRY_WINDOW_SECONDS: "20",
+      RUNNER_REQUEST_TIMEOUT_SECONDS: "15",
+      RUNNER_IDLE_TIMEOUT_SECONDS: "25",
+      RUNNER_MAX_ANSWER_TOKENS: "777",
+    });
+    expect(r.ok && r.config.limits).toEqual({
+      maxRequests: 3,
+      retryWindowMs: 20_000,
+      requestTimeoutMs: 15_000,
+      idleMs: 25_000,
+      maxAnswerTokens: 777,
+    });
+  });
+  it("names an invalid limit variable", () => {
+    for (const name of LIMIT_ENV) {
+      for (const bad of ["0", "-1", "1.5", "abc", "1e3", " 7"]) {
+        const r = parseConfig({ ...base, [name]: bad });
+        expect(!r.ok && r.reason, `${name}=${bad}`).toContain(name);
+      }
+    }
+  });
+  it("needs an idle limit longer than the retry limit", () => {
+    const r = parseConfig({
+      ...base,
+      RUNNER_RETRY_WINDOW_SECONDS: "60",
+      RUNNER_IDLE_TIMEOUT_SECONDS: "60",
+    });
+    expect(!r.ok && r.reason).toContain("RUNNER_IDLE_TIMEOUT_SECONDS");
   });
 });

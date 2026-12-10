@@ -37,6 +37,13 @@
 //! - `reportState` retries until it succeeds (T120): a control-api outage longer than the old
 //!   limit of 5 attempts (about 8 s) still ends with the final state reported.
 //!
+//! - Worker loss (T158): the server allows `EXECUTE_MAX_ATTEMPTS + MAX_WORKER_LOSSES` attempts of
+//!   `executeInSandbox` (patch marker `worker-loss-budget`). The activity counts its own sandbox
+//!   errors in the heartbeat details ([`ExecuteProgress`]) and makes the last one non-retryable.
+//!   The mock `executeInSandbox` applies the same rule, so retryable errors still end the run
+//!   after `EXECUTE_MAX_ATTEMPTS` attempts. Worker loss itself is tested with the real activities
+//!   in `worker_shutdown.rs`.
+//!
 //! Out of scope here: the `stop` signal and cancellation (T060, `tests/integration/stop.rs`).
 //! Until T038 lands these tests fail with "unimplemented: RunWorkflow (T038)".
 
@@ -53,12 +60,14 @@ use std::{
 };
 
 use agent_runtime::{
-    activities::{ExecuteInSandboxInput, IssuedToken, ReportStateInput},
+    activities::{ExecuteInSandboxInput, ExecuteProgress, IssuedToken, ReportStateInput},
     workflows::run::{
-        EXECUTE_MAX_ATTEMPTS, RunInput, RunOutcome, RunState, RunWorkflow,
-        SHORT_ACTIVITY_MAX_ATTEMPTS,
+        EXECUTE_MAX_ATTEMPTS, MAX_WORKER_LOSSES, RunInput, RunOutcome, RunState, RunWorkflow,
+        SHORT_ACTIVITY_MAX_ATTEMPTS, WORKER_LOSS_BUDGET_PATCH,
     },
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde_json::Value;
 use temporalio_client::{WorkflowGetResultOptions, WorkflowQueryOptions, WorkflowStartOptions};
 use temporalio_macros::activities;
 use temporalio_sdk::{
@@ -205,7 +214,7 @@ impl MockActivities {
     #[activity(name = "executeInSandbox")]
     async fn execute_in_sandbox(
         self: Arc<Self>,
-        _ctx: ActivityContext,
+        ctx: ActivityContext,
         input: ExecuteInSandboxInput,
     ) -> Result<(), ActivityError> {
         self.calls.record("executeInSandbox");
@@ -216,9 +225,22 @@ impl MockActivities {
             Execute::ProviderError => Err(ActivityError::application(
                 ApplicationFailure::non_retryable(PROVIDER_REASON),
             )),
-            Execute::AlwaysRetryable => Err(ActivityError::application(ApplicationFailure::new(
-                "sandbox API unavailable",
-            ))),
+            // Same budget rule as the real activity (T158): the count of sandbox errors travels
+            // in the heartbeat details that the failure carries to the next attempt.
+            Execute::AlwaysRetryable => {
+                let progress = ExecuteProgress::from_details(ctx.heartbeat_details());
+                match progress.after_sandbox_error() {
+                    Some(next) => {
+                        ctx.record_heartbeat(next).await.expect("heartbeat");
+                        Err(ActivityError::application(ApplicationFailure::new(
+                            "sandbox API unavailable",
+                        )))
+                    }
+                    None => Err(ActivityError::application(
+                        ApplicationFailure::non_retryable("sandbox API unavailable"),
+                    )),
+                }
+            }
         }
     }
 
@@ -276,10 +298,12 @@ impl MockActivities {
     }
 }
 
-/// Workflow result and the `state` query of the finished workflow.
+/// Workflow result, the `state` query, and the history of the finished workflow.
 struct Finished {
     result: RunOutcome,
     queried: RunOutcome,
+    /// Temporal JSON of the history.
+    history: serde_json::Value,
 }
 
 fn server_executable() -> EphemeralExe {
@@ -348,11 +372,21 @@ async fn run_workflow(calls: &Arc<Calls>, case: &str) -> Finished {
             .query(RunWorkflow::state, (), WorkflowQueryOptions::default())
             .await
             .expect("query state");
+        let json = handle
+            .fetch_history(Default::default())
+            .to_json()
+            .await
+            .expect("fetch the workflow history as JSON");
         if let Some(dir) = record_dir() {
-            write_history(&dir, case, handle.fetch_history(Default::default())).await;
+            std::fs::write(dir.join(format!("{case}.json")), &json).expect("write the history");
         }
+        let history = serde_json::from_slice(&json).expect("history JSON");
         stop_worker();
-        Finished { result, queried }
+        Finished {
+            result,
+            queried,
+            history,
+        }
     };
     let (finished, worker_result) = tokio::join!(body, worker.run());
     worker_result.expect("worker stops cleanly");
@@ -365,18 +399,6 @@ async fn run_workflow(calls: &Arc<Calls>, case: &str) -> Finished {
 /// reads). Procedure: tests/replay/README.md.
 fn record_dir() -> Option<std::path::PathBuf> {
     std::env::var(RECORD_DIR_VAR).ok().map(Into::into)
-}
-
-async fn write_history(
-    dir: &std::path::Path,
-    case: &str,
-    history: temporalio_client::WorkflowHistory,
-) {
-    let json = history
-        .to_json()
-        .await
-        .expect("fetch the workflow history as JSON");
-    std::fs::write(dir.join(format!("{case}.json")), json).expect("write the history file");
 }
 
 fn assert_before(calls: &Calls, first: &str, second: &str) {
@@ -583,5 +605,51 @@ async fn report_state_retries_until_control_api_is_back() {
         attempts > SHORT_ACTIVITY_MAX_ATTEMPTS as usize,
         "reportState retried past the short-activity limit: {attempts} attempts"
     );
+    assert_revoked_once(&calls);
+}
+
+/// T158: the server leaves room for worker loss. With the patch marker, `executeInSandbox` may
+/// run `EXECUTE_MAX_ATTEMPTS + MAX_WORKER_LOSSES` attempts; sandbox errors still end the run after
+/// `EXECUTE_MAX_ATTEMPTS` attempts, because the activity counts them.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_retry_policy_leaves_room_for_worker_loss() {
+    let calls = Calls::new(false, Execute::AlwaysRetryable);
+    let finished = run_workflow(&calls, "us4-sandbox-errors-with-worker-loss-budget").await;
+
+    let reason = assert_final(&calls, &finished, RunState::Failed).expect("failure reason");
+    assert_readable(&reason);
+    assert_eq!(
+        calls.execute_attempts.load(Ordering::SeqCst),
+        EXECUTE_MAX_ATTEMPTS as usize,
+        "sandbox errors use the budget of EXECUTE_MAX_ATTEMPTS"
+    );
+    let events = finished.history["events"].as_array().expect("events");
+    // Patch markers: `core_patch` with the id in a base64 JSON payload.
+    let patches: Vec<Value> = events
+        .iter()
+        .filter_map(|e| {
+            e["attributes"]["MarkerRecordedEventAttributes"]["details"]["patch-data"]["payloads"][0]
+                ["data"]
+                .as_str()
+        })
+        .filter_map(|data| STANDARD.decode(data).ok())
+        .filter_map(|bytes| serde_json::from_slice(&bytes).ok())
+        .collect();
+    assert!(
+        patches.iter().any(|p| p["id"] == WORKER_LOSS_BUDGET_PATCH),
+        "the history records the patch marker {WORKER_LOSS_BUDGET_PATCH}: {patches:?}"
+    );
+    let scheduled = events
+        .iter()
+        .map(|e| &e["attributes"]["ActivityTaskScheduledEventAttributes"])
+        .find(|a| a["activity_type"]["name"] == "executeInSandbox")
+        .expect("executeInSandbox scheduled");
+    assert_eq!(
+        scheduled["retry_policy"]["maximumAttempts"].as_i64(),
+        Some(i64::from(EXECUTE_MAX_ATTEMPTS) + i64::from(MAX_WORKER_LOSSES)),
+        "retry policy: {}",
+        scheduled["retry_policy"]
+    );
+    assert_pod_deleted_once(&calls);
     assert_revoked_once(&calls);
 }

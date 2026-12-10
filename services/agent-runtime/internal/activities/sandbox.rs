@@ -19,13 +19,16 @@
 //! - `done` → [`ExecuteEnd::Done`]. `error` → non-retryable failure with the runner's reason. The
 //!   final state is reported by the workflow through `reportState`, not here.
 //! - Ingest `409` on a chunk batch (the run already has a final state in control-api, e.g. a stop
-//!   stored `stopped` before the cancel arrived) → [`ExecuteEnd::RunEnded`]: forwarding ends, the
-//!   pod is deleted, an info log. Not a failure (T124).
+//!   stored `stopped` before the cancel arrived) → [`ExecuteEnd::RunEnded`]: forwarding ends, an
+//!   info log. Not a failure (T124).
 //!
-//! Pod deletion: `execute` deletes the pod after `Ok` or a fatal error. It cannot see the other
-//! ends (retries used up on a retryable error, a heartbeat timeout, the start-to-close timeout,
-//! a stop), so `RunWorkflow` also calls `deleteSandboxPod` ([`SandboxService::delete_sandbox_pod`])
-//! once after `executeInSandbox`, whatever its outcome (T118).
+//! Pod deletion (T159): `executeInSandbox` never deletes the pod. Only `RunWorkflow` deletes it,
+//! through `deleteSandboxPod` ([`SandboxService::delete_sandbox_pod`]), once after
+//! `executeInSandbox`, whatever its outcome (T118). Two attempts of one run can be live at once:
+//! an attempt on a worker that lost the server goes on, while the server times it out and the
+//! retry follows the same pod (T153). If the old attempt reaches `done` first and deleted the
+//! pod, the retry would fail the run with all output delivered. Pod lifetime (SC-008): the pod
+//! lives until the workflow's `deleteSandboxPod` runs, a few seconds after the runner ends.
 //!
 //! Cancellation (T063, `stop`): [`SandboxService::execute_or_cancel`] races `execute` against the
 //! activity's cancellation. On cancel it drops the follow (no further chunk is forwarded; an
@@ -42,7 +45,9 @@
 //! shutdown". The activity ends as on every cancel: forwarding stops, the pod stays. The SDK
 //! reports a cancel for a worker shutdown as a retryable failure (type `WorkerShutdown`), with the
 //! last heartbeat `lastSeq`. The server starts the retry at once, without the heartbeat timeout;
-//! the retry reattaches to the pod and continues after `lastSeq`.
+//! the retry reattaches to the pod and continues after `lastSeq`. A worker shutdown is a worker
+//! loss: it does not use the budget of sandbox errors (T158, `ExecuteProgress` in the parent
+//! module).
 //!
 //! Leak rule: error messages hold fixed text, HTTP codes, Kubernetes reasons, and the runner's
 //! `error` reason (readable by contract). Never the prompt, a token, a Secret name, a log line,
@@ -59,7 +64,10 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tracing::Instrument;
 
-use super::{ExecuteInSandboxInput, ReportStateInput};
+use super::metrics::{ActivityMetrics, Outcome, SandboxEvent};
+use super::{
+    DELETE_SANDBOX_POD, EXECUTE_IN_SANDBOX, ExecuteInSandboxInput, REPORT_STATE, ReportStateInput,
+};
 use crate::sandbox::pod::{PodRequest, SandboxConfig, build_pod, pod_name};
 use crate::workflows::run::RunOutcome;
 
@@ -306,6 +314,14 @@ impl SandboxError {
         }
     }
 
+    /// The same error, non-retryable: the last retryable sandbox error of the budget (T158).
+    pub fn into_final(self) -> Self {
+        Self {
+            retryable: false,
+            ..self
+        }
+    }
+
     /// Temporal failure: retryable or non-retryable, with the readable message.
     pub fn into_activity_error(self) -> temporalio_sdk::activities::ActivityError {
         let failure = if self.retryable {
@@ -544,8 +560,8 @@ pub enum ExecuteEnd {
     /// stopped. The pod stays (T153).
     Cancelled,
     /// control-api answered `409` to a chunk batch: the run already has a final state there
-    /// (e.g. a stop stored `stopped` before the cancel reached the activity). Forwarding ends,
-    /// the pod is deleted. Not a failure (T124).
+    /// (e.g. a stop stored `stopped` before the cancel reached the activity). Forwarding ends;
+    /// the workflow deletes the pod. Not a failure (T124).
     RunEnded,
 }
 
@@ -556,6 +572,7 @@ pub struct SandboxService {
     execute: ExecuteConfig,
     pods: Api<Pod>,
     ingest: IngestClient,
+    metrics: ActivityMetrics,
 }
 
 impl SandboxService {
@@ -564,12 +581,32 @@ impl SandboxService {
         execute: ExecuteConfig,
         kube: Client,
     ) -> Result<Self, reqwest::Error> {
+        Self::with_metrics(sandbox, execute, kube, ActivityMetrics::global())
+    }
+
+    /// Like [`new`](Self::new), with the meter that receives the metrics (tests, T157).
+    pub fn with_meter(
+        sandbox: SandboxConfig,
+        execute: ExecuteConfig,
+        kube: Client,
+        meter: &telemetry::RedactingMeter,
+    ) -> Result<Self, reqwest::Error> {
+        Self::with_metrics(sandbox, execute, kube, ActivityMetrics::new(meter))
+    }
+
+    fn with_metrics(
+        sandbox: SandboxConfig,
+        execute: ExecuteConfig,
+        kube: Client,
+        metrics: ActivityMetrics,
+    ) -> Result<Self, reqwest::Error> {
         let ingest = IngestClient::new(&execute.ingest_url, &execute.ingest_token)?;
         Ok(Self {
             pods: Api::namespaced(kube, &sandbox.namespace),
             sandbox,
             execute,
             ingest,
+            metrics,
         })
     }
 
@@ -584,9 +621,14 @@ impl SandboxService {
         &self,
         input: &ReportStateInput,
     ) -> Result<Option<RunOutcome>, SandboxError> {
-        self.report_state_inner(input)
+        let started = std::time::Instant::now();
+        let result = self
+            .report_state_inner(input)
             .instrument(telemetry::run_span(&input.run_id))
-            .await
+            .await;
+        let outcome = Outcome::of(&result, |e| e.retryable);
+        self.metrics.record(REPORT_STATE, outcome, started);
+        result
     }
 
     async fn report_state_inner(
@@ -635,11 +677,13 @@ impl SandboxService {
             .execute_inner(input, after_seq, heartbeat)
             .instrument(telemetry::run_span(&input.run_id))
             .await;
-        let result = match result {
+        // The pod stays in every case: only `deleteSandboxPod` deletes it (T159).
+        match result {
             Ok(()) => Ok(ExecuteEnd::Done),
             // T124: the run already has a final state in control-api (normally a stop that was
             // stored before the cancel reached this activity). Forwarding ends here.
             Err(e) if e.run_ended => {
+                self.metrics.event(SandboxEvent::RunEnded);
                 tracing::info!(
                     run_id = %input.run_id,
                     "the run has ended in control-api: forwarding stopped"
@@ -647,15 +691,7 @@ impl SandboxService {
                 Ok(ExecuteEnd::RunEnded)
             }
             Err(e) => Err(e),
-        };
-        // The run ends after `Ok` or a fatal error. A retryable error keeps the pod: the next
-        // attempt reattaches to it.
-        if result.as_ref().is_ok() || result.as_ref().is_err_and(|e| !e.retryable) {
-            self.delete_pod(&input.run_id)
-                .instrument(telemetry::run_span(&input.run_id))
-                .await;
         }
-        result
     }
 
     /// [`execute`](Self::execute) until `cancelled` resolves. On cancel: stop forwarding, keep the
@@ -670,16 +706,24 @@ impl SandboxService {
         heartbeat: &(dyn Fn(u32) + Send + Sync),
         cancelled: impl std::future::Future<Output = ()>,
     ) -> Result<ExecuteEnd, SandboxError> {
-        tokio::select! {
+        let started = std::time::Instant::now();
+        let result = tokio::select! {
             // Biased: a cancel that is already there wins, so nothing more is forwarded.
             biased;
             () = cancelled => {
                 // Dropping the `execute` future ends the log follow and any batch not yet sent.
                 tracing::info!(run_id = %input.run_id, "run cancelled: forwarding stopped, the sandbox pod stays");
+                self.metrics.event(SandboxEvent::Cancelled);
                 Ok(ExecuteEnd::Cancelled)
             }
             result = self.execute(input, after_seq, heartbeat) => result,
-        }
+        };
+        let outcome = match &result {
+            Ok(ExecuteEnd::Cancelled) => Outcome::Cancelled,
+            other => Outcome::of(other, |e| e.retryable),
+        };
+        self.metrics.record(EXECUTE_IN_SANDBOX, outcome, started);
+        result
     }
 
     async fn execute_inner(
@@ -701,20 +745,17 @@ impl SandboxService {
         self.follow(input, &name, after_seq, &mut beat).await
     }
 
-    /// Deletes the sandbox pod `run-<runId>` once the run ends. Idempotent: a missing pod is fine. A failed
-    /// delete is logged and does not change the run result.
-    pub async fn delete_pod(&self, run_id: &str) {
-        if let Err(e) = self.delete_pod_inner(run_id).await {
-            tracing::warn!(run_id, error = %e, "sandbox pod delete failed");
-        }
-    }
-
     /// `deleteSandboxPod`: deletes the pod `run-<runId>`. Idempotent: `404` (no pod) is success.
     /// `409`, `429` and `5xx` are retryable; other API errors are not.
     pub async fn delete_sandbox_pod(&self, run_id: &str) -> Result<(), SandboxError> {
-        self.delete_pod_inner(run_id)
+        let started = std::time::Instant::now();
+        let result = self
+            .delete_pod_inner(run_id)
             .instrument(telemetry::run_span(run_id))
-            .await
+            .await;
+        let outcome = Outcome::of(&result, |e| e.retryable);
+        self.metrics.record(DELETE_SANDBOX_POD, outcome, started);
+        result
     }
 
     async fn delete_pod_inner(&self, run_id: &str) -> Result<(), SandboxError> {
@@ -740,6 +781,7 @@ impl SandboxService {
             // Output was forwarded before: only the same pod can continue it.
             return match self.pods.get(name).await {
                 Ok(_) => {
+                    self.metrics.event(SandboxEvent::PodReattached);
                     tracing::info!(run_id = %input.run_id, after_seq, "reattached to the sandbox pod");
                     Ok(())
                 }
@@ -759,10 +801,12 @@ impl SandboxService {
         );
         match self.pods.create(&PostParams::default(), &pod).await {
             Ok(_) => {
+                self.metrics.event(SandboxEvent::PodCreated);
                 tracing::info!(run_id = %input.run_id, "sandbox pod created");
                 Ok(())
             }
             Err(e) if api_code(&e) == Some(409) => {
+                self.metrics.event(SandboxEvent::PodReattached);
                 tracing::info!(run_id = %input.run_id, "sandbox pod exists: reattached");
                 Ok(())
             }
@@ -934,10 +978,12 @@ impl SandboxService {
                         }
                         Ok(RunnerLine::Done) => {
                             self.flush(input, &mut batch, last, beat).await?;
+                            self.metrics.event(SandboxEvent::RunnerDone);
                             return Ok(StreamEnd::Done);
                         }
                         Ok(RunnerLine::Error { reason }) => {
                             self.flush(input, &mut batch, last, beat).await?;
+                            self.metrics.event(SandboxEvent::RunnerError);
                             tracing::warn!(run_id = %input.run_id, "runner reported an error");
                             return Err(SandboxError::fatal(reason));
                         }
@@ -973,6 +1019,7 @@ impl SandboxService {
                 &ChunksBody { items: batch },
             )
             .await?;
+        self.metrics.chunks_forwarded(batch.len());
         batch.clear();
         *last = newest;
         beat.now(newest);

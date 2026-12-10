@@ -24,6 +24,8 @@ export interface Stack {
   captured: Captured[];
   /** If set: the proxy forwards the response up to this many text deltas, then sends nothing more. */
   stallAfterDeltas: number | undefined;
+  /** If set: the proxy replaces the mock's stop reason `end_turn` with this one (e.g. `max_tokens`). */
+  stopReason: string | undefined;
   control: (method: string, path: string, body?: unknown) => Promise<void>;
   close: () => Promise<void>;
 }
@@ -69,6 +71,18 @@ export async function startStack(): Promise<Stack> {
           headers: req.headers,
         },
         (ur) => {
+          const stopReason = stack.stopReason;
+          if (stopReason !== undefined) {
+            // The body length changes: drop content-length (non-streamed replies).
+            const headers = { ...ur.headers };
+            delete headers["content-length"];
+            res.writeHead(ur.statusCode ?? 502, headers);
+            const from = '"stop_reason":"end_turn"';
+            const to = `"stop_reason":${JSON.stringify(stopReason)}`;
+            ur.on("data", (c: Buffer) => res.write(c.toString("utf8").replaceAll(from, to)));
+            ur.on("end", () => res.end());
+            return;
+          }
           res.writeHead(ur.statusCode ?? 502, ur.headers);
           const limit = stack.stallAfterDeltas;
           if (limit === undefined) {
@@ -95,6 +109,7 @@ export async function startStack(): Promise<Stack> {
     mockUrl,
     captured,
     stallAfterDeltas: undefined,
+    stopReason: undefined,
     control: async (method, path, body) => {
       await fetch(`${mockUrl}${path}`, {
         method,

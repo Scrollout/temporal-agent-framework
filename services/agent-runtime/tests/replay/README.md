@@ -32,4 +32,5 @@ US2 (T060): `cargo test --test stop` writes `us2-stop-while-streaming`, `us2-sto
 T124: `us2-stop-and-run-ended-in-one-task`: the stop signal and the end of `executeInSandbox` are in one workflow task; the run ends `stopped`.
 T125: `us2-stop-stored-after-completion`: the `reportState` answer carries the stored state `stopped`; the result is `stopped`.
 Both record with the same switch (`cargo test --test stop`).
+T158: `us4-sandbox-errors-with-worker-loss-budget` (`cargo test --test run_workflow -- --exact the_retry_policy_leaves_room_for_worker_loss`) and `us4-worker-shutdowns` (`cargo test --test worker_shutdown -- --exact worker_shutdowns_beyond_the_sandbox_error_budget_do_not_fail_the_run`) have the `worker-loss-budget` patch marker; the older histories do not.
 Record only for new cases: never overwrite a committed history. Check the files for `rtk_` and `sk-ant-` (the harness checks too).

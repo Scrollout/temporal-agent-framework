@@ -21,7 +21,8 @@ metadata:
   namespace: agents-sandbox
   labels: {app.kubernetes.io/name: agent-runtime}
 rules:
-  # Sandbox pod run-<runId>: create, reattach on retry (get), delete on cancel or end.
+  # Sandbox pod run-<runId>: create, reattach on retry (get), delete once the run ends (only
+  # deleteSandboxPod deletes; executeInSandbox never does, T153, T159).
   # NOTE for T054: waiting for the pod to start MUST poll with `get`. kube-rs `await_condition`
   # or a watcher needs `list` and `watch`; add them in T054 only if the code uses them.
   - apiGroups: [""]

@@ -8,7 +8,9 @@
 //!   on purpose: `cargo test --test sandbox_pod -- --ignored`.
 use std::collections::BTreeSet;
 
-use agent_runtime::sandbox::pod::{PodRequest, RunnerBackend, SandboxConfig, build_pod, pod_name};
+use agent_runtime::sandbox::pod::{
+    PodRequest, RunnerBackend, RunnerLimits, SandboxConfig, build_pod, pod_name,
+};
 use k8s_openapi::api::core::v1::{Container, EnvVar, Pod, PodSpec};
 
 const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -28,6 +30,14 @@ fn config() -> SandboxConfig {
         backend: RunnerBackend::AgentSdk,
         run_as_user: 65532,
         probe_egress_url: None,
+        // Not the runner defaults (5, 40, 30, 60, 8192): proves the values are not hard-coded.
+        runner_limits: RunnerLimits {
+            max_requests: Some(4),
+            retry_window_seconds: Some(35),
+            request_timeout_seconds: Some(25),
+            idle_timeout_seconds: Some(55),
+            max_answer_tokens: Some(4096),
+        },
     }
 }
 
@@ -230,6 +240,104 @@ fn runner_env_comes_from_config_and_request() {
     );
     assert_eq!(env_value(&pod, "RUNNER_MODEL"), "model-under-test");
     assert_eq!(env_value(&pod, "RUNNER_BACKEND"), "agent_sdk");
+}
+
+#[test]
+fn runner_limits_come_from_config() {
+    let pod = pod();
+    assert_eq!(env_value(&pod, "RUNNER_MAX_REQUESTS"), "4");
+    assert_eq!(env_value(&pod, "RUNNER_RETRY_WINDOW_SECONDS"), "35");
+    assert_eq!(env_value(&pod, "RUNNER_REQUEST_TIMEOUT_SECONDS"), "25");
+    assert_eq!(env_value(&pod, "RUNNER_IDLE_TIMEOUT_SECONDS"), "55");
+    assert_eq!(env_value(&pod, "RUNNER_MAX_ANSWER_TOKENS"), "4096");
+}
+
+#[test]
+fn unset_runner_limits_leave_the_runner_defaults() {
+    let mut cfg = config();
+    cfg.runner_limits = RunnerLimits::default();
+    let pod = build_pod(&cfg, &request());
+    let names: Vec<&str> = container(&pod)
+        .env
+        .iter()
+        .flatten()
+        .map(|e| e.name.as_str())
+        .collect();
+    for name in [
+        "RUNNER_MAX_REQUESTS",
+        "RUNNER_RETRY_WINDOW_SECONDS",
+        "RUNNER_REQUEST_TIMEOUT_SECONDS",
+        "RUNNER_IDLE_TIMEOUT_SECONDS",
+        "RUNNER_MAX_ANSWER_TOKENS",
+    ] {
+        assert!(!names.contains(&name), "{name} absent: {names:?}");
+    }
+}
+
+#[test]
+fn config_reads_the_runner_limits_from_the_environment() {
+    let env = std::collections::BTreeMap::from([
+        (
+            "AGENT_RUNTIME_SANDBOX_NAMESPACE",
+            "agents-sandbox".to_owned(),
+        ),
+        (
+            "AGENT_RUNTIME_SANDBOX_IMAGE",
+            format!("registry.example.test/r@{DIGEST}"),
+        ),
+        ("AGENT_RUNTIME_SANDBOX_RUNTIME_CLASS", "rc".to_owned()),
+        ("AGENT_RUNTIME_SANDBOX_CPU_REQUEST", "100m".to_owned()),
+        ("AGENT_RUNTIME_SANDBOX_CPU_LIMIT", "1".to_owned()),
+        ("AGENT_RUNTIME_SANDBOX_MEMORY_REQUEST", "128Mi".to_owned()),
+        ("AGENT_RUNTIME_SANDBOX_MEMORY_LIMIT", "512Mi".to_owned()),
+        (
+            "AGENT_RUNTIME_SANDBOX_BROKER_URL",
+            "http://b.test:8080".to_owned(),
+        ),
+        ("AGENT_RUNTIME_RUNNER_MODEL", "m".to_owned()),
+        ("AGENT_RUNTIME_RUNNER_BACKEND", "messages_api".to_owned()),
+        ("AGENT_RUNTIME_RUNNER_MAX_REQUESTS", "3".to_owned()),
+        ("AGENT_RUNTIME_RUNNER_RETRY_WINDOW_SECONDS", "20".to_owned()),
+        (
+            "AGENT_RUNTIME_RUNNER_REQUEST_TIMEOUT_SECONDS",
+            " 15 ".to_owned(),
+        ),
+        ("AGENT_RUNTIME_RUNNER_IDLE_TIMEOUT_SECONDS", "45".to_owned()),
+        ("AGENT_RUNTIME_RUNNER_MAX_ANSWER_TOKENS", "8192".to_owned()),
+    ]);
+    let cfg = SandboxConfig::from_lookup(|n| env.get(n).cloned()).expect("valid");
+    assert_eq!(
+        cfg.runner_limits,
+        RunnerLimits {
+            max_requests: Some(3),
+            retry_window_seconds: Some(20),
+            request_timeout_seconds: Some(15),
+            idle_timeout_seconds: Some(45),
+            max_answer_tokens: Some(8192),
+        }
+    );
+    let names = [
+        "AGENT_RUNTIME_RUNNER_MAX_REQUESTS",
+        "AGENT_RUNTIME_RUNNER_RETRY_WINDOW_SECONDS",
+        "AGENT_RUNTIME_RUNNER_REQUEST_TIMEOUT_SECONDS",
+        "AGENT_RUNTIME_RUNNER_IDLE_TIMEOUT_SECONDS",
+        "AGENT_RUNTIME_RUNNER_MAX_ANSWER_TOKENS",
+    ];
+    // Tuning values: unset ones leave the runner defaults (contract section 4).
+    let mut unset = env.clone();
+    unset.retain(|k, _| !names.contains(k));
+    let cfg = SandboxConfig::from_lookup(|n| unset.get(n).cloned()).expect("valid");
+    assert_eq!(cfg.runner_limits, RunnerLimits::default());
+    for name in names {
+        for bad in ["0", "-1", "1.5", "lots"] {
+            let mut env = env.clone();
+            env.insert(name, bad.to_owned());
+            let msg = SandboxConfig::from_lookup(|n| env.get(n).cloned())
+                .unwrap_err()
+                .to_string();
+            assert!(msg.contains(name), "{name}={bad}: {msg}");
+        }
+    }
 }
 
 #[test]

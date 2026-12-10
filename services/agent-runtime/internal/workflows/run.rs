@@ -33,14 +33,16 @@ use crate::activities::{ExecuteInSandboxInput, ReportStateInput, RunActivities};
 /// Workflow type name.
 pub const WORKFLOW_TYPE: &str = "agent-runtime.RunWorkflow";
 
-/// Retry policy of `executeInSandbox`: T038 MUST set `maximum_attempts` to this value and
-/// `initial_interval` to this value (coefficient 2.0), so a retryable failure ends in
-/// `failed` within a few seconds. The tests rely on both constants.
+/// Budget of sandbox errors of `executeInSandbox`: the attempt with the third retryable sandbox
+/// error ends the run `failed` ([`ExecuteProgress`](crate::activities::ExecuteProgress)). First
+/// retry after `EXECUTE_RETRY_INITIAL_INTERVAL` (coefficient 2.0), so sandbox errors end the run
+/// within a few seconds. Without the [`WORKER_LOSS_BUDGET_PATCH`] marker this is also the
+/// attempt limit of the retry policy.
 pub const EXECUTE_MAX_ATTEMPTS: i32 = 3;
 pub const EXECUTE_RETRY_INITIAL_INTERVAL: Duration = Duration::from_millis(200);
 
 /// `executeInSandbox` limit per attempt. The tracer bullet has no run duration limit in the
-/// spec; 30 min bounds a stuck sandbox. T039+ MAY tighten it from configuration.
+/// spec; 30 min bounds a stuck sandbox. A fixed value (contract section 1).
 pub const EXECUTE_START_TO_CLOSE: Duration = Duration::from_secs(30 * 60);
 /// `executeInSandbox` MUST heartbeat `lastSeq` at least this often. A dead worker is detected
 /// after this time and the retry reattaches to the pod.
@@ -60,6 +62,15 @@ pub const REPORT_STATE_MAX_RETRY_INTERVAL: Duration = Duration::from_secs(60);
 /// Patch marker of `deleteSandboxPod` (T118). Histories recorded before it replay without the
 /// activity; new runs record the marker and delete the pod.
 pub const DELETE_SANDBOX_POD_PATCH: &str = "delete-sandbox-pod";
+
+/// Worker losses one run can take: worker shutdowns, heartbeat timeouts and start-to-close
+/// timeouts of `executeInSandbox` (T158). They do not use the budget of
+/// [`EXECUTE_MAX_ATTEMPTS`] sandbox errors. A safety cap, so the retries end.
+pub const MAX_WORKER_LOSSES: i32 = 20;
+
+/// Patch marker of the worker-loss budget (T158). Histories recorded before it replay with the
+/// old retry policy (`EXECUTE_MAX_ATTEMPTS` attempts in all).
+pub const WORKER_LOSS_BUDGET_PATCH: &str = "worker-loss-budget";
 
 /// Longest `failureReason` the workflow stores (characters).
 pub const MAX_FAILURE_REASON_CHARS: usize = 500;
@@ -103,7 +114,15 @@ pub struct RunWorkflow {
     stop_requested: bool,
 }
 
-fn execute_options() -> ActivityOptions {
+/// Options of `executeInSandbox`. With `worker_loss_budget` (T158) the server allows
+/// `EXECUTE_MAX_ATTEMPTS + MAX_WORKER_LOSSES` attempts: the activity ends the retries itself
+/// after `EXECUTE_MAX_ATTEMPTS` sandbox errors, and every other attempt end is a worker loss.
+fn execute_options(worker_loss_budget: bool) -> ActivityOptions {
+    let maximum_attempts = if worker_loss_budget {
+        EXECUTE_MAX_ATTEMPTS + MAX_WORKER_LOSSES
+    } else {
+        EXECUTE_MAX_ATTEMPTS
+    };
     ActivityOptions::with_start_to_close_timeout(EXECUTE_START_TO_CLOSE)
         .heartbeat_timeout(EXECUTE_HEARTBEAT_TIMEOUT)
         // On `stop`, wait until the activity has stopped forwarding. The workflow deletes the pod.
@@ -112,7 +131,7 @@ fn execute_options() -> ActivityOptions {
             RetryPolicy::builder()
                 .initial_interval(EXECUTE_RETRY_INITIAL_INTERVAL)
                 .backoff_coefficient(2.0)
-                .maximum_attempts(EXECUTE_MAX_ATTEMPTS as u32)
+                .maximum_attempts(maximum_attempts as u32)
                 .build(),
         )
         .build()
@@ -219,6 +238,7 @@ impl RunWorkflow {
                 failure_reason: None,
             },
             Ok(token) => {
+                let worker_loss_budget = ctx.patched(WORKER_LOSS_BUDGET_PATCH);
                 // `None`: `stop` arrived first and the activity has handled the cancellation.
                 let executed = {
                     let mut execute = pin!(ctx.execute_activity(
@@ -229,7 +249,7 @@ impl RunWorkflow {
                             prompt,
                             secret_name: token.secret_name,
                         },
-                        execute_options(),
+                        execute_options(worker_loss_budget),
                     ));
                     let mut stop = pin!(ctx.wait_condition(|w| w.stop_requested));
                     // Biased: if the activity ended in the same task as the stop, its branch runs;
@@ -246,9 +266,11 @@ impl RunWorkflow {
                 };
                 // T124: a stop that is set when the activity ends wins over its result.
                 let stopped = ctx.state(|w| w.stop_requested);
-                // Delete the pod once, whatever the outcome. `executeInSandbox` cannot delete it
-                // when its retries end on a retryable error or a timeout. A failed delete does
-                // not change the run state.
+                // Delete the pod once, whatever the outcome. This is the only pod delete (T159):
+                // `executeInSandbox` never deletes it, because an old attempt can end while its
+                // retry still follows the pod. So the pod lives until here (SC-008). A failed
+                // delete does not change the run state. Histories without the marker (runs
+                // started before T118) have no delete here.
                 if ctx.patched(DELETE_SANDBOX_POD_PATCH) {
                     let _ = ctx
                         .execute_activity(

@@ -20,14 +20,26 @@ pub const ENV_TASK_QUEUE_PREFIX: &str = "AGENT_RUNTIME_TASK_QUEUE_PREFIX";
 pub const TASK_QUEUE_SUFFIX: &str = "runs";
 /// Optional: longest wait for running activities after SIGTERM, in whole seconds (T154). Then the
 /// SDK cancels them; `executeInSandbox` ends with a retryable failure and another worker retries
-/// at once. The Deployment's `terminationGracePeriodSeconds` must exceed this plus the telemetry
-/// flush.
+/// at once. Linked to `terminationGracePeriodSeconds` (30 s) in `deploy/base/deployment.yaml`
+/// (T164): the largest grace period plus the telemetry flush plus slack fits in it, so the
+/// kubelet never kills the worker before the hand-over. A test checks this.
 pub const ENV_SHUTDOWN_GRACE_SECONDS: &str = "AGENT_RUNTIME_SHUTDOWN_GRACE_SECONDS";
 /// Default of [`ENV_SHUTDOWN_GRACE_SECONDS`]: a tuning value, so it may default. Same value as
 /// the overlays.
 pub const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
-/// Upper bound of [`ENV_SHUTDOWN_GRACE_SECONDS`].
-const MAX_SHUTDOWN_GRACE_SECONDS: u64 = 300;
+/// Upper bound of [`ENV_SHUTDOWN_GRACE_SECONDS`]: 10 s + 15 s flush + 5 s slack = 30 s, the
+/// `terminationGracePeriodSeconds`. If you raise it: raise that value too.
+const MAX_SHUTDOWN_GRACE_SECONDS: u64 = 10;
+/// Longest telemetry flush at exit: traces, logs and metrics, 5 s each.
+const TELEMETRY_FLUSH: Duration = Duration::from_secs(15);
+/// Time for the hand-over of a cancelled attempt and the process exit.
+const SHUTDOWN_SLACK: Duration = Duration::from_secs(5);
+/// `terminationGracePeriodSeconds` of `deploy/base/deployment.yaml` (a test reads the file).
+const TERMINATION_GRACE_PERIOD_SECONDS: u64 = 30;
+const _: () = assert!(
+    MAX_SHUTDOWN_GRACE_SECONDS + TELEMETRY_FLUSH.as_secs() + SHUTDOWN_SLACK.as_secs()
+        <= TERMINATION_GRACE_PERIOD_SECONDS
+);
 
 /// Temporal part of the worker settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -364,17 +376,40 @@ mod tests {
         assert_eq!(DEFAULT_SHUTDOWN_GRACE, Duration::from_secs(5));
 
         let mut env = full();
-        env.insert(ENV_SHUTDOWN_GRACE_SECONDS, " 12 ".to_owned());
-        assert_eq!(parse(&env).unwrap().shutdown_grace, Duration::from_secs(12));
+        env.insert(ENV_SHUTDOWN_GRACE_SECONDS, " 10 ".to_owned());
+        assert_eq!(parse(&env).unwrap().shutdown_grace, Duration::from_secs(10));
         env.insert(ENV_SHUTDOWN_GRACE_SECONDS, "0".to_owned());
         assert_eq!(parse(&env).unwrap().shutdown_grace, Duration::ZERO);
 
-        for bad in ["-1", "5s", "301"] {
+        // T164: above 10 s, the pod gets SIGKILL before the hand-over and the flush end.
+        for bad in ["-1", "5s", "11", "301"] {
             env.insert(ENV_SHUTDOWN_GRACE_SECONDS, bad.to_owned());
             let text = parse(&env).unwrap_err().to_string();
             assert!(text.contains(ENV_SHUTDOWN_GRACE_SECONDS), "{text}");
             assert!(!text.contains(bad), "{text}");
         }
+    }
+
+    /// T164: the largest grace period plus the telemetry flush ends before the kubelet sends
+    /// SIGKILL (`terminationGracePeriodSeconds` of `deploy/base/deployment.yaml`).
+    #[test]
+    fn the_largest_grace_period_fits_the_pod_termination_period() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/deploy/base/deployment.yaml");
+        let text = std::fs::read_to_string(path).expect("deployment.yaml");
+        let deployment: serde_yaml::Value = serde_yaml::from_str(&text).expect("YAML");
+        let termination = deployment["spec"]["template"]["spec"]["terminationGracePeriodSeconds"]
+            .as_u64()
+            .expect("terminationGracePeriodSeconds");
+        assert_eq!(termination, TERMINATION_GRACE_PERIOD_SECONDS);
+        let needed =
+            MAX_SHUTDOWN_GRACE_SECONDS + TELEMETRY_FLUSH.as_secs() + SHUTDOWN_SLACK.as_secs();
+        assert!(
+            needed <= termination,
+            "grace {MAX_SHUTDOWN_GRACE_SECONDS} s + flush {:?} + slack {:?} > {termination} s",
+            TELEMETRY_FLUSH,
+            SHUTDOWN_SLACK
+        );
+        assert!(DEFAULT_SHUTDOWN_GRACE.as_secs() <= MAX_SHUTDOWN_GRACE_SECONDS);
     }
 
     #[test]

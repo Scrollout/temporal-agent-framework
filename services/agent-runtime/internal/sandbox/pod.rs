@@ -30,6 +30,13 @@ pub const ENV_MEMORY_LIMIT: &str = "AGENT_RUNTIME_SANDBOX_MEMORY_LIMIT";
 pub const ENV_SANDBOX_BROKER_URL: &str = "AGENT_RUNTIME_SANDBOX_BROKER_URL";
 pub const ENV_RUNNER_MODEL: &str = "AGENT_RUNTIME_RUNNER_MODEL";
 pub const ENV_RUNNER_BACKEND: &str = "AGENT_RUNTIME_RUNNER_BACKEND";
+/// Optional runner limits (contract section 4). Tuning values: if unset, the pod gets no
+/// variable and the runner uses its default. Each is a whole number greater than 0.
+pub const ENV_RUNNER_MAX_REQUESTS: &str = "AGENT_RUNTIME_RUNNER_MAX_REQUESTS";
+pub const ENV_RUNNER_RETRY_WINDOW_SECONDS: &str = "AGENT_RUNTIME_RUNNER_RETRY_WINDOW_SECONDS";
+pub const ENV_RUNNER_REQUEST_TIMEOUT_SECONDS: &str = "AGENT_RUNTIME_RUNNER_REQUEST_TIMEOUT_SECONDS";
+pub const ENV_RUNNER_IDLE_TIMEOUT_SECONDS: &str = "AGENT_RUNTIME_RUNNER_IDLE_TIMEOUT_SECONDS";
+pub const ENV_RUNNER_MAX_ANSWER_TOKENS: &str = "AGENT_RUNTIME_RUNNER_MAX_ANSWER_TOKENS";
 /// Optional: `runAsUser`/`runAsGroup`. Default [`DEFAULT_RUN_AS_USER`].
 pub const ENV_RUN_AS_USER: &str = "AGENT_RUNTIME_SANDBOX_RUN_AS_USER";
 /// Optional, test clusters only: base URL the runner tries to reach directly. If set, the
@@ -64,7 +71,42 @@ impl RunnerBackend {
     }
 }
 
-/// Sandbox settings. All values come from configuration; there are no defaults here.
+/// Runner limits (contract section 4). `None`: the pod gets no variable; the runner default applies.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunnerLimits {
+    /// `RUNNER_MAX_REQUESTS`: model requests in total, retries included.
+    pub max_requests: Option<u32>,
+    /// `RUNNER_RETRY_WINDOW_SECONDS`: time limit for retries on 429/529.
+    pub retry_window_seconds: Option<u32>,
+    /// `RUNNER_REQUEST_TIMEOUT_SECONDS`: time limit for the response headers of one request.
+    pub request_timeout_seconds: Option<u32>,
+    /// `RUNNER_IDLE_TIMEOUT_SECONDS`: time limit with no stream data.
+    pub idle_timeout_seconds: Option<u32>,
+    /// `RUNNER_MAX_ANSWER_TOKENS`: answer-token cap of both backends.
+    pub max_answer_tokens: Option<u32>,
+}
+
+impl RunnerLimits {
+    /// Pairs of runner variable name and value, for the set values only.
+    fn env(&self) -> Vec<(&'static str, u32)> {
+        [
+            ("RUNNER_MAX_REQUESTS", self.max_requests),
+            ("RUNNER_RETRY_WINDOW_SECONDS", self.retry_window_seconds),
+            (
+                "RUNNER_REQUEST_TIMEOUT_SECONDS",
+                self.request_timeout_seconds,
+            ),
+            ("RUNNER_IDLE_TIMEOUT_SECONDS", self.idle_timeout_seconds),
+            ("RUNNER_MAX_ANSWER_TOKENS", self.max_answer_tokens),
+        ]
+        .into_iter()
+        .filter_map(|(name, value)| value.map(|v| (name, v)))
+        .collect()
+    }
+}
+
+/// Sandbox settings. All values come from configuration. Only the user and the runner limits
+/// may default.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxConfig {
     /// Namespace of the sandbox pods (e.g. `agents-sandbox`).
@@ -88,6 +130,8 @@ pub struct SandboxConfig {
     /// Probe mode (credential probe test, quickstart scenario 11): `PROBE_EGRESS_URL` of the
     /// runner. `None` (always in prod): the runner runs normally.
     pub probe_egress_url: Option<String>,
+    /// Runner limits; unset values leave the runner defaults.
+    pub runner_limits: RunnerLimits,
 }
 
 /// One run. `token_secret_name` is the Secret from `issueRunToken` (key `token`).
@@ -165,7 +209,24 @@ impl SandboxConfig {
             }),
         };
         let probe_egress_url = get(ENV_PROBE_EGRESS_URL);
+        let mut limit = |name: &'static str| {
+            get(name).and_then(|v| match v.parse::<u32>() {
+                Ok(n) if n > 0 => Some(n),
+                _ => {
+                    invalid.push(format!("{name} must be a whole number greater than 0"));
+                    None
+                }
+            })
+        };
+        let runner_limits = RunnerLimits {
+            max_requests: limit(ENV_RUNNER_MAX_REQUESTS),
+            retry_window_seconds: limit(ENV_RUNNER_RETRY_WINDOW_SECONDS),
+            request_timeout_seconds: limit(ENV_RUNNER_REQUEST_TIMEOUT_SECONDS),
+            idle_timeout_seconds: limit(ENV_RUNNER_IDLE_TIMEOUT_SECONDS),
+            max_answer_tokens: limit(ENV_RUNNER_MAX_ANSWER_TOKENS),
+        };
         let config = Self {
+            runner_limits,
             probe_egress_url,
             namespace,
             image,
@@ -359,6 +420,9 @@ pub fn build_pod(config: &SandboxConfig, request: &PodRequest) -> Pod {
         literal("RUNNER_BACKEND", config.backend.as_env_value()),
         literal("RUNNER_STATE_DIR", STATE_DIR),
     ];
+    for (name, value) in config.runner_limits.env() {
+        env.push(literal(name, &value.to_string()));
+    }
     if let Some(url) = &config.probe_egress_url {
         env.push(literal("RUNNER_MODE", "probe"));
         env.push(literal("PROBE_EGRESS_URL", url));
@@ -508,6 +572,19 @@ mod tests {
                 .to_string()
                 .contains(ENV_RUN_AS_USER)
         );
+    }
+
+    #[test]
+    fn runner_limits_are_optional_and_named_when_invalid() {
+        let cfg = load(&full_env()).expect("valid");
+        assert_eq!(cfg.runner_limits, RunnerLimits::default());
+        let mut env = full_env();
+        env.insert(ENV_RUNNER_MAX_ANSWER_TOKENS, "8192".to_owned());
+        env.insert(ENV_RUNNER_IDLE_TIMEOUT_SECONDS, "abc".to_owned());
+        let msg = load(&env).unwrap_err().to_string();
+        assert!(msg.contains(ENV_RUNNER_IDLE_TIMEOUT_SECONDS), "{msg}");
+        assert!(!msg.contains(ENV_RUNNER_MAX_ANSWER_TOKENS), "{msg}");
+        assert!(!msg.contains("abc"), "{msg}");
     }
 
     #[test]

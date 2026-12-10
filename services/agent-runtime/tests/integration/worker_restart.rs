@@ -284,8 +284,8 @@ async fn a_worker_restart_reattaches_from_the_heartbeat_and_loses_no_chunk() {
             .iter()
             .filter(|r| *r == &format!("DELETE pod {}", pod_name(RUN_ID)))
             .count(),
-        2,
-        "the activity and deleteSandboxPod delete the pod once the run ends: {:?}",
+        1,
+        "only deleteSandboxPod deletes the pod, once the run ends (T159): {:?}",
         f.requests
     );
     assert!(f.pod.is_none(), "no pod remains");

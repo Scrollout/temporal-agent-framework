@@ -61,6 +61,8 @@ pub struct Fake {
     pub chunks: Vec<(u64, String)>,
     /// Paths of every ingest call.
     pub ingest_paths: Vec<String>,
+    /// control-api answers `503` to chunks (a retryable sandbox error of `executeInSandbox`).
+    pub chunks_unavailable: bool,
 }
 
 pub type Shared = Arc<Mutex<Fake>>;
@@ -204,10 +206,14 @@ pub async fn broker_revoke() -> StatusCode {
     StatusCode::NO_CONTENT
 }
 
-/// control-api ingest: records chunk items; answers `204`.
+/// control-api ingest: records chunk items; answers `204` (or `503` to chunks, if set).
 pub async fn ingest(State(s): State<Shared>, uri: Uri, body: Bytes) -> StatusCode {
     let mut f = s.lock().unwrap();
     let path = uri.path().to_owned();
+    if path.ends_with("/chunks") && f.chunks_unavailable {
+        f.ingest_paths.push(path);
+        return StatusCode::SERVICE_UNAVAILABLE;
+    }
     if path.ends_with("/chunks") {
         let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
         for item in body["items"].as_array().cloned().unwrap_or_default() {
@@ -298,6 +304,7 @@ pub fn activities(fake_addr: SocketAddr) -> RunActivities {
         backend: RunnerBackend::MessagesApi,
         run_as_user: 65532,
         probe_egress_url: None,
+        runner_limits: Default::default(),
     };
     let execute = ExecuteConfig {
         ingest_url: format!("http://{fake_addr}"),
@@ -348,6 +355,7 @@ pub async fn wait_for(what: &str, limit: Duration, mut ready: impl FnMut() -> bo
 }
 
 /// `lastSeq` in the heartbeat details that the server holds for the running `executeInSandbox`.
+/// The details are `{ lastSeq, sandboxErrors }` (T158) or, before T158, a bare `lastSeq`.
 pub async fn server_heartbeat<W: temporalio_common::HasWorkflowDefinition>(
     handle: &temporalio_client::WorkflowHandle<Client, W>,
 ) -> Option<u32> {
@@ -365,7 +373,9 @@ pub async fn server_heartbeat<W: temporalio_common::HasWorkflowDefinition>(
                 .is_some_and(|t| t.name == "executeInSandbox")
         })?;
     let payload = activity.heartbeat_details.as_ref()?.payloads.first()?;
-    serde_json::from_slice(&payload.data).ok()
+    let details: Value = serde_json::from_slice(&payload.data).ok()?;
+    let last_seq = details.get("lastSeq").unwrap_or(&details);
+    last_seq.as_u64().and_then(|n| u32::try_from(n).ok())
 }
 
 /// `(attempt, identity, last failure)` of the `ActivityTaskStarted` event of `executeInSandbox`.

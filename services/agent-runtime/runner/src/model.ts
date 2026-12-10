@@ -1,6 +1,7 @@
 // One streamed model request through the broker. Messages API, no tools, x-api-key only.
 // Limits (contract section 4): retries on 429/529 only, within maxRequests and retryWindowMs.
-// The answer itself has no total limit: it ends if no stream data arrives for idleMs.
+// The answer has no time limit: it ends if no stream data arrives for idleMs. Its length is capped
+// at maxAnswerTokens; a cut answer ends in an error.
 import Anthropic, { APIConnectionError, APIError } from "@anthropic-ai/sdk";
 import { emit } from "./emit.ts";
 
@@ -13,16 +14,18 @@ export interface Limits {
   requestTimeoutMs: number;
   /** Time limit with no stream data; a stalled stream then ends in an error. */
   idleMs: number;
+  /** Answer-token cap of both backends. */
+  maxAnswerTokens: number;
 }
 
-/** Contract section 4. Tests inject shorter limits through ModelOptions.limits. */
+/** Contract section 4 defaults. Production values come from the environment (config.ts). */
 export const LIMITS: Limits = {
   maxRequests: 5,
   retryWindowMs: 40_000,
   requestTimeoutMs: 30_000,
   idleMs: 60_000,
+  maxAnswerTokens: 8192,
 };
-const MAX_TOKENS = 1024;
 const MAX_BACKOFF_MS = 8_000;
 
 export class RunnerError extends Error {}
@@ -34,7 +37,7 @@ export interface ModelOptions {
   prompt: string;
   /** agent_sdk only: writable directory for Claude Code state. */
   stateDir?: string;
-  /** Tests only: shorter limits. Production uses LIMITS. */
+  /** Limits from the environment; tests inject shorter ones. Unset values use LIMITS. */
   limits?: Partial<Limits>;
 }
 
@@ -52,6 +55,11 @@ export function idleWatch(ms: number, onIdle: () => void): { touch: () => void; 
     },
     stop: () => clearTimeout(timer),
   };
+}
+
+/** Reason for an answer cut at the answer-token cap. */
+export function maxTokensReason(tokens: number): string {
+  return `The answer reached the maximum length of ${tokens} tokens.`;
 }
 
 export function idleReason(ms: number): string {
@@ -115,21 +123,26 @@ export async function streamAnswer(opts: ModelOptions): Promise<void> {
       const stream = client.messages.stream(
         {
           model: opts.model,
-          max_tokens: MAX_TOKENS,
+          max_tokens: limits.maxAnswerTokens,
           messages: [{ role: "user", content: opts.prompt }],
         },
         { signal: abort.signal },
       );
+      let cut = false;
       for await (const ev of stream) {
         idle.touch();
         if (ev.type === "content_block_delta" && ev.delta.type === "text_delta") {
           seq += 1;
           emit({ type: "chunk", seq, text: ev.delta.text });
+        } else if (ev.type === "message_delta" && ev.delta.stop_reason === "max_tokens") {
+          cut = true;
         }
       }
+      if (cut) throw new RunnerError(maxTokensReason(limits.maxAnswerTokens));
       return;
     } catch (e) {
       idle.stop();
+      if (e instanceof RunnerError) throw e;
       if (stalled) {
         console.error("model request failed: stream stalled");
         throw new RunnerError(idleReason(limits.idleMs));

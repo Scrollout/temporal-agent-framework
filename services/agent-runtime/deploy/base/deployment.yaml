@@ -11,7 +11,9 @@
 # AGENT_RUNTIME_SHUTDOWN_GRACE_SECONDS (5 s in every overlay). Then a running executeInSandbox ends
 # with a retryable failure, keeps its pod, and another worker retries it at once. After that the
 # telemetry flush takes up to 15 s (traces, logs, metrics: 5 s each). terminationGracePeriodSeconds
-# must exceed both: 5 + 15 + slack = 30. If you raise the grace period: raise this value too.
+# must exceed both. The worker accepts a grace period of at most 10 s (T164,
+# internal/config.rs): 10 + 15 + 5 s slack = 30. A unit test reads this file and checks the sum.
+# If you raise this value or that bound: change both.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -52,7 +54,7 @@ spec:
           volumeMounts:
             - {name: ingest, mountPath: /var/run/ingest, readOnly: true}
           resources:
-            # INITIAL values (R13: budgets come from the eval harness, T077).
+            # INITIAL values (R13: budgets come from the eval harness, T081, T082).
             requests: {cpu: 50m, memory: 64Mi}
             limits: {memory: 256Mi}
       volumes:

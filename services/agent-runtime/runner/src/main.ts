@@ -16,6 +16,7 @@ async function run(): Promise<void> {
     model: config.model,
     prompt: config.prompt,
     stateDir: config.stateDir,
+    limits: config.limits,
   };
   if (config.backend === "agent_sdk") await streamAnswerSdk(model);
   else await streamAnswer(model);
