@@ -3,20 +3,20 @@
 # kubectl port-forward (used by tools/e2e/us1_start_stream.sh) bypasses NetworkPolicy.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: {name: mock-model-ingress, namespace: agents}
+metadata: { name: mock-model-ingress, namespace: agents }
 spec:
-  podSelector: {matchLabels: {app.kubernetes.io/name: mock-model}}
+  podSelector: { matchLabels: { app.kubernetes.io/name: mock-model } }
   policyTypes: [Ingress]
   ingress:
-    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: credential-broker}}}]
-      ports: [{protocol: TCP, port: 8089}]
+    - from: [{ podSelector: { matchLabels: { app.kubernetes.io/name: credential-broker } } }]
+      ports: [{ protocol: TCP, port: 8089 }]
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: {name: credential-broker-to-mock-model, namespace: agents}
+metadata: { name: credential-broker-to-mock-model, namespace: agents }
 spec:
-  podSelector: {matchLabels: {app.kubernetes.io/name: credential-broker}}
+  podSelector: { matchLabels: { app.kubernetes.io/name: credential-broker } }
   policyTypes: [Egress]
   egress:
-    - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: mock-model}}}]
-      ports: [{protocol: TCP, port: 8089}]
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: mock-model } } }]
+      ports: [{ protocol: TCP, port: 8089 }]

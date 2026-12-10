@@ -22,27 +22,27 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
-        seccompProfile: {type: RuntimeDefault}
+        seccompProfile: { type: RuntimeDefault }
       containers:
         - name: mock-model
           image: mock-model
           ports:
-            - {name: http, containerPort: 8089}
+            - { name: http, containerPort: 8089 }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
-            capabilities: {drop: [ALL]}
+            capabilities: { drop: [ALL] }
           env:
-            - {name: MOCK_MODEL_ALLOW, value: "1"}
-            - {name: MOCK_MODEL_LISTEN_HOST, value: 0.0.0.0}
-            - {name: MOCK_MODEL_LISTEN_PORT, value: "8089"}
+            - { name: MOCK_MODEL_ALLOW, value: "1" }
+            - { name: MOCK_MODEL_LISTEN_HOST, value: 0.0.0.0 }
+            - { name: MOCK_MODEL_LISTEN_PORT, value: "8089" }
           readinessProbe:
-            httpGet: {path: /healthz, port: http}
+            httpGet: { path: /healthz, port: http }
             periodSeconds: 5
           livenessProbe:
-            httpGet: {path: /healthz, port: http}
+            httpGet: { path: /healthz, port: http }
             initialDelaySeconds: 10
             periodSeconds: 20
           resources:
-            requests: {cpu: 20m, memory: 64Mi}
-            limits: {memory: 128Mi}
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 128Mi }

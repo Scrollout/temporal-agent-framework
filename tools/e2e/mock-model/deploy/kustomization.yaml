@@ -8,5 +8,5 @@ resources:
   - service.yaml
 images:
   - name: mock-model
-    newName: registry.invalid/mock-model   # PLACEHOLDER: ${IMAGE_REGISTRY}/mock-model
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000   # PLACEHOLDER
+    newName: registry.invalid/mock-model # PLACEHOLDER: ${IMAGE_REGISTRY}/mock-model
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000 # PLACEHOLDER
