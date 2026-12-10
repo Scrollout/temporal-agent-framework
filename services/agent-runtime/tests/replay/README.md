@@ -33,4 +33,6 @@ T124: `us2-stop-and-run-ended-in-one-task`: the stop signal and the end of `exec
 T125: `us2-stop-stored-after-completion`: the `reportState` answer carries the stored state `stopped`; the result is `stopped`.
 Both record with the same switch (`cargo test --test stop`).
 T158: `us4-sandbox-errors-with-worker-loss-budget` (`cargo test --test run_workflow -- --exact the_retry_policy_leaves_room_for_worker_loss`) and `us4-worker-shutdowns` (`cargo test --test worker_shutdown -- --exact worker_shutdowns_beyond_the_sandbox_error_budget_do_not_fail_the_run`) have the `worker-loss-budget` patch marker; the older histories do not.
+T167: `us4-execute-time-bound` (`cargo test --test run_workflow -- --exact the_total_time_of_execute_is_bounded`) has the `execute-time-bound` patch marker and the contract timeouts.
+`us4-execute-time-limit-reached` (`cargo test --test execute_bound -- --exact a_stuck_run_ends_failed_within_the_bound`) uses the short timeouts of that test binary; replay compares commands, not timeout values.
 Record only for new cases: never overwrite a committed history. Check the files for `rtk_` and `sk-ant-` (the harness checks too).

@@ -38,7 +38,7 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
       (histories without it replay with the old policy: at most 3 attempts in all).
   - `deleteSandboxPod(runId)` — deletes the pod `run-<runId>`. The workflow calls it once after
     `executeInSandbox`, whatever its outcome (success, stop, failure, retries used up,
-    heartbeat or start-to-close timeout), and before `revokeRunToken`. It is the only delete of
+    heartbeat, start-to-close or schedule-to-close timeout), and before `revokeRunToken`. It is the only delete of
     the pod: the pod lives until the run ends (SC-008: no per-run compute after that).
     A missing pod (`404`) is success. If the delete still fails after its attempts, the
     workflow ignores it; the run state does not change. Workflow patch marker:
@@ -52,7 +52,15 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
     final state: the workflow result and the `state` query take the returned state, e.g.
     `stopped` if a stop was stored after `executeInSandbox` ended but before the report.
 - **Timeouts and retries**:
-  - `executeInSandbox`: start-to-close 30 min (upper bound for one run), heartbeat timeout 30 s.
+  - `executeInSandbox`: start-to-close 30 min per attempt, heartbeat timeout 30 s.
+  - `executeInSandbox` total time (T167): schedule-to-close 60 min. It counts all attempts and
+    retry waits from the first schedule. This is the upper bound for one run. If it is reached,
+    the run ends `failed` with the reason "The run failed in its sandbox: the run reached its
+    time limit of 60 min". The workflow then deletes the pod, revokes the token and reports
+    `failed`, as on every other path. Value: one run of 30 min, plus 20 worker losses of at most
+    50 s each (30 s heartbeat timeout, at most 20 s retry wait), rounded up. So worker losses do
+    not cut a healthy run. Retry waits: from 0.2 s, factor 2, at most 20 s. Workflow patch marker:
+    `execute-time-bound` (histories without it replay with no schedule-to-close timeout).
   - Worker shutdown (SIGTERM): the worker stops polling and waits for running activities at most
     `AGENT_RUNTIME_SHUTDOWN_GRACE_SECONDS` (5 s; at most 10 s). Then a running
     `executeInSandbox` stops forwarding, keeps the pod, and ends with a retryable failure
@@ -127,7 +135,8 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
   `error`. On `401`, the `error` reason tells the user to renew the credential; `messages_api`
   does not retry, `agent_sdk` sends at most 3 requests (the Claude Code CLI retries internally).
 - **Answer length**: no time limit; the 40 s limit applies only to retries, before the first
-  `chunk`. The `executeInSandbox` start-to-close timeout is the outer limit.
+  `chunk`. The `executeInSandbox` schedule-to-close timeout (60 min,
+  section 1) is the outer limit.
 - **Answer-token cap**: if the model stops at the cap (`stop_reason` `max_tokens`), the runner
   keeps the `chunk` lines it wrote. It then writes an `error` line, e.g.
   "The answer reached the maximum length of 8192 tokens.", and the run ends `failed`.

@@ -44,6 +44,10 @@
 //!   after `EXECUTE_MAX_ATTEMPTS` attempts. Worker loss itself is tested with the real activities
 //!   in `worker_shutdown.rs`.
 //!
+//! - Total time bound (T167): `executeInSandbox` has a schedule-to-close timeout of
+//!   `EXECUTE_SCHEDULE_TO_CLOSE` (patch marker `execute-time-bound`). A run that hits it is tested
+//!   with short timeouts in `execute_bound.rs`.
+//!
 //! Out of scope here: the `stop` signal and cancellation (T060, `tests/integration/stop.rs`).
 //! Until T038 lands these tests fail with "unimplemented: RunWorkflow (T038)".
 
@@ -62,7 +66,9 @@ use std::{
 use agent_runtime::{
     activities::{ExecuteInSandboxInput, ExecuteProgress, IssuedToken, ReportStateInput},
     workflows::run::{
-        EXECUTE_MAX_ATTEMPTS, MAX_WORKER_LOSSES, RunInput, RunOutcome, RunState, RunWorkflow,
+        EXECUTE_HEARTBEAT_TIMEOUT, EXECUTE_MAX_ATTEMPTS, EXECUTE_RETRY_MAX_INTERVAL,
+        EXECUTE_SCHEDULE_TO_CLOSE, EXECUTE_START_TO_CLOSE, EXECUTE_TIME_BOUND_PATCH,
+        MAX_WORKER_LOSSES, RunInput, RunOutcome, RunState, RunWorkflow,
         SHORT_ACTIVITY_MAX_ATTEMPTS, WORKER_LOSS_BUDGET_PATCH,
     },
 };
@@ -649,6 +655,66 @@ async fn the_retry_policy_leaves_room_for_worker_loss() {
         Some(i64::from(EXECUTE_MAX_ATTEMPTS) + i64::from(MAX_WORKER_LOSSES)),
         "retry policy: {}",
         scheduled["retry_policy"]
+    );
+    assert_pod_deleted_once(&calls);
+    assert_revoked_once(&calls);
+}
+
+/// Patch ids in the history: `core_patch` markers with the id in a base64 JSON payload.
+fn patch_ids(history: &Value) -> Vec<String> {
+    history["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .filter_map(|e| {
+            e["attributes"]["MarkerRecordedEventAttributes"]["details"]["patch-data"]["payloads"][0]
+                ["data"]
+                .as_str()
+        })
+        .filter_map(|data| STANDARD.decode(data).ok())
+        .filter_map(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .filter_map(|p| p["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Temporal JSON of a duration, e.g. `3600.000000000s`.
+fn json_duration(d: Duration) -> String {
+    format!("{}.{:09}s", d.as_secs(), d.subsec_nanos())
+}
+
+/// T167: the server bounds the total time of `executeInSandbox` with the contract values.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_total_time_of_execute_is_bounded() {
+    let calls = Calls::new(false, Execute::Succeed);
+    let finished = run_workflow(&calls, "us4-execute-time-bound").await;
+
+    assert_eq!(assert_final(&calls, &finished, RunState::Completed), None);
+    let patches = patch_ids(&finished.history);
+    for id in [WORKER_LOSS_BUDGET_PATCH, EXECUTE_TIME_BOUND_PATCH] {
+        assert!(patches.iter().any(|p| p == id), "patch {id}: {patches:?}");
+    }
+    let events = finished.history["events"].as_array().expect("events");
+    let scheduled = events
+        .iter()
+        .map(|e| &e["attributes"]["ActivityTaskScheduledEventAttributes"])
+        .find(|a| a["activity_type"]["name"] == "executeInSandbox")
+        .expect("executeInSandbox scheduled");
+    assert_eq!(
+        scheduled["schedule_to_close_timeout"].as_str(),
+        Some(json_duration(EXECUTE_SCHEDULE_TO_CLOSE).as_str()),
+        "{scheduled}"
+    );
+    assert_eq!(
+        scheduled["start_to_close_timeout"].as_str(),
+        Some(json_duration(EXECUTE_START_TO_CLOSE).as_str())
+    );
+    assert_eq!(
+        scheduled["heartbeat_timeout"].as_str(),
+        Some(json_duration(EXECUTE_HEARTBEAT_TIMEOUT).as_str())
+    );
+    assert_eq!(
+        scheduled["retry_policy"]["maximumInterval"].as_str(),
+        Some(json_duration(EXECUTE_RETRY_MAX_INTERVAL).as_str())
     );
     assert_pod_deleted_once(&calls);
     assert_revoked_once(&calls);

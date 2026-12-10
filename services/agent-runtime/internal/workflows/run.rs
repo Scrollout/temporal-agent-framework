@@ -12,20 +12,25 @@
 //! the run ends `stopped`, whatever the activity result (T124). A stop that the workflow sees
 //! only after `executeInSandbox` ended changes nothing here.
 //!
+//! Time bound (T167): `executeInSandbox` ends at most `EXECUTE_SCHEDULE_TO_CLOSE` after it was
+//! scheduled, all attempts included. Then the run ends `failed` and cleans up as on every path.
+//!
 //! Final state (T125): control-api holds the state users see. The `reportState` answer carries
 //! the final state stored there; the result and the `state` query take it. So a stop stored in
 //! control-api after `executeInSandbox` ended, but before `reportState`, gives `stopped` here
 //! too. Without that answer (an older control-api, or a non-retryable report error) the
 //! workflow's own state stands.
 use std::pin::pin;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use temporalio_common::RetryPolicy;
 use temporalio_macros::{workflow, workflow_methods};
 use temporalio_sdk::{
-    ActivityCancellationType, ActivityExecutionError, ActivityOptions, CancellableFuture,
-    SyncWorkflowContext, WorkflowContext, WorkflowContextView, WorkflowResult, workflows::select,
+    ActivityCancellationType, ActivityCloseTimeouts, ActivityExecutionError, ActivityOptions,
+    CancellableFuture, SyncWorkflowContext, TimeoutType, WorkflowContext, WorkflowContextView,
+    WorkflowResult, workflows::select,
 };
 
 use crate::activities::{ExecuteInSandboxInput, ReportStateInput, RunActivities};
@@ -47,6 +52,49 @@ pub const EXECUTE_START_TO_CLOSE: Duration = Duration::from_secs(30 * 60);
 /// `executeInSandbox` MUST heartbeat `lastSeq` at least this often. A dead worker is detected
 /// after this time and the retry reattaches to the pod.
 pub const EXECUTE_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(30);
+/// Upper bound of the total time of `executeInSandbox`, all attempts and retry waits included
+/// (schedule-to-close, T167). Since T158 a start-to-close timeout is a worker loss, so without
+/// it a stuck run (it still heartbeats) and its pod could live 23 attempts of 30 min.
+/// Value: one run of at most `EXECUTE_START_TO_CLOSE` (30 min), plus `MAX_WORKER_LOSSES`
+/// losses of at most `EXECUTE_HEARTBEAT_TIMEOUT` + `EXECUTE_RETRY_MAX_INTERVAL` (50 s) each
+/// (about 17 min), rounded up to 60 min. So worker losses never cut a healthy run.
+pub const EXECUTE_SCHEDULE_TO_CLOSE: Duration = Duration::from_secs(60 * 60);
+/// Longest wait between two `executeInSandbox` attempts: the server default (100 times the first
+/// interval), set explicitly with the time bound (T167).
+pub const EXECUTE_RETRY_MAX_INTERVAL: Duration = Duration::from_secs(20);
+
+/// Timeouts of `executeInSandbox`. The worker uses [`ExecuteTimeouts::CONTRACT`]. Tests may set
+/// shorter values once per process with [`override_execute_timeouts`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExecuteTimeouts {
+    pub start_to_close: Duration,
+    pub heartbeat: Duration,
+    pub schedule_to_close: Duration,
+}
+
+impl ExecuteTimeouts {
+    /// The contract values (section 1).
+    pub const CONTRACT: Self = Self {
+        start_to_close: EXECUTE_START_TO_CLOSE,
+        heartbeat: EXECUTE_HEARTBEAT_TIMEOUT,
+        schedule_to_close: EXECUTE_SCHEDULE_TO_CLOSE,
+    };
+}
+
+static EXECUTE_TIMEOUTS: OnceLock<ExecuteTimeouts> = OnceLock::new();
+
+/// Test hook: sets the `executeInSandbox` timeouts of this process, before the first workflow
+/// task. The worker binary never calls it. Returns the value back if a value is already set.
+pub fn override_execute_timeouts(timeouts: ExecuteTimeouts) -> Result<(), ExecuteTimeouts> {
+    EXECUTE_TIMEOUTS.set(timeouts)
+}
+
+fn execute_timeouts() -> ExecuteTimeouts {
+    EXECUTE_TIMEOUTS
+        .get()
+        .copied()
+        .unwrap_or(ExecuteTimeouts::CONTRACT)
+}
 
 /// Token, pod-delete and state activities are short API calls (broker, Kubernetes, control-api).
 pub const SHORT_ACTIVITY_START_TO_CLOSE: Duration = Duration::from_secs(30);
@@ -71,6 +119,10 @@ pub const MAX_WORKER_LOSSES: i32 = 20;
 /// Patch marker of the worker-loss budget (T158). Histories recorded before it replay with the
 /// old retry policy (`EXECUTE_MAX_ATTEMPTS` attempts in all).
 pub const WORKER_LOSS_BUDGET_PATCH: &str = "worker-loss-budget";
+
+/// Patch marker of the total time bound of `executeInSandbox` (T167). Histories recorded before
+/// it replay without a schedule-to-close timeout.
+pub const EXECUTE_TIME_BOUND_PATCH: &str = "execute-time-bound";
 
 /// Longest `failureReason` the workflow stores (characters).
 pub const MAX_FAILURE_REASON_CHARS: usize = 500;
@@ -117,23 +169,37 @@ pub struct RunWorkflow {
 /// Options of `executeInSandbox`. With `worker_loss_budget` (T158) the server allows
 /// `EXECUTE_MAX_ATTEMPTS + MAX_WORKER_LOSSES` attempts: the activity ends the retries itself
 /// after `EXECUTE_MAX_ATTEMPTS` sandbox errors, and every other attempt end is a worker loss.
-fn execute_options(worker_loss_budget: bool) -> ActivityOptions {
+/// With `time_bound` (T167) the server also ends the activity `schedule_to_close` after it was
+/// scheduled, whatever the attempt; the workflow then ends the run `failed`.
+fn execute_options(worker_loss_budget: bool, time_bound: bool) -> ActivityOptions {
     let maximum_attempts = if worker_loss_budget {
         EXECUTE_MAX_ATTEMPTS + MAX_WORKER_LOSSES
     } else {
         EXECUTE_MAX_ATTEMPTS
     };
-    ActivityOptions::with_start_to_close_timeout(EXECUTE_START_TO_CLOSE)
-        .heartbeat_timeout(EXECUTE_HEARTBEAT_TIMEOUT)
+    let timeouts = execute_timeouts();
+    let close_timeouts = if time_bound {
+        ActivityCloseTimeouts::ScheduleAndStartToClose {
+            start_to_close: timeouts.start_to_close,
+            schedule_to_close: timeouts.schedule_to_close,
+        }
+    } else {
+        ActivityCloseTimeouts::StartToClose(timeouts.start_to_close)
+    };
+    let retry = RetryPolicy::builder()
+        .initial_interval(EXECUTE_RETRY_INITIAL_INTERVAL)
+        .backoff_coefficient(2.0)
+        .maximum_attempts(maximum_attempts as u32);
+    let retry = if time_bound {
+        retry.maximum_interval(EXECUTE_RETRY_MAX_INTERVAL).build()
+    } else {
+        retry.build()
+    };
+    ActivityOptions::with_close_timeouts(close_timeouts)
+        .heartbeat_timeout(timeouts.heartbeat)
         // On `stop`, wait until the activity has stopped forwarding. The workflow deletes the pod.
         .cancellation_type(ActivityCancellationType::WaitCancellationCompleted)
-        .retry_policy(
-            RetryPolicy::builder()
-                .initial_interval(EXECUTE_RETRY_INITIAL_INTERVAL)
-                .backoff_coefficient(2.0)
-                .maximum_attempts(maximum_attempts as u32)
-                .build(),
-        )
+        .retry_policy(retry)
         .build()
 }
 
@@ -169,8 +235,36 @@ fn report_options() -> ActivityOptions {
 const ISSUE_TOKEN_TEXT: &str = "The run could not get access to the model";
 const EXECUTE_TEXT: &str = "The run failed in its sandbox";
 
+/// Readable text for an activity timeout. The server text names the timeout type (e.g.
+/// "activity ScheduleToClose timeout"); users never see it (T117, T167).
+fn timeout_detail(timeout: TimeoutType, bound: Duration) -> String {
+    match timeout {
+        TimeoutType::ScheduleToClose => {
+            format!(
+                "the run reached its time limit of {}",
+                readable_duration(bound)
+            )
+        }
+        _ => "the sandbox stopped responding".to_owned(),
+    }
+}
+
+/// E.g. `60 min`, `90 s`.
+fn readable_duration(d: Duration) -> String {
+    let secs = d.as_secs();
+    if secs >= 60 && secs.is_multiple_of(60) {
+        format!("{} min", secs / 60)
+    } else {
+        format!("{secs} s")
+    }
+}
+
 /// Readable, bounded, secret-free reason from an activity failure.
 fn failure_reason(what: &str, err: &ActivityExecutionError) -> String {
+    if let Some(timeout) = err.as_timeout() {
+        let detail = timeout_detail(timeout.timeout_type(), execute_timeouts().schedule_to_close);
+        return sanitize_reason(what, &detail);
+    }
     let raw = match err {
         ActivityExecutionError::Failed(_) | ActivityExecutionError::Cancelled(_) => err
             .cause()
@@ -239,6 +333,7 @@ impl RunWorkflow {
             },
             Ok(token) => {
                 let worker_loss_budget = ctx.patched(WORKER_LOSS_BUDGET_PATCH);
+                let time_bound = ctx.patched(EXECUTE_TIME_BOUND_PATCH);
                 // `None`: `stop` arrived first and the activity has handled the cancellation.
                 let executed = {
                     let mut execute = pin!(ctx.execute_activity(
@@ -249,7 +344,7 @@ impl RunWorkflow {
                             prompt,
                             secret_name: token.secret_name,
                         },
-                        execute_options(worker_loss_budget),
+                        execute_options(worker_loss_budget, time_bound),
                     ));
                     let mut stop = pin!(ctx.wait_condition(|w| w.stop_requested));
                     // Biased: if the activity ended in the same task as the stop, its branch runs;
@@ -357,5 +452,36 @@ mod tests {
         let long = sanitize_reason("x", &"a ".repeat(1000));
         assert_eq!(long.chars().count(), MAX_FAILURE_REASON_CHARS);
         assert_eq!(sanitize_reason("x", ""), "x");
+    }
+
+    #[test]
+    fn timeouts_have_readable_reasons() {
+        assert_eq!(
+            timeout_detail(TimeoutType::ScheduleToClose, EXECUTE_SCHEDULE_TO_CLOSE),
+            "the run reached its time limit of 60 min"
+        );
+        assert_eq!(readable_duration(Duration::from_secs(5)), "5 s");
+        for t in [TimeoutType::StartToClose, TimeoutType::Heartbeat] {
+            assert_eq!(
+                timeout_detail(t, EXECUTE_SCHEDULE_TO_CLOSE),
+                "the sandbox stopped responding"
+            );
+        }
+    }
+
+    /// T167: worker losses never cut a healthy run. The bound holds one full run plus the
+    /// longest time that `MAX_WORKER_LOSSES` losses can add (heartbeat timeout plus retry wait).
+    #[test]
+    fn the_time_bound_leaves_room_for_worker_losses() {
+        let per_loss = EXECUTE_HEARTBEAT_TIMEOUT + EXECUTE_RETRY_MAX_INTERVAL;
+        let needed = EXECUTE_START_TO_CLOSE + per_loss * MAX_WORKER_LOSSES as u32;
+        assert!(
+            EXECUTE_SCHEDULE_TO_CLOSE >= needed,
+            "{EXECUTE_SCHEDULE_TO_CLOSE:?} < {needed:?}"
+        );
+        assert_eq!(
+            ExecuteTimeouts::CONTRACT.schedule_to_close,
+            EXECUTE_SCHEDULE_TO_CLOSE
+        );
     }
 }

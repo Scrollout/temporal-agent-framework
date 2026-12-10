@@ -81,3 +81,7 @@ path = "tests/integration/worker_restart.rs"
 [[test]]
 name = "worker_shutdown"
 path = "tests/integration/worker_shutdown.rs"
+
+[[test]]
+name = "execute_bound"
+path = "tests/integration/execute_bound.rs"
