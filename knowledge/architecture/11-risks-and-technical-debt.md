@@ -4,7 +4,7 @@ title: "11. Risks and Technical Debts"
 description: "arc42 section 11: identified technical risks and technical debts, ordered by priority."
 tags: [arc42, architecture, arc42-section-11]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T08:45:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T13:05:00Z" }
 sources:
   - id: arc42-section-11
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/11_technical_risks.adoc
@@ -32,11 +32,8 @@ sources:
     resource: "repository files deploy/environments/dev/versions.env, deploy/environments/base/kustomization.yaml, and deploy/environments/base/check-pins.sh at commit 35623a2 (outside the bundle)"
     title: "Version pins of the platform and their check"
   - id: overlays
-    resource: "repository directories services/*/deploy/overlays/ and apps/ui/deploy/overlays/ at commit 35623a2 (outside the bundle)"
+    resource: "repository directories services/*/deploy/overlays/ and apps/ui/deploy/overlays/ at the working tree of 2026-12-10 (outside the bundle)"
     title: "Service overlays (image pins)"
-  - id: ci
-    resource: "repository file .github/workflows/ci.yml at commit 35623a2 (outside the bundle)"
-    title: "CI workflow (image job, evals job)"
   - id: argocd-apps
     resource: "repository files deploy/environments/{test,prod}/argocd-application.yaml at commit 35623a2 (outside the bundle)"
     title: "ArgoCD Applications of the platform"
@@ -56,8 +53,20 @@ sources:
     resource: /architecture/decisions/adr-0016-verus-formal-verification.md
     title: "ADR-0016: Verus for formal verification of security-critical Rust logic"
   - id: evals
-    resource: "repository file tools/evals/README.md at commit 35623a2 (outside the bundle)"
-    title: "Evals: budget measurements"
+    resource: "repository files tools/evals/README.md and tools/evals/RUBRIC.md at the working tree of 2026-12-10 (outside the bundle)"
+    title: "Evals: budgets per environment, gate, CI gate on test"
+  - id: evals-test-workflow
+    resource: "repository file .github/workflows/evals-test.yml at the working tree of 2026-12-10 (outside the bundle)"
+    title: "Budget gate on test (self-hosted runner)"
+  - id: owner-status
+    resource: "Claude Code session of 2026-12-10 (T168): runner registration is a one-time owner step in tools/evals/README.md; not done at the time of writing (not stored in the repository)"
+    title: "Session notes (T168): CI runner for k3s-ci not registered yet"
+  - id: test-readme
+    resource: "repository file deploy/environments/test/README.md at the working tree of 2026-12-10 (outside the bundle)"
+    title: "Test environment: services, reference result, open items"
+  - id: dev-readme
+    resource: "repository file deploy/environments/dev/README.md at the working tree of 2026-12-10 (outside the bundle)"
+    title: "Dev environment: services and end-to-end records"
 ---
 
 This section lists the known technical risks and technical debts of the framework, ordered by
@@ -84,8 +93,9 @@ The owner has not set the order of the debts. They are listed by their effect on
 
 | Debt | Detail | Measure |
 | --- | --- | --- |
-| Services not deployed in test and prod | CI publishes images only on a push to `main`.[^ci] The overlays pin the placeholder registry `registry.invalid`.[^overlays] No ArgoCD Application exists for the services.[^argocd-apps] So SC-007 (same build in dev and test) is not shown. | Publish images, pin their digests, and add ArgoCD Applications for the services. |
-| Budgets measured only in dev | The budget baseline and the latest result come from dev.[^evals] CI checks a recorded result; it does not measure.[^ci] | Measure in test after the services run there. |
+| Services not deployed in prod | test runs the services through ArgoCD with the CI digests.[^test-readme] The prod overlays still pin the placeholder registry `registry.invalid`.[^overlays] No ArgoCD Application exists for the services in prod.[^argocd-apps] | Deploy prod on k3s-apps with the same steps as test, from `prod/`. Then start a run from the UI and check that the answer streams.[^test-readme] |
+| dev runs CI digests: record pending | The dev overlays pin the same CI digests as test.[^overlays] The dev record with these digests is pending: the `ghcr-pull` Secret is not on k3s-dev. The earlier dev records used local builds, so they do not show SC-007.[^dev-readme] | Create `ghcr-pull` on k3s-dev, apply the dev overlays, and re-run the end-to-end scripts and the Playwright suite.[^dev-readme] |
+| CI budget gate on test not active | test has its own baseline and budgets.[^evals] `.github/workflows/evals-test.yml` measures each promoted build on k3s-ci and fails on a regression. It runs only on a self-hosted runner with the labels `self-hosted` and `k3s-ci`.[^evals-test-workflow] The owner has not registered this runner yet.[^owner-status] Until then, CI checks only the committed results; it does not measure.[^evals] | Register the runner (`tools/evals/README.md`, "One-time runner setup").[^evals] |
 | No telemetry backend | The collector prints telemetry with a debug exporter. There is no backend and no retention.[^adr-0013] | Choose a backend in a later decision. |
 | Formal verification not built | ADR-0016 decides Verus for security-critical Rust functions. No crate has Verus configuration yet.[^adr-0016] | Opt in the first crate when the owner approves ADR-0016. |
 
@@ -98,11 +108,14 @@ The owner has not set the order of the debts. They are listed by their effect on
 [^temporal-persistence]: Temporal docs: Persistence
 [^versions]: Version pins of the platform and their check
 [^overlays]: Service overlays (image pins)
-[^ci]: CI workflow (image job, evals job)
 [^argocd-apps]: ArgoCD Applications of the platform
 [^network-policies]: Base network policies (DNS decision)
 [^access-rules]: Access rules for control-api and ui (no TLS)
 [^spec]: Feature specification: Tracer Bullet (FR-017)
 [^adr-0013]: ADR-0013: Telemetry export and OpenTelemetry Collector
 [^adr-0016]: ADR-0016: Verus for formal verification of security-critical Rust logic
-[^evals]: Evals: budget measurements
+[^evals]: Evals: budgets per environment, gate, CI gate on test
+[^evals-test-workflow]: Budget gate on test (self-hosted runner)
+[^owner-status]: Session notes (T168): CI runner for k3s-ci not registered yet
+[^test-readme]: Test environment: services, reference result, open items
+[^dev-readme]: Dev environment: services and end-to-end records

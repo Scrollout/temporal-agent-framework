@@ -41,6 +41,12 @@ tasks:
       - tools/checks/test-no-sql-in-code.sh
       - tools/checks/no-sql-in-code.sh
 
+  config-rollout:
+    desc: Test the config-rollout check, then render every overlay offline; each pod must use a hashed ConfigMap (T171)
+    cmds:
+      - tools/checks/test-config-rollout.sh
+      - tools/checks/config-rollout.py
+
   shellcheck:
     desc: Lint project shell scripts (not the vendored .specify/)
     cmd: shellcheck tools/*.sh tools/checks/*.sh tools/e2e/*.sh deploy/environments/*/*.sh services/*/deploy/*.sh
@@ -55,4 +61,5 @@ tasks:
       - task: contracts
       - task: knowledge
       - task: no-sql-in-code
+      - task: config-rollout
       - task: shellcheck

@@ -1,5 +1,7 @@
 # ui: static files served by unprivileged nginx on port 8080 (research R9). No Secret, no database.
 # /config.json comes from ConfigMap ui-config (key: config.json) and sets the API base URL.
+# The overlays generate ui-config with a content hash (T171). A subPath mount never updates in a
+# running pod, so the hash is what rolls the pod on a changed config.json.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

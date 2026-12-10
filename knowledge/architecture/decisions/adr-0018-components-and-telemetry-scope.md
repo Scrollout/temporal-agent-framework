@@ -2,9 +2,8 @@
 type: Architecture Decision
 title: "ADR-0018: Components and the scope of telemetry"
 description: "A component is a deployable framework service or the sandbox runner; the UI and the CLI are not components, and the sandbox runner meets the telemetry rule through agent-runtime, not by its own export."
-tags: [adr, constitution, telemetry, observability, budgets]
-status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-09T20:45:00Z" }
+tags: [adr, constitution, telemetry, observability, budgets, metrics]
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T12:00:00Z" }
 sources:
   - id: constitution-v3-0-1
     resource: "repository file .specify/memory/constitution.md at commit 1efef05 (outside the bundle)"
@@ -24,6 +23,15 @@ sources:
   - id: service-yaml
     resource: "repository files services/{agent-runtime,control-api,credential-broker}/service.yaml at commit 1efef05 (outside the bundle)"
     title: "Service budget files"
+  - id: owner-decision-t170
+    resource: "decision stated by the project owner on 2026-12-10 for task T170 in specs/001-tracer-bullet/tasks.md: option (a), accept this ADR without exemplars (not stored in the repository)"
+    title: "Owner decision T170 (session notes)"
+  - id: otel-sdk-0-33-1
+    resource: "crate opentelemetry_sdk 0.33.1, src/metrics/internal/*.rs and src/metrics/data/mod.rs (crates.io, latest release on 2026-12-10)"
+    title: "opentelemetry_sdk 0.33.1 metrics source"
+  - id: telemetry-check
+    resource: "repository files tools/e2e/telemetry_check.sh and tools/e2e/telemetry_parse.py, rule 4 (outside the bundle)"
+    title: "Telemetry check, metric rule"
 ---
 
 The constitution uses "each component" in two rules: CPU and memory budgets (Principle VI) and
@@ -55,6 +63,9 @@ and how the sandbox runner meets the telemetry rule.
   duration. It does not log output chunks or lines that are not runner events, because they can
   hold data.[^sandbox-activity]
 
+The project owner accepted this decision on 2026-12-10 (task T170). Metrics stay without a run ID;
+they correlate to runs through traces and logs, not through exemplars.[^owner-decision-t170]
+
 The constitution amendment is a PATCH (3.0.0 to 3.0.1): it defines a term the text already used
 and matches the existing reading in the plan.[^constitution-v3-0-1] [^plan-constitution-check]
 
@@ -66,6 +77,14 @@ and matches the existing reading in the plan.[^constitution-v3-0-1] [^plan-const
   unchanged.[^research-r6]
 * No metric counts output chunks per run; agent-runtime metrics are per activity, without a run
   ID.[^sandbox-activity]
+* Metrics carry no run ID, so the series count stays bounded. Metrics correlate to runs only by
+  service, time window, and attributes, not per run.[^owner-decision-t170]
+* Per-run correlation is through traces and logs: spans and log records carry the run ID or the
+  trace ID of a run trace.[^owner-decision-t170]
+* The telemetry check fails if a metric data point carries a run ID.[^telemetry-check]
+* Metric data points carry no exemplars. opentelemetry_sdk 0.33.1 defines the exemplar type, but
+  each aggregator exports an empty exemplar list and the SDK has no exemplar filter or
+  reservoir.[^otel-sdk-0-33-1]
 
 ## Alternatives
 
@@ -78,6 +97,8 @@ and matches the existing reading in the plan.[^constitution-v3-0-1] [^plan-const
 
 * A client gets server-side behaviour that runs unattended (e.g. a CLI daemon).
 * A per-run metric for runner output is needed for budgets or incident diagnosis.
+* An opentelemetry_sdk release records exemplars (exemplar filter and reservoir). Then metric data
+  points can carry the trace ID of the run span, with no run ID attribute.[^otel-sdk-0-33-1]
 
 [^constitution-v3-0-1]: Project constitution v3.0.1
 [^spec-fr-016]: Spec 001-tracer-bullet: FR-011 and FR-016
@@ -85,3 +106,6 @@ and matches the existing reading in the plan.[^constitution-v3-0-1] [^plan-const
 [^research-r6]: Research R6: Sandbox
 [^sandbox-activity]: agent-runtime sandbox activity and activity metrics
 [^service-yaml]: Service budget files
+[^owner-decision-t170]: Owner decision T170 (session notes)
+[^otel-sdk-0-33-1]: opentelemetry_sdk 0.33.1 metrics source
+[^telemetry-check]: Telemetry check, metric rule

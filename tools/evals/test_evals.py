@@ -1,6 +1,8 @@
 """Unit tests of the rubric, the gate, and the service.yaml rewrite (no cluster needed)."""
 
+import os
 import unittest
+from unittest import mock
 
 import evals
 
@@ -86,6 +88,99 @@ class ServiceYaml(unittest.TestCase):
         self.assertAlmostEqual(evals.parse_mem("10240Ki"), 10.0)
         self.assertAlmostEqual(evals.parse_cpu("2500000n"), 2.5)
         self.assertAlmostEqual(evals.parse_cpu("1"), 1000.0)
+
+
+def env_results(env, **over):
+    r = {**RESULTS, "meta": {**RESULTS["meta"], "environment": env}}
+    r.update(over)
+    return r
+
+
+class PerEnvironment(unittest.TestCase):
+    def test_result_and_baseline_paths_are_per_environment(self):
+        self.assertEqual(evals.results_path("test", "latest"), evals.RESULTS_DIR / "test-latest.json")
+        self.assertEqual(evals.results_path("dev", "baseline"), evals.RESULTS_DIR / "dev-baseline.json")
+
+    def test_environment_is_checked_against_its_own_baseline(self):
+        # Within the dev budgets, but above the budget from the faster test baseline.
+        base = env_results("test", time_to_first_output_ms={"p90": 1000.0})  # budget 1500
+        slow = env_results("test", time_to_first_output_ms={"p90": 2000.0})
+        failures = evals.check_environment("test", slow, base, budgets_from(RESULTS))
+        self.assertEqual(len(failures), 1)
+        self.assertIn("control-api.time_to_first_output_ms", failures[0])
+
+    def test_other_environment_ignores_service_yaml(self):
+        base = env_results("test", time_to_first_output_ms={"p90": 9000.0})
+        self.assertEqual(evals.check_environment("test", base, base, budgets_from(RESULTS)), [])
+
+    def test_result_of_another_environment_fails(self):
+        failures = evals.check_environment("test", env_results("dev"), env_results("test"), {})
+        self.assertTrue(any("environment" in f for f in failures))
+
+    def test_baseline_of_another_environment_fails(self):
+        failures = evals.check_environment("test", env_results("test"), env_results("dev"), {})
+        self.assertTrue(any("baseline" in f for f in failures))
+
+    def test_missing_baseline_fails(self):
+        failures = evals.check_environment("test", env_results("test"), None, {})
+        self.assertEqual(len(failures), 1)
+        self.assertIn("no baseline", failures[0])
+
+    def test_different_method_fails(self):
+        with_vm = env_results("test", run_memory={"per_run_mib": 301.0, "vm_rss_per_run_mib": 320.0})
+        failures = evals.check_environment("test", env_results("test"), with_vm, {})
+        self.assertTrue(any("--node-exec" in f for f in failures))
+
+    def test_reference_environment_uses_service_yaml_from_its_baseline(self):
+        dev = env_results("dev")
+        self.assertEqual(evals.check_environment("dev", dev, dev, budgets_from(dev)), [])
+
+    def test_reference_service_yaml_that_differs_from_the_baseline_fails(self):
+        dev = env_results("dev")
+        budgets = budgets_from(dev)
+        budgets["agent-runtime"]["run_memory_mib"] = 9999
+        failures = evals.check_environment("dev", dev, dev, budgets)
+        self.assertEqual(len(failures), 1)
+        self.assertIn("task evals:budgets", failures[0])
+
+    def test_prod_is_never_measured(self):
+        for cmd in ("measure", "gate", "wait-deployed"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(evals.main([cmd, "--context", "x", "--environment", "prod"]), 2)
+
+    def test_environment_is_required_to_measure(self):
+        with mock.patch.dict(os.environ, {"EVAL_ENVIRONMENT": ""}):
+            self.assertEqual(evals.main(["measure", "--context", "x"]), 2)
+
+
+def deployment(ref, generation=2, observed=2, replicas=1, updated=1, available=1, total=1):
+    return {
+        "metadata": {"generation": generation},
+        "spec": {"replicas": replicas, "template": {"spec": {"containers": [{"name": "c", "image": ref}]}}},
+        "status": {"observedGeneration": observed, "updatedReplicas": updated,
+                   "availableReplicas": available, "replicas": total},
+    }
+
+
+class Deployed(unittest.TestCase):
+    REF = "ghcr.io/o/control-api@sha256:" + "a" * 64
+
+    def test_expected_images_come_from_the_test_overlays(self):
+        images = evals.expected_images("test")
+        self.assertEqual(set(images), {*evals.DEPLOYED, "agent-runner"})
+        for name, ref in images.items():
+            self.assertRegex(ref, rf"^\S+/{name}@sha256:[0-9a-f]{{64}}$")
+
+    def test_rolled_out_deployment_is_ready(self):
+        self.assertIsNone(evals.rollout_pending(deployment(self.REF), self.REF))
+
+    def test_other_image_is_pending(self):
+        self.assertIn("image", evals.rollout_pending(deployment("x@sha256:" + "b" * 64), self.REF))
+
+    def test_unfinished_rollout_is_pending(self):
+        for kw in ({"observed": 1}, {"updated": 0}, {"available": 0}, {"total": 2}):
+            with self.subTest(**kw):
+                self.assertIsNotNone(evals.rollout_pending(deployment(self.REF, **kw), self.REF))
 
 
 if __name__ == "__main__":

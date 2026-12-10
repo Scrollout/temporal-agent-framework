@@ -9,10 +9,8 @@ configMapGenerator:
     literals:
       # The dev UI (port-forward 8081) calls control-api on its port-forward 8080 (T057); control-api allows this origin via CORS (T103).
       - config.json={"apiBaseUrl":"http://localhost:8080"}
-generatorOptions:
-  disableNameSuffixHash: true
 # Image pin: CI or promotion replaces newName and digest (same digest in every environment, SC-007).
 images:
   - name: ui
-    newName: registry.invalid/ui # PLACEHOLDER: ${IMAGE_REGISTRY}/ui
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000 # PLACEHOLDER
+    newName: ghcr.io/scrollout/ui
+    digest: sha256:5d93a681479335eefb9b13ea14dfed0adf72e4ab06500b037385ba58c404d7a8

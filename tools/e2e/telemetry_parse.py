@@ -14,8 +14,12 @@ Rules (each failure is one line on stdout, prefixed with FAIL; the exit code is 
      trace ID of a trace with `run_id`). Each log record of a service with a trace ID correlates to
      a run, or is a background record. A record without a trace ID is reported (count per scope),
      not failed: it is outside any request (start-up, pollers).
-  4. Metrics: each service exports metrics. No data point carries a run ID (ADR-0018: metrics are
-     per activity or endpoint, without a run ID, so the series count stays bounded).
+  4. Metrics: each service exports metrics. No data point carries a run ID: no `run_id` attribute
+     and no attribute value that holds a UUID. ADR-0018 (accepted, T170): metrics are per activity
+     or endpoint, without a run ID, so the series count stays bounded. Metrics correlate to runs
+     only by service, time window and attributes; per-run correlation is through traces and logs
+     (rules 2 and 3). This rule replaces the "each metric carries the run ID" wording of T083.
+     No exemplars: opentelemetry_sdk 0.33.1 exports none (revisit trigger in ADR-0018).
 """
 
 from __future__ import annotations
@@ -166,7 +170,7 @@ def check(items: list[Item], runs: list[str], services: list[str]) -> tuple[list
     for (svc, scope), n in sorted(orphan_logs.items()):
         fails.append(f"logs: {n} record(s) of {svc} ({scope}) are in a trace without a run ID")
 
-    # Rule 4: metrics.
+    # Rule 4: metrics (ADR-0018): no run ID on any metric data point.
     for svc in services:
         if not any(i.kind == "point" and i.service == svc for i in ours):
             fails.append(f"metrics: no metric data point from {svc}")

@@ -4,12 +4,13 @@
 # The same digests later go to prod (SC-007). Commit the changed files: the commit is the record.
 #
 # Usage: tools/promote.sh <environment> <ci-run-id>     e.g. tools/promote.sh test 1234567890
+# Environments: dev, test. Promote dev and test from the same CI run: both then name the same digests.
 # Needs: gh (authenticated, read access to the repository), jq, python3.
 set -euo pipefail
 
 env="${1:?Usage: $0 <environment> <ci-run-id>}"
 run_id="${2:?Usage: $0 <environment> <ci-run-id>}"
-case "$env" in test) ;; *) echo "Only 'test' is set up for promotion." >&2; exit 2 ;; esac
+case "$env" in dev|test) ;; *) echo "Only 'dev' and 'test' are set up for promotion." >&2; exit 2 ;; esac
 for tool in gh jq python3; do command -v "$tool" >/dev/null || { echo "Missing tool: $tool" >&2; exit 2; }; done
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"

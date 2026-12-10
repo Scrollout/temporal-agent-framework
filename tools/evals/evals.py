@@ -5,8 +5,15 @@ Commands:
   measure  Measure a deployed stack with the mock model; write a results JSON file.
   budgets  Apply the rubric (RUBRIC.md) to a baseline results file; write the budgets into
            each service.yaml.
-  check    Compare a results file with the budgets in each service.yaml. Exit 1 on a
-           regression beyond the tolerance (the CI gate).
+  check    Compare the result of each environment with the budgets of the same environment.
+           Exit 1 on a regression beyond the tolerance (the CI gate).
+  wait-deployed  Wait until the Deployments of an environment run the image digests of its
+           overlays (after a promotion and the ArgoCD sync).
+  gate     measure, then check, for one environment.
+
+Per environment: `measure` writes results/<env>-latest.json. `check` compares it with the budgets
+from results/<env>-baseline.json (rubric, RUBRIC.md). The reference environment (dev) writes its
+budgets into each service.yaml (`budgets`); its check also fails if service.yaml differs.
 
 Measures (all with the mock model, never with a real model):
   - idle CPU and memory per service (metrics-server, no running run);
@@ -15,9 +22,9 @@ Measures (all with the mock model, never with a real model):
   - time to first output (POST /v1/runs until the first `chunk` event of the event stream);
   - stop latency (POST /v1/runs/{id}/stop until the `stopped` state event).
 
-The context of the cluster is always given explicitly (--context). The current kubectl context
-is never used, so the harness cannot measure the wrong cluster. The mock model is test-only:
-never run this against prod.
+The context of the cluster and the environment are always given explicitly (--context,
+--environment). The current kubectl context is never used, so the harness cannot measure the
+wrong cluster. The mock model is test-only: the harness refuses the environment prod.
 
 Standard library only (Python 3.11+), except `budgets` and `check`, which read service.yaml
 with PyYAML (tools/knowledge-requirements.txt).
@@ -42,6 +49,11 @@ import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
+RESULTS_DIR = Path(__file__).resolve().parent / "results"
+# The environment whose baseline sets the budgets in each service.yaml (RUBRIC.md).
+REFERENCE_ENVIRONMENT = "dev"
+# The mock model is test-only: never measure these environments.
+NEVER_MEASURE = {"prod"}
 SERVICES = {
     "control-api": REPO / "services/control-api/service.yaml",
     "agent-runtime": REPO / "services/agent-runtime/service.yaml",
@@ -164,6 +176,10 @@ def read_budgets(path: Path) -> dict:
 
 def cmd_budgets(args: argparse.Namespace) -> int:
     results = json.loads(Path(args.results).read_text())
+    if results["meta"]["environment"] != REFERENCE_ENVIRONMENT:
+        print(f"service.yaml holds the budgets of {REFERENCE_ENVIRONMENT} only (RUBRIC.md).",
+              file=sys.stderr)
+        return 2
     vals = measured_values(results)
     path = Path(args.results).resolve()
     shown = path.relative_to(REPO) if path.is_relative_to(REPO) else path
@@ -195,21 +211,94 @@ def check(results: dict, budgets: dict[str, dict]) -> list[str]:
     return failures
 
 
-def cmd_check(args: argparse.Namespace) -> int:
-    results = json.loads(Path(args.results).read_text())
-    budgets = {svc: read_budgets(path) for svc, path in SERVICES.items()}
-    failures = check(results, budgets)
+def results_path(env: str, kind: str) -> Path:
+    """results/<env>-<kind>.json; kind is `latest` (last result) or `baseline`."""
+    return RESULTS_DIR / f"{env}-{kind}.json"
+
+
+def rubric_budgets(results: dict) -> dict[str, dict[str, int]]:
+    """The budgets that the rubric gives for a baseline result, per service."""
+    return {
+        svc: {k: budget_for(k, v) for k, v in vals.items()}
+        for svc, vals in measured_values(results).items()
+    }
+
+
+def uses_node_exec(results: dict) -> bool:
+    return "vm_rss_per_run_mib" in results["run_memory"]
+
+
+def check_environment(
+    env: str, results: dict, baseline: dict | None, service_budgets: dict[str, dict]
+) -> list[str]:
+    """Compare a result of `env` with the budgets from the baseline of `env` (RUBRIC.md, Gate).
+
+    For the reference environment, the budgets in service.yaml must equal the rubric of its
+    baseline. For the other environments, service.yaml does not apply."""
+    failures = []
+    got = results["meta"].get("environment")
+    if got != env:
+        failures.append(f"{env}: the result is of environment {got!r}")
+    if baseline is None:
+        return [*failures, f"{env}: no baseline; review a result, then copy it to"
+                f" {results_path(env, 'baseline').relative_to(REPO)}"]
+    got = baseline["meta"].get("environment")
+    if got != env:
+        failures.append(f"{env}: the baseline is of environment {got!r}")
+    if uses_node_exec(results) != uses_node_exec(baseline):
+        failures.append(f"{env}: the result and the baseline differ in the --node-exec choice")
+    budgets = rubric_budgets(baseline)
+    if env == REFERENCE_ENVIRONMENT:
+        for svc, keys in OWNED.items():
+            declared = {k: service_budgets.get(svc, {}).get(k) for k in keys}
+            if declared != budgets[svc]:
+                failures.append(f"{svc}: service.yaml budgets {declared} differ from the rubric"
+                                f" of the {env} baseline {budgets[svc]}; run `task evals:budgets`")
+    return failures + [f"{env}: {f}" for f in check(results, budgets)]
+
+
+def read_json(path: Path) -> dict | None:
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def check_and_report(env: str, results: dict, baseline: dict | None) -> int:
+    service_budgets = {svc: read_budgets(path) for svc, path in SERVICES.items()}
+    failures = check_environment(env, results, baseline, service_budgets)
     vals = measured_values(results)
+    budgets = rubric_budgets(baseline) if baseline else {}
     for svc, keys in OWNED.items():
         for key in keys:
-            print(f"{svc}.{key}: measured {vals[svc][key]}, budget {budgets[svc].get(key)}")
+            print(f"{env} {svc}.{key}: measured {vals[svc][key]},"
+                  f" budget {budgets.get(svc, {}).get(key)}")
     for f in failures:
         print(f"FAIL  {f}", file=sys.stderr)
     if failures:
-        print(f"{len(failures)} budget regression(s).", file=sys.stderr)
+        print(f"{env}: {len(failures)} failure(s).", file=sys.stderr)
         return 1
-    print("All results are within the budgets.")
+    print(f"{env}: all results are within the budgets.")
     return 0
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    envs = args.environment or sorted(
+        p.name.removesuffix("-latest.json") for p in RESULTS_DIR.glob("*-latest.json")
+    )
+    if not envs:
+        print(f"No result in {RESULTS_DIR}.", file=sys.stderr)
+        return 1
+    if (args.results or args.baseline) and len(envs) != 1:
+        print("--results and --baseline need exactly one --environment.", file=sys.stderr)
+        return 2
+    status = 0
+    for env in envs:
+        results = read_json(Path(args.results) if args.results else results_path(env, "latest"))
+        if results is None:
+            print(f"FAIL  {env}: no result", file=sys.stderr)
+            status = 1
+            continue
+        baseline = read_json(Path(args.baseline) if args.baseline else results_path(env, "baseline"))
+        status |= check_and_report(env, results, baseline)
+    return status
 
 
 # --- measurement helpers ---------------------------------------------------------------------
@@ -610,9 +699,20 @@ def git_commit() -> str:
     return p.stdout.strip() + ("+dirty" if dirty else "")
 
 
-def cmd_measure(args: argparse.Namespace) -> int:
+def target_error(args: argparse.Namespace) -> str | None:
+    """Why the harness must not touch the target cluster, or None."""
     if not args.context:
-        print("Give the kube context: --context <ctx> or EVAL_KUBE_CONTEXT.", file=sys.stderr)
+        return "Give the kube context: --context <ctx> or EVAL_KUBE_CONTEXT."
+    if not args.environment:
+        return "Give the environment: --environment <env> or EVAL_ENVIRONMENT."
+    if args.environment in NEVER_MEASURE:
+        return f"Never measure {args.environment}: the harness uses the test-only mock model."
+    return None
+
+
+def cmd_measure(args: argparse.Namespace) -> int:
+    if error := target_error(args):
+        print(error, file=sys.stderr)
         return 2
     stack = Stack(args)
     started = time.monotonic()
@@ -653,23 +753,138 @@ def cmd_measure(args: argparse.Namespace) -> int:
         "run_memory": mem,
     }
     text = json.dumps(results, indent=2) + "\n"
-    if args.out:
-        Path(args.out).write_text(text)
-        log(f"results: {args.out}")
-    else:
+    if args.out == "-":
         sys.stdout.write(text)
+    else:
+        out = Path(args.out) if args.out else results_path(args.environment, "latest")
+        out.write_text(text)
+        log(f"results: {out}")
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = p.add_subparsers(dest="cmd", required=True)
+def cmd_gate(args: argparse.Namespace) -> int:
+    """Measure one environment, then check the result against the baseline of that environment."""
+    if args.out == "-":
+        print("gate needs a results file: leave out --out or give a path.", file=sys.stderr)
+        return 2
+    status = cmd_measure(args)
+    if status != 0:
+        return status
+    out = Path(args.out) if args.out else results_path(args.environment, "latest")
+    results = json.loads(out.read_text())
+    return check_and_report(args.environment, results, read_json(results_path(args.environment, "baseline")))
 
-    m = sub.add_parser("measure", help="measure a deployed stack (mock model)")
-    m.add_argument("--context", default=os.environ.get("EVAL_KUBE_CONTEXT"))
-    m.add_argument("--namespace", default=os.environ.get("EVAL_NAMESPACE", "agents"))
-    m.add_argument("--sandbox-namespace", default=os.environ.get("EVAL_SANDBOX_NS", "agents-sandbox"))
-    m.add_argument("--environment", default=os.environ.get("EVAL_ENVIRONMENT", "dev"))
+
+# --- wait-deployed: the promoted digests run --------------------------------------------------
+
+# Deployment (namespace of the stack) -> (overlay file, image name in the overlay `images:`).
+# Keep in step with tools/promote.sh.
+DEPLOYED = {
+    "control-api": ("services/control-api/deploy/overlays/{env}/kustomization.yaml", "control-api"),
+    "agent-runtime": ("services/agent-runtime/deploy/overlays/{env}/kustomization.yaml", "agent-runtime"),
+    "credential-broker": ("services/credential-broker/deploy/overlays/{env}/kustomization.yaml",
+                          "credential-broker"),
+    "ui": ("apps/ui/deploy/overlays/{env}/kustomization.yaml", "ui"),
+    # The shared base renames `mock-model` to its placeholder, so the overlay matches that name.
+    "mock-model": ("deploy/environments/{env}/agents/kustomization.yaml", "registry.invalid/mock-model"),
+}
+RUNNER_KEY = "AGENT_RUNTIME_SANDBOX_IMAGE"   # agent-runtime ConfigMap: the sandbox (runner) image
+
+
+def expected_images(env: str) -> dict[str, str]:
+    """Deployment name (and `agent-runner`) -> `repo@sha256:...` from the overlays of `env`."""
+    import yaml  # PyYAML: tools/knowledge-requirements.txt
+
+    out = {}
+    for dep, (rel, image) in DEPLOYED.items():
+        doc = yaml.safe_load((REPO / rel.format(env=env)).read_text())
+        pins = [i for i in doc.get("images", []) if i.get("name") == image]
+        if len(pins) != 1 or not pins[0].get("digest"):
+            raise ValueError(f"{rel.format(env=env)}: no single digest pin for {image}")
+        out[dep] = f"{pins[0]['newName']}@{pins[0]['digest']}"
+        if dep == "agent-runtime":
+            literals = [lit for g in doc.get("configMapGenerator", []) for lit in g.get("literals", [])]
+            runner = [lit.split("=", 1)[1] for lit in literals if lit.startswith(RUNNER_KEY + "=")]
+            if len(runner) != 1:
+                raise ValueError(f"{rel.format(env=env)}: no single {RUNNER_KEY}")
+            out["agent-runner"] = runner[0]
+    return out
+
+
+def rollout_pending(dep: dict, ref: str) -> str | None:
+    """Why the Deployment does not yet run only `ref`, or None when the rollout is complete."""
+    images = [c["image"] for c in dep["spec"]["template"]["spec"]["containers"]]
+    if ref not in images:
+        return f"image {images}, expected {ref}"
+    st, want = dep.get("status", {}), dep["spec"].get("replicas", 1)
+    if st.get("observedGeneration", 0) < dep["metadata"].get("generation", 0):
+        return "rollout not observed yet"
+    if st.get("updatedReplicas", 0) != want or st.get("availableReplicas", 0) != want:
+        return f"{st.get('availableReplicas', 0)}/{want} new pods available"
+    if st.get("replicas", 0) != want:
+        return "old pods still run"
+    return None
+
+
+def runner_image(kube: Kube, dep: dict) -> str | None:
+    """The runner image in the ConfigMaps that the agent-runtime container reads (envFrom)."""
+    for c in dep["spec"]["template"]["spec"]["containers"]:
+        for src in c.get("envFrom", []):
+            name = src.get("configMapRef", {}).get("name")
+            if name:
+                cm = json.loads(kube.run("-n", kube.ns, "get", "configmap", name, "-o", "json"))
+                if RUNNER_KEY in cm.get("data", {}):
+                    return cm["data"][RUNNER_KEY]
+    return None
+
+
+def deployed_pending(kube: Kube, expected: dict[str, str]) -> list[str]:
+    pending = []
+    for name in DEPLOYED:
+        out = kube.run("-n", kube.ns, "get", "deployment", name, "-o", "json", check=False)
+        if not out:
+            pending.append(f"{name}: no Deployment (or no read access)")
+            continue
+        dep = json.loads(out)
+        if reason := rollout_pending(dep, expected[name]):
+            pending.append(f"{name}: {reason}")
+        elif name == "agent-runtime" and runner_image(kube, dep) != expected["agent-runner"]:
+            pending.append(f"agent-runner: {RUNNER_KEY} is not {expected['agent-runner']}")
+    return pending
+
+
+def cmd_wait_deployed(args: argparse.Namespace) -> int:
+    if error := target_error(args):
+        print(error, file=sys.stderr)
+        return 2
+    expected = expected_images(args.environment)
+    kube = Kube(args.context, args.namespace, args.sandbox_namespace)
+    end = time.monotonic() + args.timeout
+    while pending := deployed_pending(kube, expected):
+        if time.monotonic() > end:
+            for p in pending:
+                print(f"FAIL  {p}", file=sys.stderr)
+            print(f"The overlay digests do not run after {args.timeout:.0f} s.", file=sys.stderr)
+            return 1
+        log(f"waiting: {'; '.join(pending)}")
+        time.sleep(10)
+    log(f"all Deployments run the {args.environment} overlay digests; settling {args.settle:.0f} s")
+    time.sleep(args.settle)
+    return 0
+
+
+def target_args(parser: argparse.ArgumentParser) -> None:
+    """The cluster and the environment; both explicit (never the current kubectl context)."""
+    parser.add_argument("--context", default=os.environ.get("EVAL_KUBE_CONTEXT"))
+    parser.add_argument("--environment", default=os.environ.get("EVAL_ENVIRONMENT") or None,
+                        help="e.g. dev, test; selects results/<env>-*.json (never prod)")
+    parser.add_argument("--namespace", default=os.environ.get("EVAL_NAMESPACE", "agents"))
+    parser.add_argument("--sandbox-namespace",
+                        default=os.environ.get("EVAL_SANDBOX_NS", "agents-sandbox"))
+
+
+def measure_args(m: argparse.ArgumentParser) -> None:
+    target_args(m)
     m.add_argument("--api-url", default=os.environ.get("EVAL_API_URL"))
     m.add_argument("--mock-url", default=os.environ.get("EVAL_MOCK_URL"))
     m.add_argument("--runs", type=int, default=int(os.environ.get("EVAL_RUNS", "5")),
@@ -682,15 +897,37 @@ def main(argv: list[str] | None = None) -> int:
                    help="command prefix that runs a command on the node (optional)")
     m.add_argument("--vm-pattern", default=os.environ.get("EVAL_VM_PATTERN", r"qemu-system|virtiofsd"),
                    help="regex of the microVM processes on the node")
-    m.add_argument("--out")
+    m.add_argument("--out", help="default: results/<env>-latest.json; `-` for stdout")
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    m = sub.add_parser("measure", help="measure a deployed stack (mock model)")
+    measure_args(m)
     m.set_defaults(func=cmd_measure)
+
+    g = sub.add_parser("gate", help="measure, then check, one environment")
+    measure_args(g)
+    g.set_defaults(func=cmd_gate)
+
+    w = sub.add_parser("wait-deployed", help="wait until the overlay digests run")
+    target_args(w)
+    w.add_argument("--timeout", type=float, default=900, help="seconds (default 900)")
+    w.add_argument("--settle", type=float, default=60,
+                   help="seconds to wait after the rollout, before a measure (default 60)")
+    w.set_defaults(func=cmd_wait_deployed)
 
     b = sub.add_parser("budgets", help="write budgets into each service.yaml from a baseline")
     b.add_argument("--results", required=True)
     b.set_defaults(func=cmd_budgets)
 
-    c = sub.add_parser("check", help="fail if a result exceeds a budget")
-    c.add_argument("--results", required=True)
+    c = sub.add_parser("check", help="fail if a result exceeds a budget of its environment")
+    c.add_argument("--environment", action="append",
+                   help="repeatable; default: each environment with results/<env>-latest.json")
+    c.add_argument("--results", help="default: results/<env>-latest.json")
+    c.add_argument("--baseline", help="default: results/<env>-baseline.json")
     c.set_defaults(func=cmd_check)
 
     args = p.parse_args(argv)

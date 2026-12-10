@@ -8,7 +8,10 @@ names below match the contracts.
 ## Prerequisites
 
 - dev: WSL2 distro `k3s-dev` with k3s (`deploy/environments/dev/README.md`), kubectl, Rust toolchain, Node 24.
-- test: kubectl access to `k3s-ci`; ArgoCD on `k3s-apps` registered for `k3s-ci`.
+- test: kubectl access to `k3s-ci`; ArgoCD on `k3s-apps` registered for `k3s-ci`; `gh`, `jq`, `python3` for `tools/promote.sh`.
+- test, once per cluster: the Secrets `ghcr-pull`, ingest key, and broker credential on `k3s-ci`, never in git.
+  Steps and the test edges: `deploy/environments/test/README.md`, section "Services".
+- dev, once per cluster: the same three Secrets on `k3s-dev` (`deploy/environments/dev/README.md`, "Services").
 - A credential for the environment, stored as a Kubernetes Secret for the broker only.
 
 ## 1. Start the stack (dev)
@@ -16,7 +19,9 @@ names below match the contracts.
 1. Start the `k3s-dev` distro and install the platform: Temporal v1.32.3 and PostgreSQL 16.6
    (`deploy/environments/dev/`).
 2. Check Kata: run the Kata test pod (research R6).
-3. Deploy the services with the dev overlays. Also apply `tools/e2e/mock-model/deploy` (dev and test only; never prod).
+3. Run `tools/promote.sh dev <ci-run-id>` with the CI run of test → dev and test pin the same digests (SC-007).
+   Apply `deploy/environments/dev/agents` (pull Secret on the default ServiceAccounts, mock model; never prod).
+   Then deploy the services with the dev overlays. Steps: `deploy/environments/dev/README.md`, "Services".
 4. Set up the CLI (scenarios 5–7): build it with `cargo build --manifest-path apps/cli/Cargo.toml`
    (binary: `apps/cli/target/debug/cli`).
    Port-forward `svc/control-api` to a local port, e.g. `kubectl -n agents port-forward svc/control-api 8080:8080`.
@@ -57,5 +62,15 @@ names below match the contracts.
 
 ## 4. test environment
 
-- Push to the branch → CI builds once → ArgoCD syncs the test overlay to `k3s-ci` → `tools/e2e/`
-  runs the same scenarios. The same image digests are later promoted to prod (SC-007).
+Follow `deploy/environments/test/README.md`, section "Services". The flow:
+
+1. Push to `001-tracer-bullet` or `main` → CI builds each image once and publishes the artifact `image-digests`.
+2. Run `tools/promote.sh test <ci-run-id>` → it writes the digests into the test overlays.
+3. Commit and push the changed overlays. The commit is the record.
+4. ArgoCD syncs the Applications in `deploy/environments/test/argocd-services.yaml` to `k3s-ci`.
+   Apply them once with `deploy/environments/test/apply-application.sh`.
+5. Run the same scenarios against `k3s-ci`, e.g. `tools/e2e/us1_start_stream.sh --context k3s-ci`.
+   Results: the test README.
+
+The same image digests go to dev (`tools/promote.sh dev <ci-run-id>`) and later to prod (SC-007).
+`tools/promote.sh` accepts `dev` and `test` today.

@@ -100,6 +100,10 @@ ArgoCD deploys the services from the branch with the CI image digests (SC-007).
      (a random value: the broker upstream in test is the mock model).
 5. Edges (`network/access.yaml`): UI `http://192.168.1.50:30881`, control-api `http://192.168.1.50:30880`.
    The UI calls the control-api edge; control-api allows the UI origin (CORS).
+6. Budget gate: after each promotion, `.github/workflows/evals-test.yml` waits until k3s-ci runs the overlay
+   digests, measures, and checks against `tools/evals/results/test-baseline.json`. A regression fails the workflow.
+   It runs on a self-hosted runner (labels `self-hosted`, `k3s-ci`). One-time setup: `tools/evals/README.md`,
+   "CI gate on test".
 
 Reference result (2026-12-10): images of CI run `48531431979`, overlays at commit `64bef52`.
 All Applications Synced and Healthy.
@@ -124,8 +128,9 @@ All Applications Synced and Healthy.
 ## Open items
 
 - prod deploy on k3s-apps (same steps with `prod/`).
-- prod UI: `apps/ui/deploy/overlays/prod` still has `apiBaseUrl: ""`. Give it the control-api edge and CORS, as test does.
-- Config changes: the ConfigMaps have no hash suffix, and the UI mounts `config.json` by `subPath`. After a config-only sync, run `kubectl rollout restart` for the changed Deployment.
+- prod UI: keep `apiBaseUrl: ""` in `apps/ui/deploy/overlays/prod`. Traefik serves the UI and `/v1` on one origin
+  (`deploy/environments/prod/network/access.yaml`), so prod needs no CORS. test differs: k3s-ci has no Traefik.
+  After the prod deploy: start a run from the UI and check that the answer streams.
 
 ## Repository access for ArgoCD **[verified 2026-12-08]**
 

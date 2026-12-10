@@ -1,0 +1,2 @@
+# Python packages for tools/checks/config-rollout.py. Used by the `config-rollout` CI job.
+pyyaml==6.0.3

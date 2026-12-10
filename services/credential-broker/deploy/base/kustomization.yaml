@@ -6,6 +6,8 @@ resources:
   - migrate-job.yaml
   - deployment.yaml
   - service.yaml
+# The generated name ends with a content hash: a changed value rolls the pods (T171).
+# Do not set disableNameSuffixHash; `task config-rollout` checks it.
 configMapGenerator:
   - name: credential-broker-config
     literals:
@@ -13,5 +15,3 @@ configMapGenerator:
       - BROKER_CREDENTIAL_FILE=/var/run/credential/credential
       - BROKER_DB_POOL_SIZE=5
       - TELEMETRY_SERVICE_NAME=credential-broker
-generatorOptions:
-  disableNameSuffixHash: true

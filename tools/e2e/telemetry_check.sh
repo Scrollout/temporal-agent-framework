@@ -8,8 +8,10 @@
 #     (Temporal SDK internals, transport crates; list in tools/e2e/telemetry_parse.py);
 #   - logs: each run has log records of each service that carry its `run_id` or its trace ID;
 #     a log record in a trace without a run ID fails;
-#   - metrics: each service exports metrics, and no data point carries a run ID (ADR-0018:
-#     metrics are per activity or endpoint, so the series count stays bounded).
+#   - metrics: each service exports metrics, and no data point carries a run ID (ADR-0018,
+#     accepted in T170: metrics are per activity or endpoint, so the series count stays bounded;
+#     they correlate to runs through traces and logs, not per run). This replaces the
+#     "each metric carries the run ID" wording of T083.
 # The parser and the rules: tools/e2e/telemetry_parse.py. Secret values are never printed.
 #
 # Prerequisites:

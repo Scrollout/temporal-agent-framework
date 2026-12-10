@@ -1,0 +1,7 @@
+# Generated ConfigMap with the content hash: the check passes.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [deployment.yaml]
+configMapGenerator:
+  - name: app-config
+    literals: [KEY=value]

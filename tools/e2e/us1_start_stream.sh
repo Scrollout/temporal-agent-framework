@@ -117,18 +117,20 @@ ui="${E2E_UI_URL:-}";   [ -n "$ui" ]  || ui="$(forward ui 8080)"
 mock="${E2E_MOCK_URL:-}"; [ -n "$mock" ] || mock="$(forward mock-model 8089)"
 api="${api%/}"; ui="${ui%/}"; mock="${mock%/}"
 
+# The ConfigMap name has a content hash (T171): read it from the control-api Deployment.
+api_cm="$("${kn[@]}" get deploy/control-api \
+  -o jsonpath='{.spec.template.spec.containers[*].envFrom[*].configMapRef.name}' 2>/dev/null || true)"
+api_cm_value() { # api_cm_value <key>: value from the control-api ConfigMap, empty if not found
+  [ -n "$api_cm" ] || return 0
+  "${kn[@]}" get configmap "$api_cm" -o jsonpath="{.data.$1}" 2>/dev/null || true
+}
+
 max_runs="${E2E_MAX_RUNS:-}"
-if [ -z "$max_runs" ]; then
-  max_runs="$("${kn[@]}" get configmap -o json 2>/dev/null \
-    | jq -r '[.items[].data.CONTROL_API_MAX_RUNNING_RUNS // empty][0] // empty' || true)"
-fi
+[ -n "$max_runs" ] || max_runs="$(api_cm_value CONTROL_API_MAX_RUNNING_RUNS)"
 max_runs="${max_runs:-4}"
 
 max_prompt="${E2E_MAX_PROMPT_CHARS:-}"
-if [ -z "$max_prompt" ]; then
-  max_prompt="$("${kn[@]}" get configmap -o json 2>/dev/null \
-    | jq -r '[.items[].data.CONTROL_API_MAX_PROMPT_CHARS // empty][0] // empty' || true)"
-fi
+[ -n "$max_prompt" ] || max_prompt="$(api_cm_value CONTROL_API_MAX_PROMPT_CHARS)"
 max_prompt="${max_prompt:-20000}"
 
 # --- helpers over the control-api -------------------------------------------------------------

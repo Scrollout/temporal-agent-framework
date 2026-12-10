@@ -6,6 +6,8 @@ kind: Kustomization
 resources:
   - rbac.yaml
   - deployment.yaml
+# The generated name ends with a content hash: a changed value rolls the pods (T171).
+# Do not set disableNameSuffixHash; `task config-rollout` checks it.
 configMapGenerator:
   - name: agent-runtime-config
     namespace: agents
@@ -20,5 +22,3 @@ configMapGenerator:
       - AGENT_RUNTIME_RUNNER_REQUEST_TIMEOUT_SECONDS=30
       # Keep it above the retry window: a wait between retries must not trip it.
       - AGENT_RUNTIME_RUNNER_IDLE_TIMEOUT_SECONDS=60
-generatorOptions:
-  disableNameSuffixHash: true

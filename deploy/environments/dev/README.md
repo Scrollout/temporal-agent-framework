@@ -125,15 +125,31 @@ Reference memory (2026-12-08): pods use about 240 MiB in total (`kubectl top`; m
 
 Dev and test only. Prod never gets the mock model (it records credentials).
 
-1. Build the images (`control-api`, `agent-runtime`, `credential-broker`, `agent-runner`, `ui`, `mock-model`)
-   from their `Containerfile` (the Rust builds need `--secret id=gh_token,src=<token-file>`).
-   Import them into k3s without a registry: `docker save <image> | wsl.exe -d k3s-dev -u root -- k3s ctr images import -`.
-   Do not push to a remote registry for this.
-2. Create the Secrets: `services/control-api/deploy/create-ingest-secret.sh` and
-   `services/credential-broker/deploy/create-credential-secret.sh` (a random dummy value is enough for the mock model).
-3. Apply the dev overlays (`services/*/deploy/overlays/dev`, `apps/ui/deploy/overlays/dev`), with the placeholder
-   image pins replaced by the local images, and apply `tools/e2e/mock-model/deploy` (dev and test only).
-   Set `AGENT_RUNTIME_SANDBOX_IMAGE` to a digest reference. Tag the runner image `repo@sha256:<digest>` with `k3s ctr images tag`.
+Dev runs the CI images from `ghcr.io/scrollout/<name>`, as test does (SC-007, Constitution VIII).
+
+1. Promote: `tools/promote.sh dev <ci-run-id>` writes the CI digests into the dev overlays and
+   `agents/kustomization.yaml` (mock model). Use the CI run of test: dev and test then name the same digests.
+   The runner digest (`agent-runner`) goes into `AGENT_RUNTIME_SANDBOX_IMAGE` of the agent-runtime overlay.
+2. Create the Secrets (never in git):
+   - `ghcr-pull` (type `docker-registry`) in `agents` and `agents-sandbox`: a classic PAT with only `read:packages`.
+     For each namespace, run:
+     `kubectl --context <ctx> -n <ns> create secret docker-registry ghcr-pull --docker-server=ghcr.io --docker-username=<user> --docker-password=<pat>`.
+   - `services/control-api/deploy/create-ingest-secret.sh` and
+     `services/credential-broker/deploy/create-credential-secret.sh` (a random dummy value is enough for the mock model).
+3. Apply `deploy/environments/dev/agents` first: default ServiceAccounts with `ghcr-pull`, and the mock model (dev and test only).
+   Then apply the dev overlays (`services/*/deploy/overlays/dev`, `apps/ui/deploy/overlays/dev`) with `kubectl apply -k`.
+   The agent-runtime overlay adds `ghcr-pull` to its own ServiceAccount. Sandbox pods use the default ServiceAccount.
+   Check the digests: `kubectl --context <ctx> -n agents get pods -o jsonpath='{range .items[*]}{.status.containerStatuses[0].imageID}{"\n"}{end}'`.
+
+**Inner loop only (not the SC-007 record):** to try a local change before CI builds it, build the image from its
+`Containerfile` (the Rust builds need `--secret id=gh_token,src=<token-file>`). Import it into k3s without a registry:
+`docker save <image> | wsl.exe -d k3s-dev -u root -- k3s ctr images import -`. Pin it in a local copy of the overlay.
+Do not commit that pin. Do not record such a run as the dev record. Restore the promoted digests after the test.
+
+Open (T169): the dev record with the CI images of run `48531431979` is pending. The `ghcr-pull` Secret is not on k3s-dev yet.
+
+Reference records below up to "Quickstart run" used local builds (`localdev/*`), before T169. They do not show SC-007.
+
 4. Run `tools/e2e/us1_start_stream.sh --context <ctx>`. Reference result (2026-12-10, commit `40e3af6`): 37 passed, 0 failed, exit 0 (2 min 57 s).
    The script also runs the cluster credential probe (`services/credential-broker/tests/security/credential_probe.rs`).
    The probe test sets a random canary as the broker credential, sets `AGENT_RUNTIME_PROBE_EGRESS_URL` on the agent-runtime

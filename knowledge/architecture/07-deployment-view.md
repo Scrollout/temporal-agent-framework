@@ -4,7 +4,7 @@ title: "7. Deployment View"
 description: "arc42 section 7: the technical infrastructure that executes the system and the mapping of building blocks onto it."
 tags: [arc42, architecture, arc42-section-07]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T08:45:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T13:05:00Z" }
 sources:
   - id: arc42-section-7
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/07_deployment_view.adoc
@@ -19,11 +19,11 @@ sources:
     resource: "repository file specs/001-tracer-bullet/plan.md at commit 35623a2 (outside the bundle)"
     title: "Implementation plan: Tracer Bullet (Technical Context, Complexity Tracking)"
   - id: dev-readme
-    resource: "repository file deploy/environments/dev/README.md at commit 35623a2 (outside the bundle)"
+    resource: "repository file deploy/environments/dev/README.md at the working tree of 2026-12-10 (outside the bundle)"
     title: "Dev environment: k3s in WSL2, platform, services, end-to-end records"
   - id: test-readme
-    resource: "repository file deploy/environments/test/README.md at commit 35623a2 (outside the bundle)"
-    title: "Test platform: install steps and status"
+    resource: "repository file deploy/environments/test/README.md at the working tree of 2026-12-10 (outside the bundle)"
+    title: "Test environment: platform, services, reference result, open items"
   - id: prod-readme
     resource: "repository file deploy/environments/prod/README.md at commit 35623a2 (outside the bundle)"
     title: "Prod platform: install steps and status"
@@ -40,14 +40,23 @@ sources:
     resource: "repository files deploy/environments/{dev,test,prod}/network/access.yaml at commit 35623a2 (outside the bundle)"
     title: "Access rules for control-api and ui per environment"
   - id: overlays
-    resource: "repository directories services/*/deploy/ and apps/ui/deploy/ at commit 35623a2 (outside the bundle)"
+    resource: "repository directories services/*/deploy/ and apps/ui/deploy/ at the working tree of 2026-12-10 (outside the bundle)"
     title: "Service deployment bases and overlays"
   - id: argocd-apps
     resource: "repository files deploy/environments/{test,prod}/argocd-application.yaml at commit 35623a2 (outside the bundle)"
     title: "ArgoCD Applications of the platform"
+  - id: argocd-services
+    resource: "repository file deploy/environments/test/argocd-services.yaml at commit 6193d75 (outside the bundle)"
+    title: "ArgoCD Applications of the services in test"
+  - id: promote
+    resource: "repository file tools/promote.sh at the working tree of 2026-12-10 (outside the bundle)"
+    title: "Promotion of CI image digests into the overlays"
   - id: ci
-    resource: "repository file .github/workflows/ci.yml at commit 35623a2 (outside the bundle)"
-    title: "CI workflow (image job)"
+    resource: "repository file .github/workflows/ci.yml at the working tree of 2026-12-10 (outside the bundle)"
+    title: "CI workflow (image job, config-rollout job)"
+  - id: config-rollout
+    resource: "repository files tools/checks/config-rollout.py and Taskfile.yml at the working tree of 2026-12-10 (outside the bundle)"
+    title: "Offline check: each pod uses a ConfigMap with a content hash"
 ---
 
 This section shows the infrastructure that runs the framework in dev, test, and prod, and maps
@@ -79,11 +88,11 @@ flowchart TB
 | --- | --- | --- | --- |
 | Node | k3s v1.36.5+k3s1 in WSL2 distro `k3s-dev` on the developer machine[^dev-readme] | Cluster `k3s-ci` (Hyper-V VM)[^owner-decisions] | Cluster `k3s-apps` (Hyper-V VM)[^owner-decisions] |
 | Node size | Shares the WSL VM memory (15 GiB on the reference host)[^dev-readme] | One node, 8 CPU, about 15 GiB[^plan] | One node, 8 CPU, about 15 GiB[^plan] |
-| Deployment | `install.sh`, then `kubectl apply` of the dev overlays[^dev-readme] | ArgoCD on k3s-apps[^test-readme] | ArgoCD on k3s-apps[^prod-readme] |
+| Deployment | `install.sh`; then `tools/promote.sh dev <ci-run-id>` and `kubectl apply -k` of the dev overlays[^dev-readme] | `tools/promote.sh test <ci-run-id>`, commit and push; ArgoCD on k3s-apps syncs[^test-readme] | ArgoCD on k3s-apps[^prod-readme] |
 | Sandbox runtime | Kata, runtime class `kata-qemu-runtime-rs` (kata-deploy 4.4.0)[^dev-readme][^overlays] | Same[^overlays] | Same[^overlays] |
 | Model upstream of the broker | Mock model[^overlays] | Mock model[^overlays] | `https://api.anthropic.com`[^overlays] |
 | Credential | Developer's own subscription token[^constitution-v3-0-1][^overlays] | Anthropic API key (test)[^constitution-v3-0-1] | Anthropic API key (prod)[^constitution-v3-0-1] |
-| Access to UI and API | `kubectl port-forward` on `127.0.0.1`[^access-rules] | NodePort 30880 and 30881 from the internal network[^access-rules] | Traefik with allowlist `lan-only`[^access-rules] |
+| Access to UI and API | `kubectl port-forward` on `127.0.0.1`[^access-rules] | NodePort 30880 (control-api) and 30881 (UI) from the internal network. The UI calls the control-api edge; control-api allows the UI origin (CORS).[^access-rules][^test-readme] | Traefik with allowlist `lan-only`. One origin: `/v1` goes to control-api, all other paths to the UI, so no CORS.[^access-rules][^test-readme] |
 
 **Motivation.**
 
@@ -108,16 +117,19 @@ flowchart TB
 | `platform` | PostgreSQL, Temporal, OpenTelemetry Collector | Third-party neighbours[^network-policies] |
 | Developer machine or any host | Binary `cli` | CLI |
 
-**Status per environment (commit 35623a2).**
+**Status per environment (working tree of 2026-12-10).**
 
 | Environment | Platform | Framework services |
 | --- | --- | --- |
-| dev | Running[^dev-readme] | Running. All end-to-end scripts and UI browser tests passed on 2026-12-10.[^dev-readme] |
-| test | Running: `postgres-test`, `temporal-test` Synced and Healthy (2026-12-08)[^test-readme] | Not deployed. No ArgoCD Application exists for the services.[^argocd-apps] |
-| prod | Running: `postgres-prod`, `temporal-prod` Synced and Healthy (2026-12-08)[^prod-readme] | Not deployed. No ArgoCD Application exists for the services.[^argocd-apps] |
+| dev | Running[^dev-readme] | Running. All end-to-end scripts and UI browser tests passed on 2026-12-10 with local builds (`localdev/*`).[^dev-readme] The dev overlays now pin the CI digests of run `48531431979`, the same as test.[^overlays] The dev record with these digests is pending: the `ghcr-pull` Secret is not on k3s-dev.[^dev-readme] |
+| test | Running: `postgres-test`, `temporal-test` Synced and Healthy (2026-12-08)[^test-readme] | Running (2026-12-10): images of CI run `48531431979`, overlays at commit `64bef52`. All Applications Synced and Healthy. All end-to-end scripts and UI browser tests passed.[^test-readme] |
+| prod | Running: `postgres-prod`, `temporal-prod` Synced and Healthy (2026-12-08)[^prod-readme] | Not deployed. No ArgoCD Application exists for the services.[^argocd-apps] The prod overlays pin the placeholder registry `registry.invalid`.[^overlays] |
 
-* CI publishes images only on a push to `main`.[^ci]
-* The overlays pin the placeholder registry `registry.invalid`. In dev, a person replaces the pins with locally imported images.[^overlays][^dev-readme]
+* CI builds each image once on a push to `main` or `001-tracer-bullet`. It pushes the image to `ghcr.io/scrollout/<name>` and publishes the artifact `image-digests`.[^ci][^test-readme]
+* `tools/promote.sh <environment> <ci-run-id>` writes the CI digests into the overlays of dev or test. The commit is the record.[^promote]
+* In test, one ArgoCD Application per deployable syncs the overlays from the branch. `agents-test` adds the default ServiceAccounts with the pull Secret and the test-only mock model.[^argocd-services]
+* The schema migrations run as ArgoCD PreSync hooks.[^test-readme]
+* One-time Secrets per cluster, never in git: `ghcr-pull`, the ingest key, and the broker credential.[^test-readme]
 
 ## Infrastructure Level 2
 
@@ -157,6 +169,10 @@ One build artifact runs in each environment. Each difference comes from a config
 not from a branch on the environment name.[^constitution-v3-0-1] The Kustomize overlays
 (`deploy/overlays/{dev,test,prod}`) set only environment variables and image pins.[^overlays][^plan]
 
+Each generated ConfigMap name ends with a content hash. A config-only change gives a new name, so
+the pods roll after an ArgoCD sync.[^overlays] `task config-rollout` renders each overlay offline
+and fails if a pod uses a ConfigMap without the hash. CI runs it.[^config-rollout][^ci]
+
 [^arc42-section-7]: arc42 template (EN), section 7: Deployment View
 [^constitution-v3-0-1]: Project constitution v3.0.1
 [^owner-decisions]: Owner decisions (session notes)
@@ -170,4 +186,7 @@ not from a branch on the environment name.[^constitution-v3-0-1] The Kustomize o
 [^access-rules]: Access rules for control-api and ui per environment
 [^overlays]: Service deployment bases and overlays
 [^argocd-apps]: ArgoCD Applications of the platform
-[^ci]: CI workflow (image job)
+[^argocd-services]: ArgoCD Applications of the services in test
+[^promote]: Promotion of CI image digests into the overlays
+[^ci]: CI workflow (image job, config-rollout job)
+[^config-rollout]: Offline check: each pod uses a ConfigMap with a content hash

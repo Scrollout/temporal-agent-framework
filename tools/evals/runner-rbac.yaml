@@ -1,0 +1,96 @@
+# Least privilege for the evals gate on k3s-ci (T168): what `evals.py wait-deployed` and `evals.py measure`
+# need, nothing more. Apply once by hand: `kubectl --context k3s-ci apply -f tools/evals/runner-rbac.yaml`.
+# Not part of an ArgoCD Application. Setup and kubeconfig: tools/evals/README.md, "CI gate on test".
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: evals-gate
+  namespace: agents
+---
+# Long-lived token for the runner kubeconfig. To rotate or revoke: delete this Secret, then apply again.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: evals-gate-token
+  namespace: agents
+  annotations:
+    kubernetes.io/service-account.name: evals-gate
+type: kubernetes.io/service-account-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: evals-gate
+  namespace: agents
+rules:
+  # wait-deployed: Deployment image and rollout status; runner image in the agent-runtime ConfigMap.
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get]
+  # measure: port-forward to svc/control-api and svc/mock-model.
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods/portforward]
+    verbs: [create]
+  # measure: idle CPU and memory per service pod (metrics-server).
+  - apiGroups: [metrics.k8s.io]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: evals-gate
+  namespace: agents
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: evals-gate}
+subjects:
+  - {kind: ServiceAccount, name: evals-gate, namespace: agents}
+---
+# measure: wait until no sandbox pod runs (idle stack, end of each run).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: evals-gate
+  namespace: agents-sandbox
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: evals-gate
+  namespace: agents-sandbox
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: evals-gate}
+subjects:
+  - {kind: ServiceAccount, name: evals-gate, namespace: agents}
+---
+# measure: node memory (memory per run) and node size (result meta). Read-only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: evals-gate
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [list]
+  - apiGroups: [metrics.k8s.io]
+    resources: [nodes]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: evals-gate
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: evals-gate}
+subjects:
+  - {kind: ServiceAccount, name: evals-gate, namespace: agents}

@@ -103,9 +103,9 @@ jobs:
 
   evals:
     # Budget regression gate (research R13, tools/evals/RUBRIC.md): unit tests of the rubric, then
-    # the last recorded result (tools/evals/results/dev-latest.json) against the budgets in each
-    # service.yaml. A result above a budget fails the build. The measurement itself needs a cluster
-    # with the stack: `task evals:measure` (or `task evals:gate`) where the cluster is reachable.
+    # each committed result (tools/evals/results/<env>-latest.json) against the baseline of the same
+    # environment. A result above a budget fails the build. The measurement of the promoted build
+    # runs on the self-hosted k3s-ci runner after each promotion to test: evals-test.yml.
     name: evals
     runs-on: ubuntu-latest
     steps:
@@ -132,6 +132,22 @@ jobs:
       - run: task no-sql-in-code
       # shellcheck is preinstalled on ubuntu-latest. Scope: project scripts, not vendored .specify/.
       - run: shellcheck --version && task shellcheck
+
+  config-rollout:
+    name: config-rollout
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: python -m pip install -r tools/checks/requirements.txt
+      - uses: go-task/setup-task@v2
+        with:
+          version: ${{ env.TASK_VERSION }}
+          checksum: ${{ env.TASK_SHA256 }}
+      # kubectl (with kustomize) is preinstalled on ubuntu-latest. The check renders offline; no cluster.
+      - run: kubectl version --client && task config-rollout
 
   typespec:
     # One job per API directory. The control-api name `typespec` becomes `typespec (<dir>)`.

@@ -4,7 +4,7 @@ title: "9. Architecture Decisions"
 description: "arc42 section 9: important, expensive, large-scale, or risky architecture decisions with their rationales."
 tags: [arc42, architecture, arc42-section-09]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T08:45:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T12:00:00Z" }
 sources:
   - id: arc42-section-9
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/09_architecture_decisions.adoc
@@ -41,7 +41,7 @@ The list is in the order of the decisions. Status `draft` means the project owne
 | [ADR-0015](decisions/adr-0015-runner-backends-per-environment.md) | Sandbox runner with two model backends. | draft |
 | [ADR-0016](decisions/adr-0016-verus-formal-verification.md) | Verus for formal verification of security-critical Rust logic. | draft |
 | [ADR-0017](decisions/adr-0017-data-ownership-rls-cls.md) | Data ownership, row-level security, and column-level security. | draft |
-| [ADR-0018](decisions/adr-0018-components-and-telemetry-scope.md) | Components and the scope of telemetry. | draft |
+| [ADR-0018](decisions/adr-0018-components-and-telemetry-scope.md) | Components and the scope of telemetry. | accepted |
 
 [^arc42-section-9]: arc42 template (EN), section 9: Architecture Decisions
 [^adr-status]: Architecture decisions (status in the frontmatter of each ADR)

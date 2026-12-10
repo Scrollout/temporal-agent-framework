@@ -7,10 +7,9 @@ resources:
 configMapGenerator:
   - name: ui-config
     literals:
-      # Empty apiBaseUrl: the UI calls its own origin (the edge routes /v1 to control-api).
+      # Empty apiBaseUrl: the UI calls its own origin. Traefik routes /v1 on that origin to control-api
+      # (deploy/environments/prod/network/access.yaml), so no CORS. nginx itself does not route /v1.
       - config.json={"apiBaseUrl":""}
-generatorOptions:
-  disableNameSuffixHash: true
 # Image pin: CI or promotion replaces newName and digest (same digest in every environment, SC-007).
 images:
   - name: ui

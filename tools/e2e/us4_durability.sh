@@ -390,8 +390,14 @@ answer="$(for i in $(seq 1 "$parts"); do printf 'p%02d ' "$i"; done)"
 answer="${answer% }"
 
 # The shutdown grace period of the deployed worker (T154; 5 s in the overlays).
-grace_s="$("${kn[@]}" get configmap agent-runtime-config \
-  -o jsonpath='{.data.AGENT_RUNTIME_SHUTDOWN_GRACE_SECONDS}' 2>/dev/null || true)"
+# The ConfigMap name has a content hash (T171): read it from the agent-runtime Deployment.
+worker_cm="$("${kn[@]}" get deploy/agent-runtime \
+  -o jsonpath='{.spec.template.spec.containers[*].envFrom[*].configMapRef.name}' 2>/dev/null || true)"
+grace_s=""
+if [ -n "$worker_cm" ]; then
+  grace_s="$("${kn[@]}" get configmap "$worker_cm" \
+    -o jsonpath='{.data.AGENT_RUNTIME_SHUTDOWN_GRACE_SECONDS}' 2>/dev/null || true)"
+fi
 grace_s="${grace_s:-5}"
 # Bound for delete and rollout: the retry starts at most grace + 15 s after the SIGTERM.
 # The 15 s cover the retry backoff (0.2 s), the new worker's poll, the 1 s sample step of

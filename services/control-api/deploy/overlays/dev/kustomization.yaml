@@ -22,5 +22,5 @@ configMapGenerator:
 # Image pin: CI or promotion replaces newName and digest (same digest as the migrate Job, same digest in every environment, SC-007).
 images:
   - name: control-api
-    newName: registry.invalid/control-api   # PLACEHOLDER: ${IMAGE_REGISTRY}/control-api
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000   # PLACEHOLDER
+    newName: ghcr.io/scrollout/control-api
+    digest: sha256:2b8c3fc00e68065815b6ca1608538fbed4e8362e2bfef6cd23c9f46b3bdebbe0
