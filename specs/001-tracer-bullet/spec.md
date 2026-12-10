@@ -26,6 +26,11 @@ The run uses no tools, no handoff, no transfer, and no subagents.
 - Q: When a user stops a run, is the output that was already produced kept and still visible? → A: Yes; partial output stays visible with the state "stopped".
 - Q: How many runs may be in progress at the same time in one environment? → A: A configurable maximum; a start above it is rejected with a readable reason.
 
+### Session 2026-12-11
+
+- Q: How does the user move through the UI, and what does the run list show in empty, long, unknown-ID, and error cases? → A: The UI opens on the start form; each view leads to the start form and the run list; a new run opens at once; each run has its own link; the list loads in pages; empty, unknown-ID, and load-failure cases get readable messages (FR-007c).
+- Q: Does the run list update run states live, or only the run view? → A: The list shows each run's state at the time it loads; the run view shows the state live.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Start a run and see the answer live in the UI (Priority: P1)
@@ -147,6 +152,13 @@ and is not lost.
   identifier.
 - **FR-007b**: The system MUST limit the number of running runs per environment to a
   configured maximum and MUST reject a start above it with a readable reason.
+- **FR-007c**: The UI MUST open on the start form. From each view, the user MUST be able to
+  reach the start form and the run list. After a start, the UI MUST show the new run. Each run
+  MUST have its own link that reopens it with its current state and output. The run list MUST
+  load in pages, newest first, and let the user load more runs. An empty list MUST say that no
+  run exists yet. An unknown run identifier MUST give a readable "run not found" message. If the
+  list cannot load, the UI MUST show a readable reason and let the user retry. The list shows
+  each run's state at the time it loads; the run view shows the state live.
 - **FR-008**: The UI and the CLI MUST use the same public interface. Each action available in one
   MUST be available in the other.
 - **FR-009**: The CLI MUST offer machine-readable output.

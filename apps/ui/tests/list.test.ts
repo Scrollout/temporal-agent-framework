@@ -13,6 +13,8 @@
 // - if the page has a nextCursor: a button "More runs" that appends the next page;
 // - messages in role="alert"; a declared `400` or `500` Problem shows its detail; after a
 //   Problem for a later page, "More runs" stays and tries the same cursor again (T143);
+// - if the first page fails (network error or Problem): a button "Try again" loads the first
+//   page again; it goes away when the first page loads (T207, FR-007c);
 // - a <form> with a field labelled "Run ID" and a submit button "Open run" (T133, FR-007a: open
 //   a run by its identifier). Submit goes to "#/runs/{id}" with the id trimmed and URL-encoded.
 //   An empty or blank id shows "Enter a run ID." and does not navigate. The view does not check
@@ -75,6 +77,8 @@ function setup(list: ListFn) {
 
 const rows = () => Array.from(root.querySelectorAll("tbody tr"));
 const alertText = () => root.querySelector('[role="alert"]')?.textContent?.trim() ?? "";
+const retryButton = () =>
+  Array.from(root.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Try again");
 const moreButton = () =>
   Array.from(root.querySelectorAll("button")).find((b) => b.textContent?.trim() === "More runs");
 
@@ -225,6 +229,80 @@ describe("run list", () => {
     expect(rowLinks().map((l) => l.text)).toEqual([NEWEST.id, OLDEST.id]);
     expect(alertText()).toBe("");
     expect(moreButton()).toBeUndefined();
+  });
+
+  // T207 (FR-007c): a failed first page offers a retry in the view.
+  it("lets the user try the first page again after a network error", async () => {
+    let calls = 0;
+    const { client } = setup(() => {
+      calls += 1;
+      if (calls === 1) return Promise.reject(new TypeError("fetch failed"));
+      return Promise.resolve({ items: [NEWEST] });
+    });
+    await vi.waitFor(() => expect(retryButton()).toBeDefined());
+    expect(alertText()).toBe("Cannot load the runs. Try again.");
+    expect(moreButton()).toBeUndefined();
+
+    retryButton()?.click();
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    expect(client.list).toHaveBeenCalledTimes(2);
+    expect(client.list.mock.calls[1]?.[0]?.cursor).toBeUndefined();
+    expect(alertText()).toBe("");
+    expect(retryButton()).toBeUndefined();
+  });
+
+  it("lets the user try the first page again after a 500 Problem", async () => {
+    let calls = 0;
+    const { client } = setup(() => {
+      calls += 1;
+      if (calls === 1)
+        return Promise.resolve({
+          type: "about:blank",
+          title: "Internal Server Error",
+          status: 500,
+          detail: "The runs could not be listed. Try again.",
+        });
+      return Promise.resolve({ items: [], nextCursor: undefined });
+    });
+    await vi.waitFor(() => expect(retryButton()).toBeDefined());
+    expect(alertText()).toBe("The runs could not be listed. Try again.");
+
+    retryButton()?.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("No runs yet."));
+    expect(client.list).toHaveBeenCalledTimes(2);
+    expect(alertText()).toBe("");
+    expect(retryButton()).toBeUndefined();
+  });
+
+  it("ignores a second click on 'Try again' while the first page loads", async () => {
+    let calls = 0;
+    let release: ((page: RunPage) => void) | undefined;
+    const { client } = setup(() => {
+      calls += 1;
+      if (calls === 1) return Promise.reject(new TypeError("fetch failed"));
+      return new Promise<RunPage>((resolve) => {
+        release = resolve;
+      });
+    });
+    await vi.waitFor(() => expect(retryButton()).toBeDefined());
+    retryButton()?.click();
+    retryButton()?.click();
+    expect(client.list).toHaveBeenCalledTimes(2);
+    release?.({ items: [NEWEST] });
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+  });
+
+  it("does not offer 'Try again' if a later page fails", async () => {
+    let calls = 0;
+    setup(() => {
+      calls += 1;
+      if (calls === 1) return Promise.resolve({ items: [NEWEST], nextCursor: "c1" });
+      return Promise.reject(new TypeError("fetch failed"));
+    });
+    await vi.waitFor(() => expect(moreButton()).toBeDefined());
+    moreButton()?.click();
+    await vi.waitFor(() => expect(alertText()).toBe("Cannot load more runs. Try again."));
+    expect(retryButton()).toBeUndefined();
   });
 
   it("keeps the rows and lets the user try 'More runs' again if a later page fails", async () => {

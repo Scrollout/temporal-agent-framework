@@ -8,7 +8,8 @@
 // check the id format: for an unknown id the run view shows the API's not-found message.
 // Data comes from GET {baseUrl}/v1/runs (RunPage, or a declared 400 or 500 Problem whose detail
 // is shown). After a Problem or a network error for a later page, "More runs" stays and retries
-// the same cursor.
+// the same cursor. After a failed first page (Problem or network error), a button "Try again"
+// loads the first page again; it goes away when the first page loads (T207, FR-007c).
 // The API returns newest first; the view does not sort.
 import { isProblem, type RunSummary, type RunsClient } from "../api/client.js";
 
@@ -100,6 +101,10 @@ export function mountListView(root: HTMLElement, deps: ListViewDeps): ListViewHa
   more.type = "button";
   more.textContent = "More runs";
 
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.textContent = "Try again";
+
   const form = openForm(() => {
     alert.textContent = "Enter a run ID.";
   });
@@ -114,6 +119,7 @@ export function mountListView(root: HTMLElement, deps: ListViewDeps): ListViewHa
     if (loading) return;
     loading = true;
     more.disabled = true;
+    retry.disabled = true;
     deps.client
       .list(cursor === undefined ? {} : { cursor })
       .then(
@@ -121,9 +127,11 @@ export function mountListView(root: HTMLElement, deps: ListViewDeps): ListViewHa
           if (disposed) return;
           if (isProblem(page)) {
             alert.textContent = page.detail ?? page.title;
+            if (cursor === undefined) offerRetry();
             return;
           }
           alert.textContent = "";
+          retry.remove();
           body.append(...page.items.map(row));
           nextCursor = page.nextCursor;
           const hasRows = body.rows.length > 0;
@@ -134,17 +142,28 @@ export function mountListView(root: HTMLElement, deps: ListViewDeps): ListViewHa
         },
         () => {
           if (disposed) return;
-          alert.textContent =
-            cursor === undefined
-              ? "Cannot load the runs. Reload to try again."
-              : "Cannot load more runs. Try again.";
+          if (cursor === undefined) {
+            alert.textContent = "Cannot load the runs. Try again.";
+            offerRetry();
+          } else {
+            alert.textContent = "Cannot load more runs. Try again.";
+          }
         },
       )
       .finally(() => {
         loading = false;
         more.disabled = false;
+        retry.disabled = false;
       });
   };
+
+  const offerRetry = (): void => {
+    if (!retry.isConnected) alert.before(retry);
+  };
+
+  retry.addEventListener("click", () => {
+    load(undefined);
+  });
 
   more.addEventListener("click", () => {
     load(nextCursor);
