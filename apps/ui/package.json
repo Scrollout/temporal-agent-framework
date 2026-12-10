@@ -27,7 +27,7 @@
     "prettier": "^3",
     "typescript": "^7",
     "vite": "^8",
-    "vitest": "^3"
+    "vitest": "^4.1.12"
   },
   "dependencies": {
     "@typespec/ts-http-runtime": "0.3.11",

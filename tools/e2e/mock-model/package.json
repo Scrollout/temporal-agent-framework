@@ -19,6 +19,6 @@
     "oxlint-tsgolint": "7.0.2009",
     "prettier": "^3",
     "typescript": "^7",
-    "vitest": "^3"
+    "vitest": "^4.1.12"
   }
 }
