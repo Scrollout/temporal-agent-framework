@@ -50,6 +50,7 @@ For test: take the result from the `evals-test-<sha>` artifact of a green gate r
    It also checks the runner image in the agent-runtime ConfigMap. Limit: 20 min, then 60 s to settle.
 4. `task evals:gate`: measures k3s-ci, then checks against `results/test-baseline.json`. Exit 1 fails the workflow.
 5. The result is uploaded as the artifact `evals-test-<sha>`. The job never commits.
+6. `tools/promote.sh prod` needs this job to pass for the same test digests (`deploy/environments/prod/README.md`).
 
 - The context is always `--context k3s-ci`. The current kubectl context is never used.
 - The job never measures prod: the workflow sets `--environment test`; `evals.py` refuses `prod`.

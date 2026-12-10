@@ -127,7 +127,7 @@ All Applications Synced and Healthy.
 
 ## Open items
 
-- prod deploy on k3s-apps (same steps with `prod/`).
+- prod deploy on k3s-apps: `tools/promote.sh prod` (digests from test, after a passed `evals-test` gate), then the steps in `deploy/environments/prod/README.md` "Services".
 - prod UI: keep `apiBaseUrl: ""` in `apps/ui/deploy/overlays/prod`. Traefik serves the UI and `/v1` on one origin
   (`deploy/environments/prod/network/access.yaml`), so prod needs no CORS. test differs: k3s-ci has no Traefik.
   After the prod deploy: start a run from the UI and check that the answer streams.

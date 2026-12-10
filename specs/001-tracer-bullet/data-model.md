@@ -60,15 +60,17 @@
 | run_id | string | |
 | at | timestamp | |
 | upstream_status | integer | HTTP status from the provider. |
-| outcome | enum | `forwarded`, `rejected_token`, `rejected_limit`, `upstream_error`, `client_error` (the client request body could not be read; no status). |
+| outcome | enum | `pending`, `forwarded`, `rejected_token`, `rejected_limit`, `upstream_error`, `client_error` (the client request body could not be read; no status). |
 
 - No credential value and no request or response body is stored.
+- The record is written as `pending` before the credential is forwarded (constitution I). It gets its final outcome once the result is known. A record that stays `pending` is a use with an unknown result.
 
 ## Delegated credential (owner: credential-broker; not stored in a database)
 
 - Held in a Kubernetes Secret mounted only into the broker.
 - Configuration gives its type: `api_key` or `subscription_token`. In test and prod, the broker
-  rejects `subscription_token` at startup (constitution, ADR-0002).
+  rejects `subscription_token` at startup (constitution, ADR-0002). It also rejects a credential
+  with the subscription prefix `sk-ant-oat` under `api_key`, unless the subscription allow flag is set.
 - Configuration (environment variables):
   - `BROKER_CREDENTIAL_KIND`: `api_key` or `subscription_token`.
   - `BROKER_CREDENTIAL_FILE`: path of the mounted Secret file; the value is never in an
@@ -106,7 +108,7 @@
 | Run | `SELECT` all columns; `INSERT` (id, owner_id, prompt, state, created_at); `UPDATE` (state, failure_reason, ended_at, last_seq) only |
 | OutputChunk | `SELECT`, `INSERT`; no `UPDATE`, no `DELETE` |
 | RunToken | `INSERT`; `UPDATE` (revoked_at) only; no `SELECT` on `token_hash` — the token check is the `SECURITY DEFINER` function `consume_run_token(token_hash)`: it checks and counts in one step and returns `(outcome, run_id)` with outcome `ok`, `rejected_limit` (valid token at its limit; `run_id` set) or `rejected_token` (unknown, expired, or revoked; `run_id` NULL), never the hash; `request_count` never exceeds `request_limit` |
-| CredentialUseRecord | `INSERT` only; no `UPDATE`, no `DELETE` (append-only audit) |
+| CredentialUseRecord | `INSERT` only; no `UPDATE`, no `DELETE` (append-only audit). The `SECURITY DEFINER` functions `begin_credential_use(run_id)` (writes a `pending` record, returns its id) and `complete_credential_use(id, upstream_status, outcome)` (sets the final outcome of a `pending` record once; never changes a final record) do the audit-before-use steps |
 
 ### Tests
 

@@ -102,8 +102,9 @@ Versions were checked on 2026-12-08 against crates.io, npm, and GitHub releases.
   The activity heartbeats its last forwarded sequence number; after a worker restart, the retried
   activity reattaches to the same pod and continues from that number (FR-010).
 - **Live fan-out**: when chunks are stored, control-api sends a PostgreSQL `NOTIFY` on a per-run
-  channel; each open SSE connection listens and reads the new chunks through its RLS-scoped
-  session. The notification carries no data.
+  channel. One shared listening connection per control-api process holds the `LISTEN` of each
+  watched run and wakes its open SSE streams in process (T180); each stream reads the new chunks
+  through its RLS-scoped session. The notification carries no data.
 - **Alternatives considered**: per-token signals to the workflow — rejected (history growth);
   WebSockets — rejected (SSE is simpler and one-way is enough).
 

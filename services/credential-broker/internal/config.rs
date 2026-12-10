@@ -90,12 +90,23 @@ pub fn parse_credential(raw: &str) -> Result<String, &'static str> {
     Ok(value.to_owned())
 }
 
+/// Documented prefix of a Claude subscription (OAuth) token.
+pub const SUBSCRIPTION_TOKEN_PREFIX: &str = "sk-ant-oat";
+
+/// True if the credential has the subscription token prefix, whatever the configured kind.
+/// If the subscription allow flag is off, `ServeConfig::load` rejects such a credential
+/// (constitution Constraints: test and prod reject subscription credentials).
+pub fn is_subscription_token(credential: &str) -> bool {
+    credential.starts_with(SUBSCRIPTION_TOKEN_PREFIX)
+}
+
 /// True if the credential has the documented prefix of its kind. Used for a warning only:
 /// token formats can change, and a wrong prefix must not stop a working credential.
+/// Exception: a subscription prefix without the allow flag stops the start (`ServeConfig::load`).
 pub fn credential_shape_ok(kind: CredentialKind, credential: &str) -> bool {
     match kind {
         CredentialKind::ApiKey => credential.starts_with("sk-ant-api"),
-        CredentialKind::SubscriptionToken => credential.starts_with("sk-ant-oat"),
+        CredentialKind::SubscriptionToken => is_subscription_token(credential),
     }
 }
 
@@ -197,6 +208,13 @@ impl ServeConfig {
                 None
             }
         });
+        // The configured kind is not enough: a subscription token under `api_key` is still one.
+        if !allow_subscription && credential.as_deref().is_some_and(is_subscription_token) {
+            invalid.push(format!(
+                "{ENV_CREDENTIAL_FILE}: the credential is a subscription token, forbidden in this \
+                 environment (set {ENV_ALLOW_SUBSCRIPTION_TOKEN}=true in dev only)"
+            ));
+        }
         err.invalid = invalid;
         if !err.is_empty() {
             return Err(err);
@@ -298,6 +316,31 @@ mod tests {
         ]);
         let c = load(&m, "sk-ant-oat01-x\n").ok().unwrap();
         assert_eq!(c.broker.credential_kind, CredentialKind::SubscriptionToken);
+    }
+
+    #[test]
+    fn subscription_prefix_is_rejected_under_api_key_kind_without_the_value() {
+        for extra in [&[][..], &[(ENV_ALLOW_SUBSCRIPTION_TOKEN, "false")][..]] {
+            let e = load(&env(extra), "sk-ant-oat01-SUPERSECRETVALUE\n")
+                .err()
+                .unwrap();
+            assert!(e.to_string().contains("subscription"), "{e}");
+            assert!(e.to_string().contains(ENV_CREDENTIAL_FILE), "{e}");
+            assert!(!e.to_string().contains("SUPERSECRET"));
+        }
+    }
+
+    #[test]
+    fn subscription_prefix_under_api_key_kind_loads_when_flag_is_true() {
+        // Dev only: the flag allows the subscription; the kind mismatch stays a warning.
+        let m = env(&[(ENV_ALLOW_SUBSCRIPTION_TOKEN, "true")]);
+        assert!(load(&m, "sk-ant-oat01-x").is_ok());
+    }
+
+    #[test]
+    fn other_prefix_mismatch_still_loads() {
+        // A warning at startup only (credential_shape_ok); token formats can change.
+        assert!(load(&env(&[]), "some-other-key").is_ok());
     }
 
     #[test]

@@ -4,7 +4,7 @@ title: "11. Risks and Technical Debts"
 description: "arc42 section 11: identified technical risks and technical debts, ordered by priority."
 tags: [arc42, architecture, arc42-section-11]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T13:05:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T18:00:00Z" }
 sources:
   - id: arc42-section-11
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/11_technical_risks.adoc
@@ -61,6 +61,24 @@ sources:
   - id: dev-readme
     resource: "repository file deploy/environments/dev/README.md at the working tree of 2026-12-10 (outside the bundle)"
     title: "Dev environment: services and end-to-end records"
+  - id: prod-readme
+    resource: "repository file deploy/environments/prod/README.md at the working tree of 2026-12-10 (outside the bundle)"
+    title: "Prod environment: services steps and open items"
+  - id: promote
+    resource: "repository files tools/promote.sh, tools/checks/test-promote.sh, and deploy/environments/prod/argocd-services.yaml at the working tree of 2026-12-10 (outside the bundle)"
+    title: "Prod promotion gated by the evals-test job, and the prod service Applications"
+  - id: spec-fr-007b
+    resource: "repository file specs/001-tracer-bullet/spec.md, requirement FR-007b, at the working tree of 2026-12-10 (outside the bundle)"
+    title: "Feature specification: Tracer Bullet (FR-007b, run limit per environment)"
+  - id: run-limit-queries
+    resource: "repository files services/control-api/queries/runs/count_running.sql and services/control-api/queries/runs/lock_starts.sql at the working tree of 2026-12-10 (outside the bundle)"
+    title: "control-api queries: count running runs, start lock"
+  - id: owner-decision-run-limit
+    resource: "decision stated by the project owner in the Claude Code session of 2026-12-10, relayed to the agent that wrote this change (not stored in the repository)"
+    title: "Owner decision: keep the run limit per owner until sign-in"
+  - id: adr-0017
+    resource: /architecture/decisions/adr-0017-data-ownership-rls-cls.md
+    title: "ADR-0017: Data ownership, row-level security, and column-level security"
 ---
 
 This section lists the known technical risks and technical debts of the framework, ordered by
@@ -87,7 +105,8 @@ The owner has not set the order of the debts. They are listed by their effect on
 
 | Debt | Detail | Measure |
 | --- | --- | --- |
-| Services not deployed in prod | test runs the services through ArgoCD with the CI digests.[^test-readme] The prod overlays still pin the placeholder registry `registry.invalid`.[^overlays] No ArgoCD Application exists for the services in prod.[^argocd-apps] | Deploy prod on k3s-apps with the same steps as test, from `prod/`. Then start a run from the UI and check that the answer streams.[^test-readme] |
+| Services not deployed in prod | test runs the services through ArgoCD with the CI digests.[^test-readme] The prod path exists in the repository: `tools/promote.sh prod` copies the test digests only after a passed `evals-gate-test` job, and `prod/argocd-services.yaml` holds the service Applications.[^promote] Nothing is applied: the prod overlays still pin the placeholder registry `registry.invalid`.[^overlays] | Follow `prod/README.md`, "Services": promote, commit, push, create the Secrets, apply the Applications. Then start a run from the UI and check that the answer streams.[^prod-readme] |
+| Run limit counts per owner, not per environment | FR-007b limits the running runs per environment.[^spec-fr-007b] control-api counts the running runs under row-level security for `app.owner_id` and locks starts per owner, so the limit applies per owner.[^run-limit-queries] Until sign-in, one fixed owner from configuration owns all runs, so per owner equals per environment.[^adr-0017] The owner decided to keep the limit per owner until sign-in.[^owner-decision-run-limit] | With the sign-in feature: count across owners (e.g. a `SECURITY DEFINER` count function and one start lock), or restate FR-007b per owner. |
 | No telemetry backend | The collector prints telemetry with a debug exporter. There is no backend and no retention.[^adr-0013] | Choose a backend in a later decision. |
 | Formal verification not built | ADR-0016 decides Verus for security-critical Rust functions. No crate has Verus configuration yet.[^adr-0016] | Opt in the first crate when the owner approves ADR-0016. |
 
@@ -108,4 +127,10 @@ The owner has not set the order of the debts. They are listed by their effect on
 [^adr-0016]: ADR-0016: Verus for formal verification of security-critical Rust logic
 [^evals]: Evals: budgets per environment, gate, CI gate on test
 [^test-readme]: Test environment: services, reference result, open items
+[^prod-readme]: Prod environment: services steps and open items
+[^promote]: Prod promotion gated by the evals-test job, and the prod service Applications
+[^spec-fr-007b]: Feature specification: Tracer Bullet (FR-007b, run limit per environment)
+[^run-limit-queries]: control-api queries: count running runs, start lock
+[^owner-decision-run-limit]: Owner decision: keep the run limit per owner until sign-in
+[^adr-0017]: ADR-0017: Data ownership, row-level security, and column-level security
 [^dev-readme]: Dev environment: services and end-to-end records

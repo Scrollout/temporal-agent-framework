@@ -22,6 +22,9 @@ impl WorkflowStarter for NoStarter {
     fn stop_run(&self, _run_id: String) -> StopFuture<'_> {
         Box::pin(async { Ok(Stopped::Signaled) })
     }
+    fn describe_run(&self, run_id: String) -> control_api::DescribeFuture<'_> {
+        panic!("the CORS tests describe no workflow: {run_id}");
+    }
 }
 
 async fn serve(origins: Vec<String>) -> String {

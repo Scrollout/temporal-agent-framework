@@ -10,13 +10,17 @@
 //! The pool connects as `control_api_runtime` (research R10 "Logins").
 //!
 //! Live fan-out (research R5): a write that stores chunks or a final state sends a `NOTIFY` on
-//! the run's channel ([`run_channel`]) in the same transaction. [`RunStore::listen`] opens a
-//! listener on that channel. The notification carries no data.
+//! the run's channel ([`run_channel`]) in the same transaction. [`RunStore::listen`] subscribes
+//! to that channel on one `LISTEN` connection shared by all streams (`listener.rs`, T180). The
+//! notification carries no data.
 
 use std::fmt;
 
-use sqlx::postgres::PgListener;
 use sqlx::{PgPool, Postgres, Transaction};
+
+mod listener;
+
+use listener::{ListenHub, Subscription};
 
 /// State of a run (data-model.md Run.state, FR-006).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,6 +167,8 @@ pub enum StoreError {
     InvalidSeq(i64),
     /// The database returned a state value that is not a [`RunState`].
     UnknownState(String),
+    /// The shared run listener has stopped (e.g. the pool is closed).
+    ListenerClosed,
     Database(sqlx::Error),
 }
 
@@ -171,6 +177,7 @@ impl fmt::Display for StoreError {
         match self {
             Self::InvalidSeq(seq) => write!(f, "chunk seq {seq} is out of range"),
             Self::UnknownState(state) => write!(f, "stored run state {state:?} is not known"),
+            Self::ListenerClosed => f.write_str("the shared run listener has stopped"),
             Self::Database(e) => write!(f, "database error: {e}"),
         }
     }
@@ -214,10 +221,10 @@ pub fn run_channel(id: &str) -> String {
     format!("run_{hex}")
 }
 
-/// Wakes on each change of one run (new chunks, final state). Holds one database connection of
-/// the pool until dropped.
+/// Wakes on each change of one run (new chunks, final state). Shares one database connection
+/// with all other listeners of the store; dropping the last listener of a run ends its `LISTEN`.
 pub struct RunListener {
-    listener: PgListener,
+    subscription: Subscription,
 }
 
 impl RunListener {
@@ -225,21 +232,25 @@ impl RunListener {
     /// a notification sent while it was away is lost, so the caller reads the run again either
     /// way.
     pub async fn changed(&mut self) -> StoreResult<()> {
-        self.listener.try_recv().await?;
-        Ok(())
+        self.subscription.changed().await
     }
 }
 
-/// Access to runs and chunks. Cheap to clone (the pool is shared).
+/// Access to runs and chunks. Cheap to clone (the pool and the shared listener are shared).
 #[derive(Clone)]
 pub struct RunStore {
     pool: PgPool,
+    hub: ListenHub,
 }
 
 impl RunStore {
-    /// `pool` connects as `control_api_runtime`.
+    /// `pool` connects as `control_api_runtime`. The shared listener takes one connection of it
+    /// while any run is listened to.
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            hub: ListenHub::new(pool.clone()),
+            pool,
+        }
     }
 
     /// Begins a transaction scoped to `owner_id` for row-level security.
@@ -346,9 +357,8 @@ impl RunStore {
         if !is_uuid(id) {
             return Ok(None);
         }
-        let mut listener = PgListener::connect_with(&self.pool).await?;
-        listener.listen(&run_channel(id)).await?;
-        Ok(Some(RunListener { listener }))
+        let subscription = self.hub.subscribe(run_channel(id)).await?;
+        Ok(Some(RunListener { subscription }))
     }
 
     /// Running runs of the owner created more than `min_age` ago, oldest first (T121).

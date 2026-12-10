@@ -6,18 +6,27 @@
 //! - Input `{ runId, ownerId, prompt }` as JSON.
 //! - Signal `stop` with no payload. A workflow that does not exist or is closed is
 //!   [`Stopped::NotRunning`], not an error.
+//! - Describe (T183): the status of `run-<runId>`; a closed workflow gives its result
+//!   `{ state, failureReason? }`, or `failed` with a readable reason if it has no result.
 //!
 //! Errors never hold the prompt.
 
 use std::time::Duration;
 
-use temporalio_client::errors::{WorkflowInteractionError, WorkflowStartError};
+use temporalio_client::errors::{
+    WorkflowGetResultError, WorkflowInteractionError, WorkflowStartError,
+};
 use temporalio_client::{
-    Client, WorkflowIdReusePolicy, WorkflowSignalOptions, WorkflowStartOptions,
+    Client, WorkflowDescribeOptions, WorkflowExecutionStatus, WorkflowGetResultOptions,
+    WorkflowIdReusePolicy, WorkflowSignalOptions, WorkflowStartOptions,
 };
 use temporalio_common::{HasWorkflowDefinition, SignalDefinition, WorkflowDefinition};
 
-use crate::{RunWorkflowInput, StartFuture, Started, StopFuture, Stopped, WorkflowStarter};
+use crate::store::{FinalState, RunState};
+use crate::{
+    DescribeFuture, RunWorkflowInput, StartFuture, Started, StopFuture, Stopped, WorkflowStarter,
+    WorkflowStatus,
+};
 
 /// Workflow type name, owned by agent-runtime.
 pub const WORKFLOW_TYPE: &str = "agent-runtime.RunWorkflow";
@@ -30,6 +39,10 @@ pub const START_TIMEOUT: Duration = Duration::from_secs(10);
 pub const STOP_SIGNAL: &str = "stop";
 /// Upper bound for one stop signal call, so `POST /v1/runs/{id}/stop` never hangs.
 pub const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Upper bound for one describe (and result read) of a run workflow, so a reconcile pass never
+/// hangs on an unavailable Temporal.
+pub const DESCRIBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The task queue of the run workflow: `<prefix>.runs`.
 pub fn task_queue_name(prefix: &str) -> String {
@@ -133,6 +146,92 @@ impl TemporalStarter {
     }
 }
 
+impl TemporalStarter {
+    async fn describe(&self, run_id: String) -> Result<WorkflowStatus, String> {
+        match tokio::time::timeout(DESCRIBE_TIMEOUT, self.describe_unbounded(run_id)).await {
+            Ok(result) => result,
+            Err(_) => Err(format!(
+                "Temporal did not answer within {} s",
+                DESCRIBE_TIMEOUT.as_secs()
+            )),
+        }
+    }
+
+    async fn describe_unbounded(&self, run_id: String) -> Result<WorkflowStatus, String> {
+        let handle = self
+            .client
+            .get_workflow_handle::<RunWorkflowType>(workflow_id(&run_id));
+        let status = match handle.describe(WorkflowDescribeOptions::default()).await {
+            Ok(description) => description.status(),
+            Err(WorkflowInteractionError::NotFound(_)) => return Ok(WorkflowStatus::NotFound),
+            Err(WorkflowInteractionError::Rpc(status)) => {
+                return Err(format!(
+                    "Temporal rejected the describe: {:?}: {}",
+                    status.code(),
+                    status.message()
+                ));
+            }
+            // The error enum is non-exhaustive; its text holds no prompt.
+            Err(other) => return Err(format!("Temporal describe failed: {other}")),
+        };
+        let ended = |how: &str| {
+            Ok(WorkflowStatus::Closed(FinalState::Failed {
+                reason: Some(ended_without_state(how)),
+            }))
+        };
+        match status {
+            WorkflowExecutionStatus::Completed => {
+                match handle.get_result(WorkflowGetResultOptions::default()).await {
+                    Ok(result) => Ok(WorkflowStatus::Closed(final_state_of_result(&result))),
+                    Err(WorkflowGetResultError::PayloadConversion(_)) => {
+                        ended("completed with a result that is not readable")
+                    }
+                    // The error enum is non-exhaustive; its text holds no prompt.
+                    Err(other) => Err(format!("Temporal result read failed: {other}")),
+                }
+            }
+            WorkflowExecutionStatus::Failed => ended("failed"),
+            WorkflowExecutionStatus::TimedOut => ended("timed out"),
+            WorkflowExecutionStatus::Canceled => ended("was canceled"),
+            WorkflowExecutionStatus::Terminated => ended("was terminated"),
+            // Running, paused, continued as new (the latest run is described), or a status
+            // this client does not know: not closed for good, leave the run alone.
+            _ => Ok(WorkflowStatus::Running),
+        }
+    }
+}
+
+/// Readable reason of a run whose workflow ended without a usable result.
+fn ended_without_state(how: &str) -> String {
+    format!("The run's workflow {how} before the run got its final state. Start a new run.")
+}
+
+/// The final state in the workflow result `{ state, failureReason? }`
+/// (contracts/internal-contracts.md §1). A result without a final state gives `failed`.
+pub fn final_state_of_result(result: &serde_json::Value) -> FinalState {
+    let reason = result
+        .get("failureReason")
+        .and_then(serde_json::Value::as_str)
+        .filter(|r| !r.trim().is_empty());
+    let state = result
+        .get("state")
+        .and_then(serde_json::Value::as_str)
+        .and_then(RunState::parse);
+    match (state, reason) {
+        (Some(RunState::Completed), _) => FinalState::Completed,
+        (Some(RunState::Stopped), _) => FinalState::Stopped,
+        (Some(RunState::Failed), Some(reason)) => FinalState::Failed {
+            reason: Some(reason.to_owned()),
+        },
+        (Some(RunState::Failed), None) => FinalState::Failed {
+            reason: Some(ended_without_state("failed")),
+        },
+        (Some(RunState::Running) | None, _) => FinalState::Failed {
+            reason: Some(ended_without_state("completed without a final state")),
+        },
+    }
+}
+
 impl WorkflowStarter for TemporalStarter {
     fn start_run(&self, input: RunWorkflowInput) -> StartFuture<'_> {
         Box::pin(self.start(input))
@@ -140,6 +239,10 @@ impl WorkflowStarter for TemporalStarter {
 
     fn stop_run(&self, run_id: String) -> StopFuture<'_> {
         Box::pin(self.stop(run_id))
+    }
+
+    fn describe_run(&self, run_id: String) -> DescribeFuture<'_> {
+        Box::pin(self.describe(run_id))
     }
 }
 
@@ -153,6 +256,39 @@ mod tests {
         assert_eq!(workflow_id("0193a5b2"), "run-0193a5b2");
         assert_eq!(RunWorkflowType.name(), "agent-runtime.RunWorkflow");
         assert_eq!(StopSignal.name(), "stop");
+    }
+
+    #[test]
+    fn a_workflow_result_gives_the_final_state() {
+        use serde_json::json;
+        assert_eq!(
+            final_state_of_result(&json!({"state": "completed"})),
+            FinalState::Completed
+        );
+        assert_eq!(
+            final_state_of_result(&json!({"state": "stopped"})),
+            FinalState::Stopped
+        );
+        assert_eq!(
+            final_state_of_result(&json!({"state": "failed", "failureReason": "Renew it."})),
+            FinalState::Failed {
+                reason: Some("Renew it.".into())
+            }
+        );
+        for odd in [
+            json!({"state": "running"}),
+            json!({"state": "failed"}),
+            json!(null),
+            json!("completed"),
+        ] {
+            assert!(
+                matches!(
+                    final_state_of_result(&odd),
+                    FinalState::Failed { reason: Some(_) }
+                ),
+                "{odd}"
+            );
+        }
     }
 
     #[test]

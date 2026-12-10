@@ -279,6 +279,9 @@ mod tests {
             ("AGENT_RUNTIME_SANDBOX_CPU_LIMIT", "1"),
             ("AGENT_RUNTIME_SANDBOX_MEMORY_REQUEST", "256Mi"),
             ("AGENT_RUNTIME_SANDBOX_MEMORY_LIMIT", "512Mi"),
+            ("AGENT_RUNTIME_SANDBOX_EPHEMERAL_STORAGE_LIMIT", "1Gi"),
+            ("AGENT_RUNTIME_SANDBOX_STATE_SIZE_LIMIT", "256Mi"),
+            ("AGENT_RUNTIME_SANDBOX_ACTIVE_DEADLINE_SECONDS", "3900"),
             (
                 "AGENT_RUNTIME_SANDBOX_BROKER_URL",
                 "http://broker.invalid:8080",

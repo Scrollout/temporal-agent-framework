@@ -28,7 +28,7 @@ Run `task --list` from the repo root. It lists every task with a description, e.
 - Each component has its own `Taskfile.yml`. In a component directory, `task <name>` works too.
 - `task <component>:ci` runs exactly what CI runs for that component. CI calls the same tasks.
 - To change a build, lint, or test command: edit the Taskfile, not `ci.yml` or this file.
-- `task checks` runs the repository checks: contracts, knowledge, no SQL in Rust code, config rollout, shellcheck.
+- `task checks` runs the repository checks: contracts, knowledge, no SQL in Rust code, config rollout, promote gating, shellcheck.
 - End-to-end tests run against a cluster, e.g. `tools/e2e/us1_start_stream.sh --context <ctx>`. Records: `deploy/environments/dev/README.md`.
 - UI browser tests: Playwright in `apps/ui/tests/e2e/`. Environment variables: `deploy/environments/dev/README.md`.
 - Telemetry check: `tools/e2e/telemetry_check.sh --context <ctx>` (run ID in traces and logs, no secrets).
@@ -36,6 +36,8 @@ Run `task --list` from the repo root. It lists every task with a description, e.
 - Deploy to test: CI publishes the artifact `image-digests`. Run `tools/promote.sh test <ci-run-id>`, then commit and push.
   ArgoCD syncs the Applications in `deploy/environments/test/argocd-services.yaml`. Steps and records: `deploy/environments/test/README.md`.
 - Deploy to dev: run `tools/promote.sh dev <ci-run-id>` with the same CI run, then apply by hand (`deploy/environments/dev/README.md`).
+- Deploy to prod: wait for a passed `evals-test` gate on the test digests. Run `tools/promote.sh prod`, then commit and push.
+  It copies the test digests only; it refuses without a passed gate. Steps: `deploy/environments/prod/README.md`.
 
 ## Project structure
 
@@ -49,7 +51,7 @@ Run `task --list` from the repo root. It lists every task with a description, e.
 - `deploy/environments/`: platform per environment (dev, test, prod), network policies, ArgoCD applications.
 - Each service: `service.yaml` (owner, budgets), `migrations/`, `queries/` (one `.sql` file per query), `deploy/{base,overlays}/`.
 - `tools/e2e/`: end-to-end scripts per user story, mock model server.
-- `tools/promote.sh`: writes the image digests of one CI run into the overlays of an environment.
+- `tools/promote.sh`: writes image digests into the overlays of an environment (dev, test: one CI run; prod: the test digests).
 - `tools/checks/`: CI checks, e.g. no SQL text in Rust code.
 - `tools/evals/`: budget measurements (idle CPU and memory, memory per run, time to first output, stop latency).
 - `specs/`: feature specs, plans, contracts, tasks (Spec Kit).

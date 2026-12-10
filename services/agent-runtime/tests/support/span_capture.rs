@@ -1,17 +1,33 @@
-//! Test helper: records the `run_id` field of every span a subscriber sees (constitution VII,
-//! FR-016). Use on a current-thread test; tests filter by their own run ID.
+//! Test helper: records the `run_id` field of every span a subscriber sees, and the fields of
+//! every event (log line) (constitution VII, FR-016). Use on a current-thread test; tests filter
+//! by their own run ID.
 #![allow(dead_code)]
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use tracing::field::{Field, Visit};
 use tracing::span::Attributes;
-use tracing::{Id, Subscriber};
+use tracing::{Event, Id, Subscriber};
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::{Layer, Registry};
 
+/// Fields of one event: field name → value (`message` holds the text).
+pub type EventFields = BTreeMap<String, String>;
+
 #[derive(Clone, Default)]
-pub struct SpanCapture(Arc<Mutex<Vec<String>>>);
+pub struct SpanCapture(Arc<Mutex<Vec<String>>>, Arc<Mutex<Vec<EventFields>>>);
+
+struct Fields(EventFields);
+
+impl Visit for Fields {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        self.0.insert(field.name().to_owned(), value.to_owned());
+    }
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        self.0.insert(field.name().to_owned(), format!("{value:?}"));
+    }
+}
 
 struct RunId(Option<String>);
 
@@ -36,6 +52,12 @@ impl<S: Subscriber> Layer<S> for SpanCapture {
             self.0.lock().unwrap().push(run_id);
         }
     }
+
+    fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
+        let mut fields = Fields(EventFields::new());
+        event.record(&mut fields);
+        self.1.lock().unwrap().push(fields.0);
+    }
 }
 
 impl SpanCapture {
@@ -56,5 +78,10 @@ impl SpanCapture {
     /// `run_id` values of the spans created so far.
     pub fn run_ids(&self) -> Vec<String> {
         self.0.lock().unwrap().clone()
+    }
+
+    /// Fields of the events recorded so far.
+    pub fn events(&self) -> Vec<EventFields> {
+        self.1.lock().unwrap().clone()
     }
 }

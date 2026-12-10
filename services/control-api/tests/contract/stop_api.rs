@@ -175,6 +175,9 @@ impl WorkflowStarter for FakeStarter {
         };
         Box::pin(async move { result })
     }
+    fn describe_run(&self, run_id: String) -> control_api::DescribeFuture<'_> {
+        panic!("the stop tests describe no workflow: {run_id}");
+    }
 }
 
 struct Env {

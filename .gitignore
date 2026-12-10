@@ -23,3 +23,6 @@ secrets/
 *.log
 # Task checksums (Taskfile sources/generates)
 .task/
+# Python bytecode
+__pycache__/
+*.pyc

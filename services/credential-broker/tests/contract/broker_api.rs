@@ -24,7 +24,10 @@
 //! - an upstream response with status >= 500 is passed through and recorded as `upstream_error`
 //!   with its status; any other upstream response is recorded as `forwarded`;
 //! - a client request body that breaks is answered `400` and recorded as `client_error` (NULL
-//!   status).
+//!   status);
+//! - an accepted request is recorded before the upstream call (T176, constitution I): the record
+//!   starts as `pending` and gets its final outcome when the result is known. If that first
+//!   insert fails, the broker answers `503` with a fixed body and never calls the upstream.
 //!
 //! SQL rule (constitution VIII): all SQL lives in `tests/contract/sql/*.sql` (and the shared
 //! create/drop files of the access tests). `run_sql` is the single place that loads SQL text.
@@ -56,7 +59,8 @@ const COUNT_TOKEN_HASH_OF: &str = include_str!("sql/count_token_hash_of.sql");
 const COUNT_TOKEN_BYTES: &str = include_str!("sql/count_token_bytes.sql");
 const EXPIRY_IN_FUTURE: &str = include_str!("sql/expiry_in_future.sql");
 const COUNT_REVOKED: &str = include_str!("sql/count_revoked.sql");
-const REVOKE_AUDIT_INSERT: &str = include_str!("sql/revoke_audit_insert.sql");
+const FAIL_AUDIT_INSERT: &str = include_str!("sql/fail_audit_insert.sql");
+const REVOKE_AUDIT_COMPLETE: &str = include_str!("sql/revoke_audit_complete.sql");
 const TOKEN_REQUEST_COUNT: &str = include_str!("sql/token_request_count.sql");
 
 const UPSTREAM_BODY: &str = r#"{"id":"msg_fixed","content":"hello"}"#;
@@ -502,6 +506,8 @@ const BAD_GATEWAY_BODY: &str =
     r#"{"type":"error","error":{"type":"api_error","message":"Upstream unavailable"}}"#;
 const UNAVAILABLE_BODY: &str =
     r#"{"type":"error","error":{"type":"api_error","message":"Token check unavailable"}}"#;
+const AUDIT_UNAVAILABLE_BODY: &str =
+    r#"{"type":"error","error":{"type":"api_error","message":"Audit unavailable"}}"#;
 
 /// Status and fixed body; no secret in headers or body.
 async fn assert_fixed_failure(
@@ -1004,13 +1010,50 @@ async fn token_check_db_failure_gives_503_without_upstream_call() {
     env.finish().await;
 }
 
+/// T176 (constitution I, FR-014): no credential use without an audit record. The record is
+/// written before the upstream call; if that insert fails, the request stops with `503`.
 #[tokio::test]
-async fn audit_insert_failure_still_passes_response_through() {
+async fn audit_insert_failure_refuses_without_upstream_call() {
+    let log = broker_log();
+    for kind in BOTH {
+        let env = Env::start(kind, 100).await;
+        let (token, _) = env.issue("run-audit-fail").await;
+        let mut admin = env.admin().await;
+        run_sql(&mut admin, FAIL_AUDIT_INSERT, &[])
+            .await
+            .expect("audit failure fixture failed");
+        admin.close().await.expect("close failed");
+
+        let resp = env.proxy("/v1/messages", Some(&token)).await;
+        assert_fixed_failure(&env, resp, &token, 503, AUDIT_UNAVAILABLE_BODY).await;
+        assert_eq!(env.seen().len(), 0, "{kind:?}: upstream was called");
+        assert_eq!(env.audit().await, vec![], "{kind:?}: audit rows");
+
+        let lines = log_lines("run-audit-fail");
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("ERROR")
+                    && l.contains("writing the credential use record failed")),
+            "{kind:?}: error events: {lines:?}"
+        );
+        let all = String::from_utf8_lossy(&log.0.lock().expect("lock")).into_owned();
+        for secret in [env.credential.as_str(), token.as_str()] {
+            assert!(!all.contains(secret), "{kind:?}: secret in log");
+        }
+        env.finish().await;
+    }
+}
+
+/// The record exists before the upstream call. If setting its final outcome fails after the
+/// upstream answered, the response passes through and the record stays `pending`.
+#[tokio::test]
+async fn audit_completion_failure_keeps_the_pending_record() {
     let log = broker_log();
     let env = Env::start(CredentialKind::ApiKey, 100).await;
-    let (token, _) = env.issue("run-audit-fail").await;
+    let (token, _) = env.issue("run-audit-complete-fail").await;
     let mut admin = env.admin().await;
-    run_sql(&mut admin, REVOKE_AUDIT_INSERT, &[])
+    run_sql(&mut admin, REVOKE_AUDIT_COMPLETE, &[])
         .await
         .expect("revoke failed");
     admin.close().await.expect("close failed");
@@ -1020,12 +1063,15 @@ async fn audit_insert_failure_still_passes_response_through() {
     assert_eq!(resp.headers()["x-upstream-marker"], "m1");
     assert_eq!(resp.text().await.expect("body"), UPSTREAM_BODY);
     assert_eq!(env.seen().len(), 1);
-    assert_eq!(env.audit().await, vec![], "audit rows");
+    assert_eq!(env.audit().await, vec![(None, "pending".to_string())]);
+    assert_eq!(env.audit_runs().await, ["run-audit-complete-fail"]);
 
-    let lines = log_lines("run-audit-fail");
+    let lines = log_lines("run-audit-complete-fail");
     let failure: Vec<&String> = lines
         .iter()
-        .filter(|l| l.contains("ERROR") && l.contains("writing the credential use record failed"))
+        .filter(|l| {
+            l.contains("ERROR") && l.contains("completing the credential use record failed")
+        })
         .collect();
     assert_eq!(failure.len(), 1, "error events: {lines:?}");
     assert!(failure[0].contains("forwarded"), "outcome in event");
@@ -1102,10 +1148,10 @@ async fn client_body_abort_is_recorded_as_client_error() {
         .expect("broker hangs after a broken client body");
     drop(stream);
 
-    // The record is written after the broker saw the failure; wait briefly for it.
+    // The final outcome is set after the broker saw the failure; wait briefly for it.
     let mut audit = env.audit().await;
     for _ in 0..50 {
-        if !audit.is_empty() {
+        if audit.iter().any(|(_, outcome)| outcome != "pending") {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;

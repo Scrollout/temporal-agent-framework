@@ -16,6 +16,7 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use crate::activities::token::{
     ENV_SANDBOX_NAMESPACE, LABEL_MANAGED_BY, LABEL_RUN_ID, MANAGED_BY, SECRET_KEY,
 };
+use crate::workflows::run::EXECUTE_SCHEDULE_TO_CLOSE;
 
 /// Required: runner image, pinned by digest (`repo@sha256:<64 hex>`).
 pub const ENV_IMAGE: &str = "AGENT_RUNTIME_SANDBOX_IMAGE";
@@ -25,6 +26,16 @@ pub const ENV_CPU_REQUEST: &str = "AGENT_RUNTIME_SANDBOX_CPU_REQUEST";
 pub const ENV_CPU_LIMIT: &str = "AGENT_RUNTIME_SANDBOX_CPU_LIMIT";
 pub const ENV_MEMORY_REQUEST: &str = "AGENT_RUNTIME_SANDBOX_MEMORY_REQUEST";
 pub const ENV_MEMORY_LIMIT: &str = "AGENT_RUNTIME_SANDBOX_MEMORY_LIMIT";
+/// Required (T182): `ephemeral-storage` limit of the runner container (Kubernetes quantity). The
+/// kubelet evicts the pod above it: the writable layer, the logs and the `/state` emptyDir count.
+pub const ENV_EPHEMERAL_STORAGE_LIMIT: &str = "AGENT_RUNTIME_SANDBOX_EPHEMERAL_STORAGE_LIMIT";
+/// Required (T182): `sizeLimit` of the `/state` emptyDir (Kubernetes quantity).
+pub const ENV_STATE_SIZE_LIMIT: &str = "AGENT_RUNTIME_SANDBOX_STATE_SIZE_LIMIT";
+/// Required (T181): `activeDeadlineSeconds` of the sandbox pod. Whole seconds, at least the
+/// `executeInSandbox` schedule-to-close bound ([`EXECUTE_SCHEDULE_TO_CLOSE`]). If
+/// `deleteSandboxPod` fails after its retries, the kubelet still ends the pod (and its microVM)
+/// at this deadline.
+pub const ENV_ACTIVE_DEADLINE_SECONDS: &str = "AGENT_RUNTIME_SANDBOX_ACTIVE_DEADLINE_SECONDS";
 /// Required: broker base URL as the runner sees it (`ANTHROPIC_BASE_URL`). It can differ from the
 /// worker's `AGENT_RUNTIME_BROKER_URL`.
 pub const ENV_SANDBOX_BROKER_URL: &str = "AGENT_RUNTIME_SANDBOX_BROKER_URL";
@@ -119,6 +130,13 @@ pub struct SandboxConfig {
     pub cpu_limit: String,
     pub memory_request: String,
     pub memory_limit: String,
+    /// `ephemeral-storage` limit of the container (T182).
+    pub ephemeral_storage_limit: String,
+    /// `sizeLimit` of the `/state` emptyDir (T182).
+    pub state_size_limit: String,
+    /// `activeDeadlineSeconds` of the pod (T181). At least the `executeInSandbox`
+    /// schedule-to-close bound, so it never cuts a healthy run.
+    pub active_deadline_seconds: i64,
     /// `ANTHROPIC_BASE_URL`: the credential broker.
     pub anthropic_base_url: String,
     /// `RUNNER_MODEL`.
@@ -187,6 +205,9 @@ impl SandboxConfig {
         let cpu_limit = required(ENV_CPU_LIMIT);
         let memory_request = required(ENV_MEMORY_REQUEST);
         let memory_limit = required(ENV_MEMORY_LIMIT);
+        let ephemeral_storage_limit = required(ENV_EPHEMERAL_STORAGE_LIMIT);
+        let state_size_limit = required(ENV_STATE_SIZE_LIMIT);
+        let deadline_text = required(ENV_ACTIVE_DEADLINE_SECONDS);
         let anthropic_base_url = required(ENV_SANDBOX_BROKER_URL);
         let model = required(ENV_RUNNER_MODEL);
         let backend_text = required(ENV_RUNNER_BACKEND);
@@ -207,6 +228,17 @@ impl SandboxConfig {
                 invalid.push(format!("{ENV_RUN_AS_USER} is not an integer"));
                 DEFAULT_RUN_AS_USER
             }),
+        };
+        let active_deadline_seconds = if deadline_text.is_empty() {
+            0
+        } else {
+            deadline_text.parse::<i64>().unwrap_or_else(|_| {
+                invalid.push(format!(
+                    "{ENV_ACTIVE_DEADLINE_SECONDS} must be a whole number of seconds"
+                ));
+                // Listed once: the bound check below does not report it again.
+                EXECUTE_SCHEDULE_TO_CLOSE.as_secs() as i64
+            })
         };
         let probe_egress_url = get(ENV_PROBE_EGRESS_URL);
         let mut limit = |name: &'static str| {
@@ -235,6 +267,9 @@ impl SandboxConfig {
             cpu_limit,
             memory_request,
             memory_limit,
+            ephemeral_storage_limit,
+            state_size_limit,
+            active_deadline_seconds,
             anthropic_base_url,
             model,
             backend,
@@ -262,8 +297,9 @@ impl SandboxConfig {
     }
 
     /// Rejects an image without a `@sha256:<64 hex>` digest, blank required fields, bad
-    /// Kubernetes quantities, a non-http(s) broker URL and `run_as_user <= 0`. Error text names
-    /// fields, never values.
+    /// Kubernetes quantities, a non-http(s) broker URL, `run_as_user <= 0` and a pod deadline
+    /// below the `executeInSandbox` schedule-to-close bound. Error text names fields, never
+    /// values.
     pub fn validate(&self) -> Result<(), SandboxConfigError> {
         self.validate_with_names()
     }
@@ -278,6 +314,8 @@ impl SandboxConfig {
             ("cpu_limit", &self.cpu_limit),
             ("memory_request", &self.memory_request),
             ("memory_limit", &self.memory_limit),
+            ("ephemeral_storage_limit", &self.ephemeral_storage_limit),
+            ("state_size_limit", &self.state_size_limit),
             ("anthropic_base_url", &self.anthropic_base_url),
             ("model", &self.model),
         ] {
@@ -293,6 +331,8 @@ impl SandboxConfig {
             ("cpu_limit", &self.cpu_limit),
             ("memory_request", &self.memory_request),
             ("memory_limit", &self.memory_limit),
+            ("ephemeral_storage_limit", &self.ephemeral_storage_limit),
+            ("state_size_limit", &self.state_size_limit),
         ] {
             if !value.trim().is_empty() && !is_quantity(value) {
                 problems.push(format!("{name} is not a Kubernetes quantity"));
@@ -308,6 +348,12 @@ impl SandboxConfig {
             && !(url.starts_with("http://") || url.starts_with("https://"))
         {
             problems.push("probe_egress_url is not an http(s) URL".to_owned());
+        }
+        let bound = EXECUTE_SCHEDULE_TO_CLOSE.as_secs();
+        if u64::try_from(self.active_deadline_seconds).map_or(true, |d| d < bound) {
+            problems.push(format!(
+                "active_deadline_seconds must be at least {bound} (the executeInSandbox schedule-to-close bound)"
+            ));
         }
         if self.run_as_user <= 0 {
             problems.push("run_as_user must be greater than 0".to_owned());
@@ -439,7 +485,14 @@ pub fn build_pod(config: &SandboxConfig, request: &PodRequest) -> Pod {
         env: Some(env),
         resources: Some(ResourceRequirements {
             requests: Some(quantities(&config.cpu_request, &config.memory_request)),
-            limits: Some(quantities(&config.cpu_limit, &config.memory_limit)),
+            limits: Some({
+                let mut limits = quantities(&config.cpu_limit, &config.memory_limit);
+                limits.insert(
+                    "ephemeral-storage".to_owned(),
+                    Quantity(config.ephemeral_storage_limit.clone()),
+                );
+                limits
+            }),
             ..Default::default()
         }),
         security_context: Some(SecurityContext {
@@ -485,9 +538,15 @@ pub fn build_pod(config: &SandboxConfig, request: &PodRequest) -> Pod {
             automount_service_account_token: Some(false),
             enable_service_links: Some(false),
             termination_grace_period_seconds: Some(TERMINATION_GRACE_SECONDS),
+            // T181: ends the pod if `deleteSandboxPod` fails after its retries (SC-008).
+            active_deadline_seconds: Some(config.active_deadline_seconds),
             volumes: Some(vec![Volume {
                 name: STATE_VOLUME.to_owned(),
-                empty_dir: Some(EmptyDirVolumeSource::default()),
+                // Disk, not tmpfs (no `medium: Memory`): it counts against `ephemeral-storage`.
+                empty_dir: Some(EmptyDirVolumeSource {
+                    size_limit: Some(Quantity(config.state_size_limit.clone())),
+                    ..Default::default()
+                }),
                 ..Default::default()
             }]),
             ..Default::default()
@@ -511,6 +570,9 @@ mod tests {
             (ENV_CPU_LIMIT, "1".to_owned()),
             (ENV_MEMORY_REQUEST, "128Mi".to_owned()),
             (ENV_MEMORY_LIMIT, "512Mi".to_owned()),
+            (ENV_EPHEMERAL_STORAGE_LIMIT, "1Gi".to_owned()),
+            (ENV_STATE_SIZE_LIMIT, "256Mi".to_owned()),
+            (ENV_ACTIVE_DEADLINE_SECONDS, "3900".to_owned()),
             (ENV_SANDBOX_BROKER_URL, "http://broker.test:8080".to_owned()),
             (ENV_RUNNER_MODEL, "m".to_owned()),
             (ENV_RUNNER_BACKEND, "agent_sdk".to_owned()),

@@ -4,7 +4,7 @@ title: "7. Deployment View"
 description: "arc42 section 7: the technical infrastructure that executes the system and the mapping of building blocks onto it."
 tags: [arc42, architecture, arc42-section-07]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T13:05:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T18:00:00Z" }
 sources:
   - id: arc42-section-7
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/07_deployment_view.adoc
@@ -25,8 +25,8 @@ sources:
     resource: "repository file deploy/environments/test/README.md at the working tree of 2026-12-10 (outside the bundle)"
     title: "Test environment: platform, services, reference result, open items"
   - id: prod-readme
-    resource: "repository file deploy/environments/prod/README.md at commit 35623a2 (outside the bundle)"
-    title: "Prod platform: install steps and status"
+    resource: "repository file deploy/environments/prod/README.md at the working tree of 2026-12-10 (outside the bundle)"
+    title: "Prod platform: install steps, status, and the services steps"
   - id: versions
     resource: "repository files deploy/environments/dev/versions.env and deploy/environments/base/kustomization.yaml at commit 35623a2 (outside the bundle)"
     title: "Version pins of the platform"
@@ -48,9 +48,15 @@ sources:
   - id: argocd-services
     resource: "repository file deploy/environments/test/argocd-services.yaml at commit 6193d75 (outside the bundle)"
     title: "ArgoCD Applications of the services in test"
+  - id: argocd-services-prod
+    resource: "repository file deploy/environments/prod/argocd-services.yaml at the working tree of 2026-12-10 (outside the bundle)"
+    title: "ArgoCD Applications of the services in prod"
   - id: promote
     resource: "repository file tools/promote.sh at the working tree of 2026-12-10 (outside the bundle)"
     title: "Promotion of CI image digests into the overlays"
+  - id: promote-test
+    resource: "repository files tools/checks/test-promote.sh and Taskfile.yml (task promote) at the working tree of 2026-12-10 (outside the bundle)"
+    title: "Offline test of the prod gating of tools/promote.sh"
   - id: ci
     resource: "repository file .github/workflows/ci.yml at the working tree of 2026-12-10 (outside the bundle)"
     title: "CI workflow (image job, config-rollout job)"
@@ -88,7 +94,7 @@ flowchart TB
 | --- | --- | --- | --- |
 | Node | k3s v1.36.5+k3s1 in WSL2 distro `k3s-dev` on the developer machine[^dev-readme] | Cluster `k3s-ci` (Hyper-V VM)[^owner-decisions] | Cluster `k3s-apps` (Hyper-V VM)[^owner-decisions] |
 | Node size | Shares the WSL VM memory (15 GiB on the reference host)[^dev-readme] | One node, 8 CPU, about 15 GiB[^plan] | One node, 8 CPU, about 15 GiB[^plan] |
-| Deployment | `install.sh`; then `tools/promote.sh dev <ci-run-id>` and `kubectl apply -k` of the dev overlays[^dev-readme] | `tools/promote.sh test <ci-run-id>`, commit and push; ArgoCD on k3s-apps syncs[^test-readme] | ArgoCD on k3s-apps[^prod-readme] |
+| Deployment | `install.sh`; then `tools/promote.sh dev <ci-run-id>` and `kubectl apply -k` of the dev overlays[^dev-readme] | `tools/promote.sh test <ci-run-id>`, commit and push; ArgoCD on k3s-apps syncs[^test-readme] | `tools/promote.sh prod` copies the test digests after a passed `evals-test` gate, commit and push; ArgoCD on k3s-apps syncs[^promote][^prod-readme] |
 | Sandbox runtime | Kata, runtime class `kata-qemu-runtime-rs` (kata-deploy 4.4.0)[^dev-readme][^overlays] | Same[^overlays] | Same[^overlays] |
 | Model upstream of the broker | Mock model[^overlays] | Mock model[^overlays] | `https://api.anthropic.com`[^overlays] |
 | Credential | Developer's own subscription token[^constitution-v3-0-1][^overlays] | Anthropic API key (test)[^constitution-v3-0-1] | Anthropic API key (prod)[^constitution-v3-0-1] |
@@ -123,11 +129,14 @@ flowchart TB
 | --- | --- | --- |
 | dev | Running[^dev-readme] | Running the images of CI run `48531431979`, the same digests as test.[^overlays] All end-to-end scripts and UI browser tests passed with them on 2026-12-10 (commit `03e7255`).[^dev-readme] |
 | test | Running: `postgres-test`, `temporal-test` Synced and Healthy (2026-12-08)[^test-readme] | Running (2026-12-10): images of CI run `48531431979`, overlays at commit `64bef52`. All Applications Synced and Healthy. All end-to-end scripts and UI browser tests passed.[^test-readme] |
-| prod | Running: `postgres-prod`, `temporal-prod` Synced and Healthy (2026-12-08)[^prod-readme] | Not deployed. No ArgoCD Application exists for the services.[^argocd-apps] The prod overlays pin the placeholder registry `registry.invalid`.[^overlays] |
+| prod | Running: `postgres-prod`, `temporal-prod` Synced and Healthy (2026-12-08)[^prod-readme] | Not deployed. The Applications exist in the repository (`argocd-services.yaml`) but are not applied.[^argocd-services-prod] The prod overlays still pin the placeholder registry `registry.invalid` until the first `tools/promote.sh prod`.[^overlays][^prod-readme] |
 
 * CI builds each image once on a push to `main` or `001-tracer-bullet`. It pushes the image to `ghcr.io/scrollout/<name>` and publishes the artifact `image-digests`.[^ci][^test-readme]
 * `tools/promote.sh <environment> <ci-run-id>` writes the CI digests into the overlays of dev or test. The commit is the record.[^promote]
+* `tools/promote.sh prod` takes no CI run. It copies the digests of the test overlays into the prod overlays. It refuses unless the job `evals-gate-test` passed on a commit whose test overlays pin the same digests. It never copies the mock model.[^promote]
+* `task promote` tests this gating offline with a fake `gh`; `task checks` runs it.[^promote-test]
 * In test, one ArgoCD Application per deployable syncs the overlays from the branch. `agents-test` adds the default ServiceAccounts with the pull Secret and the test-only mock model.[^argocd-services]
+* In prod, the same Applications exist with the suffix `-prod`. `agents-prod` adds the default ServiceAccounts with the pull Secret, without the mock model.[^argocd-services-prod]
 * The schema migrations run as ArgoCD PreSync hooks.[^test-readme]
 * One-time Secrets per cluster, never in git: `ghcr-pull`, the ingest key, and the broker credential.[^test-readme]
 
@@ -179,7 +188,7 @@ and fails if a pod uses a ConfigMap without the hash. CI runs it.[^config-rollou
 [^plan]: Implementation plan: Tracer Bullet (Technical Context, Complexity Tracking)
 [^dev-readme]: Dev environment: k3s in WSL2, platform, services, end-to-end records
 [^test-readme]: Test platform: install steps and status
-[^prod-readme]: Prod platform: install steps and status
+[^prod-readme]: Prod platform: install steps, status, and the services steps
 [^versions]: Version pins of the platform
 [^check-pins]: Offline check of the version pins
 [^network-policies]: Base network policies (namespaces, ports, egress)
@@ -187,6 +196,8 @@ and fails if a pod uses a ConfigMap without the hash. CI runs it.[^config-rollou
 [^overlays]: Service deployment bases and overlays
 [^argocd-apps]: ArgoCD Applications of the platform
 [^argocd-services]: ArgoCD Applications of the services in test
+[^argocd-services-prod]: ArgoCD Applications of the services in prod
 [^promote]: Promotion of CI image digests into the overlays
+[^promote-test]: Offline test of the prod gating of tools/promote.sh
 [^ci]: CI workflow (image job, config-rollout job)
 [^config-rollout]: Offline check: each pod uses a ConfigMap with a content hash

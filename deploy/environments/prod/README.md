@@ -12,6 +12,8 @@ nothing was applied there.
 - `network/`: NetworkPolicies for `agents` and `agents-sandbox` (base: `../base/network`). Patches the Kubernetes API server address for agent-runtime egress.
   Change it: edit the `value` in `network/kustomization.yaml` (check: `kubectl get endpoints kubernetes -n default`). `kubectl port-forward` bypasses NetworkPolicy.
 - `apply-application.sh`: fills the placeholders and applies the Applications. Application `network-prod` applies `network/` with the platform.
+- `argocd-services.yaml`: Applications for the services (T179): `agents-prod` (`agents/`: default ServiceAccounts with the pull Secret; no mock model), `credential-broker-prod`, `control-api-prod`, `agent-runtime-prod`, `ui-prod`. `apply-application.sh` applies it after `argocd-application.yaml`.
+- `agents/`: default ServiceAccounts of `agents` and `agents-sandbox` with the pull Secret `ghcr-pull`.
 
 Pins: PostgreSQL in `../base/kustomization.yaml`; chart version in `argocd-application.yaml` and `../dev/versions.env`.
 Check: `../base/check-pins.sh`.
@@ -55,7 +57,7 @@ Rollback: delete the Application (`kubectl -n argocd delete application network-
 
 ## Open items
 
-- Live deploy not done (clusters stopped).
+- Services on prod: the steps in "Services" are written and tested offline only. Not deployed yet.
 - Repository URL and `TARGET_REVISION`.
 - Run-time validation of the Application (multi-source + `ServerSideApply`) on the real ArgoCD version.
 
@@ -73,3 +75,31 @@ Apply once: `kubectl --context k3s-apps apply -f deploy/environments/prod/cluste
 It sets `externalTrafficPolicy: Local` on the k3s Traefik Service, so the `lan-only` allowlist sees
 the client address. Check with a stand-in `ui`: LAN host → 200; a source outside 192.168.1.0/24
 (e.g. a pod) → 403.
+
+## Services **[unverified]** (T179)
+
+Prod runs only the digests that passed the budget gate on test (Constitution: "Prod MUST run only
+artifacts that passed test"; SC-007: same digests in every environment).
+Written and tested offline (`task promote`). Nothing was applied to prod.
+
+1. Promote to test: `tools/promote.sh test <ci-run-id>`, commit, push (`../test/README.md`, "Services").
+2. Wait until the job `evals-gate-test` of `.github/workflows/evals-test.yml` passes for that push.
+   It measures the test digests on k3s-ci and checks them against `tools/evals/results/test-baseline.json`.
+3. Run `git fetch`. The gate commit must exist locally.
+4. Run `tools/promote.sh prod`. It takes no CI run: it reads the digests from the test overlays.
+   - It refuses if no `evals-gate-test` job passed on a commit whose test overlays pin the same digests.
+   - It refuses a placeholder digest in a test overlay.
+   - It writes control-api, agent-runtime, credential-broker, ui, and the runner image. Never the mock model.
+   - It prints the gate run and its commit. Put both in the commit message: the commit is the record.
+5. Commit the prod overlays and push to the branch that the prod Applications track (`TARGET_REVISION`).
+6. One-time Secrets on k3s-apps (never in git):
+   - `ghcr-pull` (type `docker-registry`) in `agents` and `agents-sandbox`: a classic PAT with only `read:packages`.
+   - `services/control-api/deploy/create-ingest-secret.sh --context k3s-apps --namespace agents`.
+   - `services/credential-broker/deploy/create-credential-secret.sh --context k3s-apps --namespace agents --kind api_key --file <file>`.
+     Use the prod Anthropic API key: one key per environment. A subscription token is refused.
+7. Apply the Applications once: `deploy/environments/prod/apply-application.sh` (Steps, item 2).
+   Later promotions need only steps 1 to 5: ArgoCD syncs the pushed overlays.
+8. Check: all Applications Synced and Healthy. From a LAN host: start a run in the UI and check that the answer streams.
+   Never run the e2e scripts or the evals against prod: they use the test-only mock model.
+
+Rollback: run `git revert` on the promotion commit, then push. ArgoCD syncs the previous digests.

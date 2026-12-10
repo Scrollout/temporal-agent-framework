@@ -71,6 +71,23 @@ pub enum Stopped {
 /// Boxed future returned by [`WorkflowStarter::stop_run`].
 pub type StopFuture<'a> = Pin<Box<dyn Future<Output = Result<Stopped, String>> + Send + 'a>>;
 
+/// Status of the workflow `run-<runId>` (T183).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkflowStatus {
+    /// The workflow runs (or its status is not final).
+    Running,
+    /// The workflow is closed. The final state is its result `{ state, failureReason? }`, or
+    /// `failed` with a readable reason if it ended without a result (failed, timed out,
+    /// canceled, terminated).
+    Closed(store::FinalState),
+    /// No workflow `run-<runId>` exists.
+    NotFound,
+}
+
+/// Boxed future returned by [`WorkflowStarter::describe_run`].
+pub type DescribeFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<WorkflowStatus, String>> + Send + 'a>>;
+
 /// Starts and stops `RunWorkflow` with workflow ID `run-<runId>`
 /// (contracts/internal-contracts.md §1). [`temporal::TemporalStarter`] implements it in
 /// production; tests use a fake.
@@ -78,6 +95,9 @@ pub trait WorkflowStarter: Send + Sync + 'static {
     fn start_run(&self, input: RunWorkflowInput) -> StartFuture<'_>;
     /// Sends the `stop` signal (no payload) to the workflow of the run.
     fn stop_run(&self, run_id: String) -> StopFuture<'_>;
+    /// Reads the status of the workflow of the run (T183: the reconciler ends a run whose
+    /// workflow is closed).
+    fn describe_run(&self, run_id: String) -> DescribeFuture<'_>;
 }
 
 /// Builds the router: public API (`/v1/runs...`) and ingest API (`/internal/v1/runs/...`).

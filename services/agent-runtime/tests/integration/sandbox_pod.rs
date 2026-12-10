@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use agent_runtime::sandbox::pod::{
     PodRequest, RunnerBackend, RunnerLimits, SandboxConfig, build_pod, pod_name,
 };
+use agent_runtime::workflows::run::EXECUTE_SCHEDULE_TO_CLOSE;
 use k8s_openapi::api::core::v1::{Container, EnvVar, Pod, PodSpec};
 
 const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -25,6 +26,9 @@ fn config() -> SandboxConfig {
         cpu_limit: "750m".into(),
         memory_request: "192Mi".into(),
         memory_limit: "640Mi".into(),
+        ephemeral_storage_limit: "320Mi".into(),
+        state_size_limit: "96Mi".into(),
+        active_deadline_seconds: 3725,
         anthropic_base_url: "http://credential-broker.agents.svc:8080".into(),
         model: "model-under-test".into(),
         backend: RunnerBackend::AgentSdk,
@@ -136,6 +140,191 @@ fn resources_come_from_config() {
     assert_eq!(get(&res.limits, "cpu"), "750m");
     assert_eq!(get(&res.requests, "memory"), "192Mi");
     assert_eq!(get(&res.limits, "memory"), "640Mi");
+}
+
+/// T182 (FR-011, constitution IV): disk is bounded. The container has an `ephemeral-storage`
+/// limit and the `/state` emptyDir a `sizeLimit`, both from configuration.
+#[test]
+fn disk_limits_come_from_config() {
+    let pod = pod();
+    let res = container(&pod).resources.as_ref().expect("resources");
+    let limit = res
+        .limits
+        .as_ref()
+        .and_then(|m| m.get("ephemeral-storage"))
+        .expect("ephemeral-storage limit");
+    assert_eq!(limit.0, "320Mi");
+    let dir = env_value(&pod, "RUNNER_STATE_DIR");
+    let mount = container(&pod)
+        .volume_mounts
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .find(|m| m.mount_path == dir)
+        .expect("state mount");
+    let volume = spec(&pod)
+        .volumes
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .find(|v| v.name == mount.name)
+        .expect("state volume");
+    let empty_dir = volume.empty_dir.as_ref().expect("emptyDir");
+    assert_eq!(
+        empty_dir.size_limit.as_ref().map(|q| q.0.as_str()),
+        Some("96Mi")
+    );
+    assert_ne!(
+        empty_dir.medium.as_deref(),
+        Some("Memory"),
+        "a tmpfs would count against the memory limit, not the disk limit"
+    );
+}
+
+#[test]
+fn config_rejects_bad_disk_limits() {
+    let mut cfg = config();
+    cfg.ephemeral_storage_limit = "lots".into();
+    cfg.state_size_limit = "0".into();
+    let msg = cfg.validate().unwrap_err().to_string();
+    assert!(msg.contains("ephemeral_storage_limit"), "{msg}");
+    assert!(msg.contains("state_size_limit"), "{msg}");
+    assert!(!msg.contains("lots"), "{msg}");
+}
+
+/// T181 (SC-008, constitution VI): if `deleteSandboxPod` fails after its retries, the pod still
+/// ends. `activeDeadlineSeconds` comes from configuration.
+#[test]
+fn active_deadline_comes_from_config() {
+    assert_eq!(spec(&pod()).active_deadline_seconds, Some(3725));
+    let mut cfg = config();
+    cfg.active_deadline_seconds = 7200;
+    let pod = build_pod(&cfg, &request());
+    assert_eq!(spec(&pod).active_deadline_seconds, Some(7200));
+}
+
+/// T181: the deadline never cuts a healthy run. It is at least the `executeInSandbox`
+/// schedule-to-close bound (the pod starts after the activity was scheduled).
+#[test]
+fn config_rejects_a_deadline_below_the_execute_bound() {
+    let bound = EXECUTE_SCHEDULE_TO_CLOSE.as_secs() as i64;
+    let mut cfg = config();
+    cfg.active_deadline_seconds = bound;
+    assert_eq!(cfg.validate(), Ok(()));
+    for bad in [bound - 1, 0, -5] {
+        cfg.active_deadline_seconds = bad;
+        let msg = cfg.validate().unwrap_err().to_string();
+        assert!(msg.contains("active_deadline_seconds"), "{bad}: {msg}");
+    }
+}
+
+/// Environment of a valid sandbox configuration (names of `internal/sandbox/pod.rs`).
+fn base_env() -> std::collections::BTreeMap<&'static str, String> {
+    std::collections::BTreeMap::from([
+        (
+            "AGENT_RUNTIME_SANDBOX_NAMESPACE",
+            "agents-sandbox".to_owned(),
+        ),
+        (
+            "AGENT_RUNTIME_SANDBOX_IMAGE",
+            format!("registry.example.test/r@{DIGEST}"),
+        ),
+        ("AGENT_RUNTIME_SANDBOX_RUNTIME_CLASS", "rc".to_owned()),
+        ("AGENT_RUNTIME_SANDBOX_CPU_REQUEST", "100m".to_owned()),
+        ("AGENT_RUNTIME_SANDBOX_CPU_LIMIT", "1".to_owned()),
+        ("AGENT_RUNTIME_SANDBOX_MEMORY_REQUEST", "128Mi".to_owned()),
+        ("AGENT_RUNTIME_SANDBOX_MEMORY_LIMIT", "512Mi".to_owned()),
+        (
+            "AGENT_RUNTIME_SANDBOX_EPHEMERAL_STORAGE_LIMIT",
+            "1Gi".to_owned(),
+        ),
+        ("AGENT_RUNTIME_SANDBOX_STATE_SIZE_LIMIT", "256Mi".to_owned()),
+        (
+            "AGENT_RUNTIME_SANDBOX_ACTIVE_DEADLINE_SECONDS",
+            "3900".to_owned(),
+        ),
+        (
+            "AGENT_RUNTIME_SANDBOX_BROKER_URL",
+            "http://b.test:8080".to_owned(),
+        ),
+        ("AGENT_RUNTIME_RUNNER_MODEL", "m".to_owned()),
+        ("AGENT_RUNTIME_RUNNER_BACKEND", "messages_api".to_owned()),
+    ])
+}
+
+const BOUND_NAMES: [&str; 3] = [
+    "AGENT_RUNTIME_SANDBOX_EPHEMERAL_STORAGE_LIMIT",
+    "AGENT_RUNTIME_SANDBOX_STATE_SIZE_LIMIT",
+    "AGENT_RUNTIME_SANDBOX_ACTIVE_DEADLINE_SECONDS",
+];
+
+/// T181, T182: the disk limits and the deadline are required. A sandbox with no bound is never
+/// created by default.
+#[test]
+fn config_reads_the_disk_limits_and_the_deadline_from_the_environment() {
+    let env = base_env();
+    let cfg = SandboxConfig::from_lookup(|n| env.get(n).cloned()).expect("valid");
+    assert_eq!(cfg.ephemeral_storage_limit, "1Gi");
+    assert_eq!(cfg.state_size_limit, "256Mi");
+    assert_eq!(cfg.active_deadline_seconds, 3900);
+
+    let mut missing = env.clone();
+    missing.retain(|k, _| !BOUND_NAMES.contains(k));
+    let msg = SandboxConfig::from_lookup(|n| missing.get(n).cloned())
+        .unwrap_err()
+        .to_string();
+    for name in BOUND_NAMES {
+        assert!(msg.contains(name), "{name} listed: {msg}");
+    }
+
+    for bad in ["abc", "1.5", "-1", "60"] {
+        let mut env = env.clone();
+        env.insert(
+            "AGENT_RUNTIME_SANDBOX_ACTIVE_DEADLINE_SECONDS",
+            bad.to_owned(),
+        );
+        let msg = SandboxConfig::from_lookup(|n| env.get(n).cloned())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            msg.contains("active_deadline_seconds") || msg.contains(BOUND_NAMES[2]),
+            "{bad}: {msg}"
+        );
+        assert!(!msg.contains(&format!(" {bad}")), "{bad}: {msg}");
+    }
+}
+
+/// T181, T182: each overlay (dev, test, prod) sets the disk limits and the deadline, and the
+/// values pass the configuration checks.
+#[test]
+fn every_overlay_sets_valid_disk_limits_and_deadline() {
+    for overlay in ["dev", "test", "prod"] {
+        let path = format!(
+            "{}/deploy/overlays/{overlay}/kustomization.yaml",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(&path).expect("overlay");
+        let doc: serde_yaml::Value = serde_yaml::from_str(&text).expect("YAML");
+        let literals: std::collections::BTreeMap<String, String> = doc["configMapGenerator"]
+            .as_sequence()
+            .expect("configMapGenerator")
+            .iter()
+            .flat_map(|g| g["literals"].as_sequence().cloned().unwrap_or_default())
+            .filter_map(|l| {
+                let (k, v) = l.as_str()?.split_once('=')?;
+                Some((k.to_owned(), v.to_owned()))
+            })
+            .collect();
+        let mut env = base_env();
+        for name in BOUND_NAMES {
+            let value = literals
+                .get(name)
+                .unwrap_or_else(|| panic!("{overlay}: {name} not set"));
+            env.insert(name, value.clone());
+        }
+        SandboxConfig::from_lookup(|n| env.get(n).cloned())
+            .unwrap_or_else(|e| panic!("{overlay}: {e}"));
+    }
 }
 
 #[test]
@@ -290,6 +479,15 @@ fn config_reads_the_runner_limits_from_the_environment() {
         ("AGENT_RUNTIME_SANDBOX_CPU_LIMIT", "1".to_owned()),
         ("AGENT_RUNTIME_SANDBOX_MEMORY_REQUEST", "128Mi".to_owned()),
         ("AGENT_RUNTIME_SANDBOX_MEMORY_LIMIT", "512Mi".to_owned()),
+        (
+            "AGENT_RUNTIME_SANDBOX_EPHEMERAL_STORAGE_LIMIT",
+            "1Gi".to_owned(),
+        ),
+        ("AGENT_RUNTIME_SANDBOX_STATE_SIZE_LIMIT", "256Mi".to_owned()),
+        (
+            "AGENT_RUNTIME_SANDBOX_ACTIVE_DEADLINE_SECONDS",
+            "3900".to_owned(),
+        ),
         (
             "AGENT_RUNTIME_SANDBOX_BROKER_URL",
             "http://b.test:8080".to_owned(),

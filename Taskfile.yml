@@ -47,6 +47,10 @@ tasks:
       - tools/checks/test-config-rollout.sh
       - tools/checks/config-rollout.py
 
+  promote:
+    desc: Test the prod gating of tools/promote.sh offline (fake gh, temp Git repository; T179)
+    cmd: tools/checks/test-promote.sh
+
   shellcheck:
     desc: Lint project shell scripts (not the vendored .specify/)
     cmd: shellcheck tools/*.sh tools/checks/*.sh tools/e2e/*.sh deploy/environments/*/*.sh services/*/deploy/*.sh
@@ -62,4 +66,5 @@ tasks:
       - task: knowledge
       - task: no-sql-in-code
       - task: config-rollout
+      - task: promote
       - task: shellcheck

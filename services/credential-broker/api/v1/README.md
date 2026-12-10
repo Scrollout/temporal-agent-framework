@@ -42,8 +42,9 @@ passthrough of the upstream model API, not a broker-owned API.
 
 - Any path under `/` is forwarded to the upstream base URL from configuration.
 - The sandbox sends the run token as `x-api-key`. The broker checks it (exists, not expired,
-  not revoked, under the request limit), removes it, adds the real credential, forwards, and
-  writes a `CredentialUseRecord`.
+  not revoked, under the request limit), removes it, and writes a `CredentialUseRecord`
+  before the credential leaves the broker. Then it adds the real credential and forwards.
+- Audit write fails → `503` with a fixed body, no forward, no credential data in the body.
 - Invalid token → `401` with a body that contains no credential data.
 - Responses (including streams) pass through unchanged.
 

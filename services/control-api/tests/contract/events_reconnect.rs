@@ -21,7 +21,9 @@
 //! - the id `0` is a whole number below the first seq: full replay from seq 1;
 //! - whitespace around the id is ignored (HTTP drops it);
 //! - the `state` event has no `id`: the client keeps the last chunk seq as its resume point;
-//! - a dropped connection releases its `LISTEN` database connection.
+//! - a dropped connection releases its `LISTEN` database connection;
+//! - open streams share one `LISTEN` connection (T180): more open streams than the pool size
+//!   leave start, stop, get and ingest answering, and every stream still gets live events.
 //!
 //! SQL rule (constitution VIII): all SQL lives in `tests/**/sql/*.sql`. `run_sql` is the single
 //! place that loads SQL text.
@@ -30,7 +32,9 @@ use std::str::FromStr;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use control_api::{ControlApiConfig, RunWorkflowInput, StartFuture, StopFuture, WorkflowStarter};
+use control_api::{
+    ControlApiConfig, RunWorkflowInput, StartFuture, Started, StopFuture, Stopped, WorkflowStarter,
+};
 use futures_util::StreamExt;
 use sqlx::migrate::Migrator;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgRow};
@@ -118,10 +122,12 @@ impl TestDb {
         Self { name, options }
     }
 
-    /// Pool for the app: every connection runs as `control_api_runtime`.
-    async fn runtime_pool(&self) -> sqlx::PgPool {
+    /// Pool for the app: every connection runs as `control_api_runtime`. A short acquire
+    /// timeout makes a starved pool fail fast.
+    async fn runtime_pool(&self, size: u32) -> sqlx::PgPool {
         PgPoolOptions::new()
-            .max_connections(5)
+            .max_connections(size)
+            .acquire_timeout(Duration::from_secs(3))
             .connect_with(
                 self.options
                     .clone()
@@ -143,15 +149,18 @@ impl TestDb {
     }
 }
 
-/// These tests start and stop no workflow.
-struct NoStarter;
+/// Accepts every start and stop (only the pool test starts and stops runs).
+struct AcceptingStarter;
 
-impl WorkflowStarter for NoStarter {
-    fn start_run(&self, input: RunWorkflowInput) -> StartFuture<'_> {
-        panic!("the reconnect tests start no run: {}", input.run_id);
+impl WorkflowStarter for AcceptingStarter {
+    fn start_run(&self, _input: RunWorkflowInput) -> StartFuture<'_> {
+        Box::pin(async { Ok(Started::New) })
     }
-    fn stop_run(&self, run_id: String) -> StopFuture<'_> {
-        panic!("the reconnect tests send no stop: {run_id}");
+    fn stop_run(&self, _run_id: String) -> StopFuture<'_> {
+        Box::pin(async { Ok(Stopped::Signaled) })
+    }
+    fn describe_run(&self, run_id: String) -> control_api::DescribeFuture<'_> {
+        panic!("the reconnect tests describe no workflow: {run_id}");
     }
 }
 
@@ -163,16 +172,24 @@ struct Env {
 
 impl Env {
     async fn start() -> Self {
+        Self::start_with(5, 2).await
+    }
+
+    async fn start_with(pool_size: u32, max_running_runs: u32) -> Self {
         let db = TestDb::create().await;
         let config = ControlApiConfig {
             owner_id: OWNER.to_string(),
             max_prompt_chars: 100,
-            max_running_runs: 2,
+            max_running_runs,
             max_page_size: 50,
             ingest_token: INGEST_TOKEN.to_string(),
             cors_allowed_origins: vec![],
         };
-        let router = control_api::app(config, db.runtime_pool().await, Arc::new(NoStarter));
+        let router = control_api::app(
+            config,
+            db.runtime_pool(pool_size).await,
+            Arc::new(AcceptingStarter),
+        );
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
         tokio::spawn(async move {
@@ -594,6 +611,87 @@ async fn a_dropped_stream_releases_its_listening_connection() {
     env.ingest_state(&id, "completed").await;
     events.expect_state("completed").await;
     events.expect_end().await;
+    env.wait_listeners(0).await;
+    env.finish().await;
+}
+
+// ---------- open streams above the pool size (T180) ----------
+
+/// Pool size of the app in the test below. The test opens more streams than this.
+const SMALL_POOL: u32 = 3;
+const OPEN_STREAMS: usize = 8;
+/// Upper bound for one request while the streams are open.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// T180 (FR-004, FR-007, research R5): open event streams share one `LISTEN` connection, so
+/// streams above the pool size do not starve start, stop, get and ingest.
+#[tokio::test]
+async fn open_streams_above_the_pool_size_leave_the_api_answering() {
+    let env = Env::start_with(SMALL_POOL, 100).await;
+    let mut ids = Vec::new();
+    let mut streams = Vec::new();
+    for _ in 0..OPEN_STREAMS {
+        let id = env.fixture_run("running", &["one"]).await;
+        let mut events = env.events(&id, None).await;
+        // The first chunk arrives after the stream listens (it listens before it reads).
+        events.expect_chunk(1, "one").await;
+        ids.push(id);
+        streams.push(events);
+    }
+    assert!(
+        env.listeners().await <= 1,
+        "the open streams share one listening connection"
+    );
+
+    let within = |what: &'static str| {
+        move |r: Result<reqwest::Result<reqwest::Response>, _>| {
+            r.unwrap_or_else(|_| panic!("{what} did not answer within the timeout"))
+                .unwrap_or_else(|e| panic!("{what} request failed: {e}"))
+        }
+    };
+    let started = tokio::time::timeout(
+        REQUEST_TIMEOUT,
+        env.client
+            .post(format!("{}/v1/runs", env.base))
+            .json(&serde_json::json!({ "prompt": "hello" }))
+            .send(),
+    )
+    .await;
+    assert_eq!(within("start")(started).status(), 201, "start");
+
+    let read = tokio::time::timeout(
+        REQUEST_TIMEOUT,
+        env.client
+            .get(format!("{}/v1/runs/{}", env.base, ids[0]))
+            .send(),
+    )
+    .await;
+    assert_eq!(within("get")(read).status(), 200, "get");
+
+    let stopped = tokio::time::timeout(
+        REQUEST_TIMEOUT,
+        env.client
+            .post(format!("{}/v1/runs/{}/stop", env.base, ids[0]))
+            .send(),
+    )
+    .await;
+    assert_eq!(within("stop")(stopped).status(), 200, "stop");
+    streams[0].expect_state("stopped").await;
+    streams[0].expect_end().await;
+
+    // Ingest still answers, and every other stream gets its live chunk and final state.
+    for (id, events) in ids.iter().zip(streams.iter_mut()).skip(1) {
+        tokio::time::timeout(REQUEST_TIMEOUT, env.ingest_chunks(id, &[(2, "two")]))
+            .await
+            .expect("ingest chunks did not answer within the timeout");
+        events.expect_chunk(2, "two").await;
+        tokio::time::timeout(REQUEST_TIMEOUT, env.ingest_state(id, "completed"))
+            .await
+            .expect("ingest state did not answer within the timeout");
+        events.expect_state("completed").await;
+        events.expect_end().await;
+    }
+    drop(streams);
     env.wait_listeners(0).await;
     env.finish().await;
 }

@@ -651,14 +651,24 @@ impl SandboxService {
                 .filter(|o| o.state != crate::workflows::run::RunState::Running),
             _ => None,
         };
+        // T185: the readable failure reason of the run, redacted (FR-016, constitution VII). An
+        // absent reason records no field.
+        let failure_reason = input.failure_reason.as_deref().map(telemetry::redact);
+        let failure_reason = failure_reason.as_deref();
         match &stored {
             Some(s) if s.state != input.state => tracing::info!(
                 run_id = %input.run_id,
                 reported = ?input.state,
                 stored = ?s.state,
+                failure_reason,
                 "run state reported; control-api holds another final state"
             ),
-            _ => tracing::info!(run_id = %input.run_id, state = ?input.state, "run state reported"),
+            _ => tracing::info!(
+                run_id = %input.run_id,
+                state = ?input.state,
+                failure_reason,
+                "run state reported"
+            ),
         }
         Ok(stored)
     }
@@ -984,7 +994,12 @@ impl SandboxService {
                         Ok(RunnerLine::Error { reason }) => {
                             self.flush(input, &mut batch, last, beat).await?;
                             self.metrics.event(SandboxEvent::RunnerError);
-                            tracing::warn!(run_id = %input.run_id, "runner reported an error");
+                            // T185: the readable reason, redacted (FR-016, constitution VII).
+                            tracing::warn!(
+                                run_id = %input.run_id,
+                                reason = %telemetry::redact(&reason),
+                                "runner reported an error"
+                            );
                             return Err(SandboxError::fatal(reason));
                         }
                         // Not a runner event (e.g. a stderr line). Never logged: it can hold data.

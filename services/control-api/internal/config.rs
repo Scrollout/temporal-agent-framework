@@ -25,9 +25,11 @@ pub const ENV_TASK_QUEUE_PREFIX: &str = "CONTROL_API_TASK_QUEUE_PREFIX";
 pub const ENV_RECONCILE_INTERVAL_SECS: &str = "CONTROL_API_RECONCILE_INTERVAL_SECS";
 pub const ENV_RECONCILE_MIN_AGE_SECS: &str = "CONTROL_API_RECONCILE_MIN_AGE_SECS";
 
-/// Pool size when `CONTROL_API_DB_POOL_SIZE` is unset. Each open event stream holds one
-/// connection (PostgreSQL LISTEN), so the pool bounds the number of open streams too.
+/// Pool size when `CONTROL_API_DB_POOL_SIZE` is unset. All open event streams share one
+/// connection (PostgreSQL LISTEN, T180); requests use the others.
 pub const DEFAULT_DB_POOL_SIZE: u32 = 10;
+/// Smallest pool size: one connection for the shared listener, at least one for requests.
+pub const MIN_DB_POOL_SIZE: u32 = 2;
 
 /// Configuration error: variable names and fixed reasons only.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -238,7 +240,16 @@ impl ServeConfig {
             );
         let pool_size = match non_blank(&lookup, ENV_DB_POOL_SIZE) {
             None => Some(DEFAULT_DB_POOL_SIZE),
-            v => positive::<u32>(v, ENV_DB_POOL_SIZE, &mut invalid),
+            v => positive::<u32>(v, ENV_DB_POOL_SIZE, &mut invalid).and_then(|n| {
+                if n >= MIN_DB_POOL_SIZE {
+                    Some(n)
+                } else {
+                    invalid.push(format!(
+                        "{ENV_DB_POOL_SIZE} must be at least {MIN_DB_POOL_SIZE}: one connection is the shared event listener"
+                    ));
+                    None
+                }
+            }),
         };
         let address = address.and_then(|a| {
             normalize_address(&a).or_else(|| {
@@ -450,6 +461,15 @@ mod tests {
         for value in ["nope-host", "secret-host", "bad prefix"] {
             assert!(!text.contains(value), "{text}");
         }
+    }
+
+    #[test]
+    fn pool_size_leaves_a_connection_besides_the_shared_listener() {
+        let e = failed(load(&env(&[(ENV_DB_POOL_SIZE, "1")]), TOKEN));
+        assert_eq!(e.invalid.len(), 1, "{e}");
+        assert!(e.to_string().contains(ENV_DB_POOL_SIZE), "{e}");
+        let c = load(&env(&[(ENV_DB_POOL_SIZE, "2")]), TOKEN).expect("valid");
+        assert_eq!(c.pool_size, MIN_DB_POOL_SIZE);
     }
 
     #[test]

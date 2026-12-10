@@ -150,6 +150,9 @@ impl WorkflowStarter for NoStarter {
     fn stop_run(&self, run_id: String) -> StopFuture<'_> {
         panic!("the ingest API must not stop a workflow: {run_id}");
     }
+    fn describe_run(&self, run_id: String) -> control_api::DescribeFuture<'_> {
+        panic!("the ingest tests describe no workflow: {run_id}");
+    }
 }
 
 /// Stored state of one run, read as admin.

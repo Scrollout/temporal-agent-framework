@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Sets the final outcome of a 'pending' audit record; true if it changed one.\n-- $1 id, $2 upstream_status (NULL if none), $3 outcome. Function complete_credential_use (migration 0004).\nSELECT complete_credential_use($1, $2, $3) AS \"done!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "done!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "1abe14a0919efb24c361267963481365abd771c76e5d87e955356c0c69f543fa"
+}

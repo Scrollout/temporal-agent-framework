@@ -7,8 +7,11 @@
 //! 3. Accepted → rebuild the request: upstream URL, headers without hop-by-hop headers, `host`,
 //!    `x-api-key` and `authorization`, then add the real credential (ADR-0002, R4). The request
 //!    body is streamed.
-//! 4. Stream the upstream response back unchanged (no buffering). Write the audit record once the
-//!    upstream status is known: `forwarded`, or `upstream_error` for status >= 500.
+//! 4. Before the credential leaves the broker, write the audit record with outcome `pending`
+//!    (T176, constitution I: each use audited). If that insert fails: `503` with a fixed body and
+//!    no upstream call.
+//! 5. Stream the upstream response back unchanged (no buffering). Set the final outcome of the
+//!    record once the upstream status is known: `forwarded`, or `upstream_error` for status >= 500.
 //!
 //! Credential hygiene: the credential lives in `BrokerConfig` and in the outgoing header only. The
 //! header value is marked sensitive. Headers are never logged. Error bodies are fixed text.
@@ -19,26 +22,30 @@
 //! - Every failure body is fixed text. No token, credential, header value or error text is echoed.
 //! - A failure after the token check uses `upstream_error` with no status when the upstream or the
 //!   broker side fails, and `client_error` with no status when the client request body breaks.
-//! - The record is written when the upstream status is known, before the body ends. A break in the
-//!   body after that stays `forwarded` (or `upstream_error` for status >= 500): one record per
-//!   request, no second record. The break is logged at warn (run id only).
+//! - The record is written before the upstream call and completed when the upstream status is
+//!   known, before the body ends. A break in the body after that stays `forwarded` (or
+//!   `upstream_error` for status >= 500): one record per request, no second record. The break is
+//!   logged at warn (run id only).
+//! - A record that stays `pending` is a use with an unknown result (broker stopped, or the
+//!   completion failed). The use is still on record.
 //!
 //! Error paths:
 //!
-//! | Path                                      | Response                       | Audit record                   | Log (run id, outcome only) |
-//! |-------------------------------------------|--------------------------------|--------------------------------|----------------------------|
-//! | Token missing, unknown, expired, revoked  | 401 fixed body                 | `rejected_token`, NULL status  | info                       |
-//! | Token over its limit                      | 401 fixed body                 | `rejected_limit`, NULL status  | info                       |
-//! | Token check fails (database error)        | 503 fixed body, no upstream    | none (database unreachable)    | error                      |
-//! | Request target invalid                    | 400 fixed body, no upstream    | none                           | warn                       |
-//! | Credential not a valid header value       | 502 fixed body, no upstream    | `upstream_error`, NULL status  | error                      |
-//! | Client request body read fails            | 400 fixed body                 | `client_error`, NULL status    | warn                       |
-//! | Upstream connect error or connect timeout | 502 fixed body                 | `upstream_error`, NULL status  | warn                       |
-//! | Upstream silent before headers (timeout)  | 502 fixed body                 | `upstream_error`, NULL status  | warn                       |
-//! | Upstream status >= 500                    | passed through                 | `upstream_error`, status       | info                       |
-//! | Upstream status < 500                     | passed through                 | `forwarded`, status            | info                       |
-//! | Upstream body breaks or times out         | headers sent; connection abort | unchanged (written at headers) | warn                       |
-//! | Audit insert fails after upstream answered| passed through                 | none                           | error                      |
+//! | Path                                           | Response                       | Audit record                   | Log (run id, outcome only) |
+//! |------------------------------------------------|--------------------------------|--------------------------------|----------------------------|
+//! | Token missing, unknown, expired, revoked       | 401 fixed body                 | `rejected_token`, NULL status  | info                       |
+//! | Token over its limit                           | 401 fixed body                 | `rejected_limit`, NULL status  | info                       |
+//! | Token check fails (database error)             | 503 fixed body, no upstream    | none (database unreachable)    | error                      |
+//! | Request target invalid                         | 400 fixed body, no upstream    | none                           | warn                       |
+//! | Credential not a valid header value            | 502 fixed body, no upstream    | `upstream_error`, NULL status  | error                      |
+//! | Audit insert fails before the upstream call    | 503 fixed body, no upstream    | none (no credential use)       | error                      |
+//! | Client request body read fails                 | 400 fixed body                 | `client_error`, NULL status    | warn                       |
+//! | Upstream connect error or connect timeout      | 502 fixed body                 | `upstream_error`, NULL status  | warn                       |
+//! | Upstream silent before headers (timeout)       | 502 fixed body                 | `upstream_error`, NULL status  | warn                       |
+//! | Upstream status >= 500                         | passed through                 | `upstream_error`, status       | info                       |
+//! | Upstream status < 500                          | passed through                 | `forwarded`, status            | info                       |
+//! | Upstream body breaks or times out              | headers sent; connection abort | unchanged (set at headers)     | warn                       |
+//! | Audit completion fails after the upstream call | passed through or fixed body   | stays `pending`, NULL status   | error                      |
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -70,6 +77,8 @@ const BAD_GATEWAY_BODY: &str =
 const BAD_REQUEST_BODY: &str = r#"{"type":"error","error":{"type":"invalid_request_error","message":"Invalid request target"}}"#;
 const UNAVAILABLE_BODY: &str =
     r#"{"type":"error","error":{"type":"api_error","message":"Token check unavailable"}}"#;
+const AUDIT_UNAVAILABLE_BODY: &str =
+    r#"{"type":"error","error":{"type":"api_error","message":"Audit unavailable"}}"#;
 
 /// Headers that apply to one connection only (RFC 9110 7.6.1) and are not forwarded.
 const HOP_BY_HOP: [&str; 9] = [
@@ -189,6 +198,45 @@ async fn record(pool: &PgPool, run_id: &str, status: Option<u16>, outcome: &str)
     }
 }
 
+/// Writes the `pending` record of a credential use before the upstream call. Returns its id, or
+/// `None` after logging the failure (run id and outcome only).
+async fn begin_use(pool: &PgPool, run_id: &str) -> Option<i32> {
+    match sqlx::query_file!("queries/proxy/begin_use.sql", run_id)
+        .fetch_one(pool)
+        .await
+    {
+        Ok(row) => Some(row.id),
+        Err(_) => {
+            tracing::error!(
+                run_id,
+                outcome = "pending",
+                "writing the credential use record failed"
+            );
+            None
+        }
+    }
+}
+
+/// Sets the final outcome of the `pending` record `id`. A failure is logged (run id and outcome
+/// only); the record then stays `pending`.
+async fn complete_use(pool: &PgPool, id: i32, run_id: &str, status: Option<u16>, outcome: &str) {
+    let result = sqlx::query_file!(
+        "queries/proxy/complete_use.sql",
+        id,
+        status.map(i32::from),
+        outcome
+    )
+    .fetch_one(pool)
+    .await;
+    if !matches!(result, Ok(row) if row.done) {
+        tracing::error!(
+            run_id,
+            outcome,
+            "completing the credential use record failed"
+        );
+    }
+}
+
 /// What a failed upstream call becomes.
 #[derive(Debug, PartialEq, Eq)]
 enum Failure {
@@ -279,6 +327,10 @@ async fn proxy(
         record(&state.pool, &run_id, None, "upstream_error").await;
         return json_response(StatusCode::BAD_GATEWAY, BAD_GATEWAY_BODY);
     };
+    // 3. Audit before use: no record, no upstream call.
+    let Some(use_id) = begin_use(&state.pool, &run_id).await else {
+        return json_response(StatusCode::SERVICE_UNAVAILABLE, AUDIT_UNAVAILABLE_BODY);
+    };
     let mut request = state
         .client
         .request(parts.method.clone(), url)
@@ -295,7 +347,7 @@ async fn proxy(
         request = request.body(reqwest::Body::wrap_stream(stream));
     }
 
-    // 3. Send. The response streams back; the record is written once the status is known.
+    // 4. Send. The response streams back; the record is completed once the status is known.
     let started = Instant::now();
     let upstream = match request.send().await {
         Ok(upstream) => upstream,
@@ -305,14 +357,14 @@ async fn proxy(
                     tracing::warn!(%run_id, outcome = "client_error", "reading the request body failed");
                     state.metrics.request("client_error");
                     state.metrics.upstream("client_error", started);
-                    record(&state.pool, &run_id, None, "client_error").await;
+                    complete_use(&state.pool, use_id, &run_id, None, "client_error").await;
                     json_response(StatusCode::BAD_REQUEST, BAD_REQUEST_BODY)
                 }
                 _ => {
                     tracing::warn!(%run_id, outcome = "upstream_error", "upstream request failed");
                     state.metrics.request("upstream_error");
                     state.metrics.upstream("upstream_error", started);
-                    record(&state.pool, &run_id, None, "upstream_error").await;
+                    complete_use(&state.pool, use_id, &run_id, None, "upstream_error").await;
                     json_response(StatusCode::BAD_GATEWAY, BAD_GATEWAY_BODY)
                 }
             };
@@ -327,7 +379,7 @@ async fn proxy(
     state.metrics.request(outcome);
     state.metrics.upstream(outcome, started);
     tracing::info!(%run_id, outcome, upstream_status = status.as_u16(), "proxy request done");
-    record(&state.pool, &run_id, Some(status.as_u16()), outcome).await;
+    complete_use(&state.pool, use_id, &run_id, Some(status.as_u16()), outcome).await;
 
     let headers = response_headers(upstream.headers());
     // A stream error aborts the client connection (no clean end). The error text is dropped.

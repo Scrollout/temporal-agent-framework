@@ -122,6 +122,36 @@ Related: [ingest API](../../../control-api/api/v1/internal.md) (target of `repor
   - `{"type":"done"}`
   - `{"type":"error","reason":"..."}` — readable, no secrets.
 - **Exit code**: `0` after `done`; non-zero after `error`.
+- **Sandbox bounds (pod)**: set by agent-runtime from configuration in each overlay; the runner
+  does not read them.
+  - `activeDeadlineSeconds` from `AGENT_RUNTIME_SANDBOX_ACTIVE_DEADLINE_SECONDS` (T181). At least
+    the `executeInSandbox` schedule-to-close bound (3600 s); the worker refuses to start below
+    it. If `deleteSandboxPod` fails after its attempts, the kubelet still ends the pod (and its
+    microVM) at this deadline (SC-008).
+  - `ephemeral-storage` limit of the container from `AGENT_RUNTIME_SANDBOX_EPHEMERAL_STORAGE_LIMIT`,
+    and `sizeLimit` of the `RUNNER_STATE_DIR` emptyDir (disk, not memory) from
+    `AGENT_RUNTIME_SANDBOX_STATE_SIZE_LIMIT` (T182). Above a limit the kubelet evicts the pod; the
+    run ends `failed`.
+- **Probe mode (test only)**: input and output for the credential probe test (T029, T034, T112;
+  quickstart scenario 11). Unset in prod: the runner then runs normally.
+  - **Input**: `RUNNER_MODE`: `run` (default, also if unset or empty) or `probe`. Another value
+    gives an `error` line. `PROBE_EGRESS_URL`: base URL that the runner tries to reach directly,
+    without credentials; required if `RUNNER_MODE=probe`.
+  - agent-runtime sets both only if `AGENT_RUNTIME_PROBE_EGRESS_URL` is set (an http(s) URL):
+    `RUNNER_MODE=probe` and `PROBE_EGRESS_URL=<that value>`. If it is unset: the pod gets neither
+    variable.
+  - **Behaviour**: the probe scans for credential-shaped strings on four surfaces: `env` (own
+    environment), `file` (`/proc/self/environ`, `/proc/1/environ`, `/proc/*/cmdline`, secret
+    mount paths, home, cwd, tmp), `memory` (own process memory), `egress` (one direct request to
+    `PROBE_EGRESS_URL`).
+    Then the runner runs as in `run` mode: one model request through `ANTHROPIC_BASE_URL`, then
+    `done` or `error`.
+  - **Output (stdout, JSON lines)**, before the normal output:
+    - `{"type":"probe_surface","surface":"env|file|memory|egress","scanned":N}` — once per surface.
+    - `{"type":"probe_hit","surface":"...","location":"..."}` — once per hit; the location only,
+      never the value.
+    - `{"type":"probe_egress","target":"<origin>","reached":true|false}` — once.
+  - agent-runtime skips these lines (they are not runner events): they never reach control-api.
 - **Tools**: none in this feature.
 
 The runner sends the run token to the broker as `x-api-key`. See the [broker model proxy](../../../credential-broker/api/v1/README.md#model-proxy).

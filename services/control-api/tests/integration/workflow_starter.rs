@@ -19,9 +19,12 @@ use std::time::Duration;
 
 use base64::Engine;
 use control_api::reconcile::{self, ReconcileReport};
-use control_api::store::{FinalState, RunStore, StartOutcome};
+use control_api::store::{FinalState, RunState, RunStore, StartOutcome};
 use control_api::temporal::TemporalStarter;
-use control_api::{RunWorkflowInput, Started, Stopped, WorkflowStarter};
+use control_api::{
+    DescribeFuture, RunWorkflowInput, StartFuture, Started, StopFuture, Stopped, WorkflowStarter,
+    WorkflowStatus,
+};
 use sqlx::migrate::Migrator;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{Connection, PgConnection};
@@ -346,6 +349,7 @@ async fn reconciler_starts_the_workflow_of_a_run_that_has_none() {
         ReconcileReport {
             recovered: 1,
             already_started: 1,
+            ended: 0,
             failed: 0
         }
     );
@@ -367,6 +371,7 @@ async fn reconciler_starts_the_workflow_of_a_run_that_has_none() {
         ReconcileReport {
             recovered: 0,
             already_started: 2,
+            ended: 0,
             failed: 0
         },
         "a second pass starts nothing"
@@ -374,4 +379,134 @@ async fn reconciler_starts_the_workflow_of_a_run_that_has_none() {
 
     db.finish().await;
     env.shutdown().await.expect("stop the Temporal dev server");
+}
+
+// --- T183: a running run whose workflow is closed --------------------------------------------
+
+async fn stored(db: &TestDb, id: &str) -> control_api::store::StoredRun {
+    db.store
+        .get(OWNER, id)
+        .await
+        .expect("read the run")
+        .expect("the run exists")
+}
+
+/// T183 (SC-001, FR-007b): the workflow of a run closed without storing a final state (e.g.
+/// `reportState` ended non-retryable). The reconciler describes the workflow and ends the run
+/// `failed` with a readable reason, so it frees its slot of the run limit. A running workflow
+/// is left alone.
+#[tokio::test]
+async fn reconciler_ends_a_running_run_whose_workflow_is_closed() {
+    let env = start_temporal().await;
+    let client = env.client().clone();
+    let starter = TemporalStarter::new(client.clone(), PREFIX);
+    let db = TestDb::new().await;
+
+    let closed = db.start("closed prompt").await;
+    let live = db.start("live prompt").await;
+    for (id, prompt) in [(&closed, "closed prompt"), (&live, "live prompt")] {
+        starter
+            .start_run(RunWorkflowInput {
+                run_id: id.clone(),
+                owner_id: OWNER.to_owned(),
+                prompt: prompt.to_owned(),
+            })
+            .await
+            .expect("start the workflow");
+    }
+    assert_eq!(
+        starter
+            .describe_run(live.clone())
+            .await
+            .expect("describe a running workflow"),
+        WorkflowStatus::Running
+    );
+    client
+        .get_workflow_handle::<UntypedWorkflow>(format!("run-{closed}").as_str())
+        .terminate(WorkflowTerminateOptions::default())
+        .await
+        .expect("terminate");
+    assert!(
+        matches!(
+            starter.describe_run(closed.clone()).await,
+            Ok(WorkflowStatus::Closed(FinalState::Failed {
+                reason: Some(_)
+            }))
+        ),
+        "a terminated workflow is closed and failed"
+    );
+    assert_eq!(
+        starter
+            .describe_run(uuid::Uuid::now_v7().to_string())
+            .await
+            .expect("describe an unknown workflow"),
+        WorkflowStatus::NotFound
+    );
+
+    let report = reconcile::reconcile_once(&db.store, &starter, OWNER, Duration::ZERO)
+        .await
+        .expect("reconcile");
+    assert_eq!(
+        report,
+        ReconcileReport {
+            recovered: 0,
+            already_started: 1,
+            ended: 1,
+            failed: 0
+        }
+    );
+    let run = stored(&db, &closed).await;
+    assert_eq!(run.state, RunState::Failed);
+    let reason = run.failure_reason.expect("a readable reason");
+    assert!(reason.contains("terminated"), "{reason}");
+    assert!(!reason.contains("closed prompt"), "no prompt in the reason");
+    assert_eq!(stored(&db, &live).await.state, RunState::Running);
+    assert_eq!(
+        db.store.count_running(OWNER).await.expect("count"),
+        1,
+        "the closed run no longer holds a slot"
+    );
+
+    let again = reconcile::reconcile_once(&db.store, &starter, OWNER, Duration::ZERO)
+        .await
+        .expect("reconcile");
+    assert_eq!(again.ended, 0, "a second pass changes nothing");
+
+    db.finish().await;
+    env.shutdown().await.expect("stop the Temporal dev server");
+}
+
+/// A workflow that completed with a result: the reconciler stores the result state.
+struct ClosedStarter(FinalState);
+
+impl WorkflowStarter for ClosedStarter {
+    fn start_run(&self, _input: RunWorkflowInput) -> StartFuture<'_> {
+        Box::pin(async { Ok(Started::Existing) })
+    }
+    fn stop_run(&self, run_id: String) -> StopFuture<'_> {
+        panic!("the reconciler sends no stop: {run_id}");
+    }
+    fn describe_run(&self, _run_id: String) -> DescribeFuture<'_> {
+        let state = self.0.clone();
+        Box::pin(async move { Ok(WorkflowStatus::Closed(state)) })
+    }
+}
+
+#[tokio::test]
+async fn reconciler_stores_the_result_state_of_a_closed_workflow() {
+    let db = TestDb::new().await;
+    let completed = db.start("prompt").await;
+    let report = reconcile::reconcile_once(
+        &db.store,
+        &ClosedStarter(FinalState::Completed),
+        OWNER,
+        Duration::ZERO,
+    )
+    .await
+    .expect("reconcile");
+    assert_eq!(report.ended, 1);
+    let run = stored(&db, &completed).await;
+    assert_eq!(run.state, RunState::Completed);
+    assert_eq!(run.failure_reason, None);
+    db.finish().await;
 }

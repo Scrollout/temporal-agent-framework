@@ -168,6 +168,9 @@ impl WorkflowStarter for FakeStarter {
     fn stop_run(&self, run_id: String) -> StopFuture<'_> {
         panic!("the runs API tests send no stop: {run_id}");
     }
+    fn describe_run(&self, run_id: String) -> control_api::DescribeFuture<'_> {
+        panic!("the runs API tests describe no workflow: {run_id}");
+    }
 }
 
 struct Env {

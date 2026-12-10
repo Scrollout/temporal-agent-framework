@@ -1,0 +1,101 @@
+# ArgoCD Applications for the services on prod (k3s-apps, the ArgoCD cluster itself) (T179): one per
+# deployable, plus `agents-prod` (default ServiceAccounts with the pull Secret). No mock model.
+# Apply to the ArgoCD cluster (k3s-apps), namespace argocd, with prod/apply-application.sh.
+# Placeholders (__X__) are filled by that script. No secrets here. Image digests: the prod overlays,
+# written only by `tools/promote.sh prod` from the test overlays after a passed evals-test gate.
+# Order: promote, commit, push, then apply (README.md, "Services"). Prerequisites: README.md, "Services".
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: agents-prod
+  namespace: argocd
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc   # ArgoCD runs in this cluster
+    namespace: agents
+  source:
+    repoURL: __REPO_URL__
+    targetRevision: __TARGET_REVISION__
+    path: deploy/environments/prod/agents
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=false, ServerSideApply=true]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: credential-broker-prod
+  namespace: argocd
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc   # ArgoCD runs in this cluster
+    namespace: agents
+  source:
+    repoURL: __REPO_URL__
+    targetRevision: __TARGET_REVISION__
+    path: services/credential-broker/deploy/overlays/prod
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=false, ServerSideApply=true]
+    retry:   # the PreSync migration Job waits for PostgreSQL
+      limit: 5
+      backoff: {duration: 30s, factor: 2, maxDuration: 5m}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: control-api-prod
+  namespace: argocd
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc   # ArgoCD runs in this cluster
+    namespace: agents
+  source:
+    repoURL: __REPO_URL__
+    targetRevision: __TARGET_REVISION__
+    path: services/control-api/deploy/overlays/prod
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=false, ServerSideApply=true]
+    retry:
+      limit: 5
+      backoff: {duration: 30s, factor: 2, maxDuration: 5m}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: agent-runtime-prod
+  namespace: argocd
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc   # ArgoCD runs in this cluster
+    namespace: agents
+  source:
+    repoURL: __REPO_URL__
+    targetRevision: __TARGET_REVISION__
+    path: services/agent-runtime/deploy/overlays/prod
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=false, ServerSideApply=true]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ui-prod
+  namespace: argocd
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc   # ArgoCD runs in this cluster
+    namespace: agents
+  source:
+    repoURL: __REPO_URL__
+    targetRevision: __TARGET_REVISION__
+    path: apps/ui/deploy/overlays/prod
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=false, ServerSideApply=true]

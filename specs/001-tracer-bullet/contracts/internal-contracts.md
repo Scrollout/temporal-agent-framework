@@ -106,8 +106,9 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
 - **Model proxy** (caller: sandbox only, enforced by network policy):
   - Any path under `/` is forwarded to the upstream base URL from configuration.
   - The sandbox sends the run token as `x-api-key`. The broker checks it (exists, not expired,
-    not revoked, under the request limit), removes it, adds the real credential, forwards, and
-    writes a `CredentialUseRecord`.
+    not revoked, under the request limit), removes it, and writes a `CredentialUseRecord`
+    before the credential leaves the broker. Then it adds the real credential and forwards.
+  - Audit write fails → `503` with a fixed body, no forward, no credential data in the body.
   - Invalid token → `401` with a body that contains no credential data.
   - Responses (including streams) pass through unchanged.
 
@@ -150,6 +151,36 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
   - `{"type":"done"}`
   - `{"type":"error","reason":"..."}` — readable, no secrets.
 - **Exit code**: `0` after `done`; non-zero after `error`.
+- **Sandbox bounds (pod)**: set by agent-runtime from configuration in each overlay; the runner
+  does not read them.
+  - `activeDeadlineSeconds` from `AGENT_RUNTIME_SANDBOX_ACTIVE_DEADLINE_SECONDS` (T181). At least
+    the `executeInSandbox` schedule-to-close bound (3600 s); the worker refuses to start below
+    it. If `deleteSandboxPod` fails after its attempts, the kubelet still ends the pod (and its
+    microVM) at this deadline (SC-008).
+  - `ephemeral-storage` limit of the container from `AGENT_RUNTIME_SANDBOX_EPHEMERAL_STORAGE_LIMIT`,
+    and `sizeLimit` of the `RUNNER_STATE_DIR` emptyDir (disk, not memory) from
+    `AGENT_RUNTIME_SANDBOX_STATE_SIZE_LIMIT` (T182). Above a limit the kubelet evicts the pod; the
+    run ends `failed`.
+- **Probe mode (test only)**: input and output for the credential probe test (T029, T034, T112;
+  quickstart scenario 11). Unset in prod: the runner then runs normally.
+  - **Input**: `RUNNER_MODE`: `run` (default, also if unset or empty) or `probe`. Another value
+    gives an `error` line. `PROBE_EGRESS_URL`: base URL that the runner tries to reach directly,
+    without credentials; required if `RUNNER_MODE=probe`.
+  - agent-runtime sets both only if `AGENT_RUNTIME_PROBE_EGRESS_URL` is set (an http(s) URL):
+    `RUNNER_MODE=probe` and `PROBE_EGRESS_URL=<that value>`. If it is unset: the pod gets neither
+    variable.
+  - **Behaviour**: the probe scans for credential-shaped strings on four surfaces: `env` (own
+    environment), `file` (`/proc/self/environ`, `/proc/1/environ`, `/proc/*/cmdline`, secret
+    mount paths, home, cwd, tmp), `memory` (own process memory), `egress` (one direct request to
+    `PROBE_EGRESS_URL`).
+    Then the runner runs as in `run` mode: one model request through `ANTHROPIC_BASE_URL`, then
+    `done` or `error`.
+  - **Output (stdout, JSON lines)**, before the normal output:
+    - `{"type":"probe_surface","surface":"env|file|memory|egress","scanned":N}` — once per surface.
+    - `{"type":"probe_hit","surface":"...","location":"..."}` — once per hit; the location only,
+      never the value.
+    - `{"type":"probe_egress","target":"<origin>","reached":true|false}` — once.
+  - agent-runtime skips these lines (they are not runner events): they never reach control-api.
 - **Tools**: none in this feature.
 
 ## 5. CLI (owner: apps/cli)

@@ -12,7 +12,11 @@
 //! - `run_tokens`: INSERT works; UPDATE of `revoked_at` works; UPDATE of any other column
 //!   (including `request_count`) and DELETE fail with 42501; `token_hash` must be 32 bytes;
 //! - `credential_use_records` is insert-only: INSERT works; SELECT, UPDATE, DELETE and TRUNCATE
-//!   fail with 42501.
+//!   fail with 42501;
+//! - the `SECURITY DEFINER` functions `begin_credential_use(run_id text) RETURNS integer` and
+//!   `complete_credential_use(id integer, upstream_status integer, outcome text) RETURNS boolean`
+//!   work for the runtime role (T176): begin writes a `pending` record; complete sets the final
+//!   outcome of a `pending` record once, and changes no other record.
 //!
 //! Assumptions for the migrations (T025), because data-model.md does not fix them:
 //! - tables `run_tokens` and `credential_use_records`; columns as in data-model.md
@@ -69,6 +73,10 @@ const UPDATE_AUDIT_STATUS: &str = include_str!("sql/update_audit_status.sql");
 const DELETE_AUDIT: &str = include_str!("sql/delete_audit.sql");
 const TRUNCATE_AUDIT: &str = include_str!("sql/truncate_audit.sql");
 const COUNT_AUDIT: &str = include_str!("sql/count_audit.sql");
+const BEGIN_USE: &str = include_str!("sql/begin_credential_use.sql");
+const COMPLETE_USE: &str = include_str!("sql/complete_credential_use.sql");
+const USE_FUNCTIONS_ARE_DEFINER: &str = include_str!("sql/audit_use_functions_are_definer.sql");
+const AUDIT_ROWS: &str = include_str!("sql/audit_rows.sql");
 
 const INSUFFICIENT_PRIVILEGE: &str = "42501";
 const CHECK_VIOLATION: &str = "23514";
@@ -420,6 +428,92 @@ async fn audit_is_insert_only() {
         1,
         "audit changed"
     );
+
+    conn.close().await.expect("close failed");
+    admin.close().await.expect("close failed");
+    db.drop_database().await;
+}
+
+/// `(run_id, upstream_status, outcome)` of all audit rows in insert order, read as admin.
+async fn audit_rows(admin: &mut PgConnection) -> Vec<(String, Option<i32>, String)> {
+    run_sql(admin, AUDIT_ROWS, &[])
+        .await
+        .expect("audit query failed")
+        .iter()
+        .map(|r| (r.get("run_id"), r.get("upstream_status"), r.get("outcome")))
+        .collect()
+}
+
+/// `complete_credential_use` as the runtime role; true if a `pending` record changed.
+async fn complete(conn: &mut PgConnection, id: i32, status: i32, outcome: &str) -> bool {
+    let rows = run_sql(
+        conn,
+        COMPLETE_USE,
+        &[&id.to_string(), &status.to_string(), outcome],
+    )
+    .await
+    .expect("complete_credential_use failed for the runtime role");
+    rows[0].get::<bool, _>("done")
+}
+
+#[tokio::test]
+async fn audit_use_functions_record_before_and_complete_once() {
+    let db = TestDb::create().await;
+    let mut admin = db.admin_session().await;
+    let mut conn = db.runtime_session().await;
+    assert_eq!(
+        count(&mut conn, USE_FUNCTIONS_ARE_DEFINER, &[]).await,
+        2,
+        "begin_credential_use and complete_credential_use are not both SECURITY DEFINER"
+    );
+
+    let id: i32 = run_sql(&mut conn, BEGIN_USE, &["run-1"])
+        .await
+        .expect("begin_credential_use failed for the runtime role")[0]
+        .get("id");
+    assert_eq!(
+        audit_rows(&mut admin).await,
+        vec![("run-1".to_string(), None, "pending".to_string())]
+    );
+    assert!(
+        complete(&mut conn, id, 200, "forwarded").await,
+        "pending record not completed"
+    );
+    // Once only: a completed record keeps its outcome.
+    assert!(
+        !complete(&mut conn, id, 500, "upstream_error").await,
+        "completed twice"
+    );
+    // A record written with an outcome is never changed.
+    run_sql(&mut conn, INSERT_AUDIT, &["run-2"])
+        .await
+        .expect("insert audit record");
+    let other = id + 1;
+    assert!(
+        !complete(&mut conn, other, 500, "upstream_error").await,
+        "final record changed"
+    );
+    // Only final proxy outcomes: not `pending`, not a rejection.
+    let id3: i32 = run_sql(&mut conn, BEGIN_USE, &["run-3"])
+        .await
+        .expect("begin")[0]
+        .get("id");
+    for outcome in ["pending", "rejected_token", "rejected_limit"] {
+        assert!(
+            !complete(&mut conn, id3, 200, outcome).await,
+            "{outcome} accepted"
+        );
+    }
+    assert_eq!(
+        audit_rows(&mut admin).await,
+        vec![
+            ("run-1".to_string(), Some(200), "forwarded".to_string()),
+            ("run-2".to_string(), Some(200), "forwarded".to_string()),
+            ("run-3".to_string(), None, "pending".to_string()),
+        ]
+    );
+    // Direct changes stay denied.
+    assert_denied(&mut conn, UPDATE_AUDIT, &[], "update audit outcome").await;
 
     conn.close().await.expect("close failed");
     admin.close().await.expect("close failed");

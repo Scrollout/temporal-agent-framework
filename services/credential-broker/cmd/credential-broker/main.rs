@@ -101,7 +101,7 @@ async fn serve() -> Result<(), String> {
     if !config::credential_shape_ok(kind, &cfg.broker.credential) {
         let expected = match kind {
             CredentialKind::ApiKey => "sk-ant-api",
-            CredentialKind::SubscriptionToken => "sk-ant-oat",
+            CredentialKind::SubscriptionToken => config::SUBSCRIPTION_TOKEN_PREFIX,
         };
         tracing::warn!(
             "credential does not start with the usual prefix {expected} for its kind; check the Secret"

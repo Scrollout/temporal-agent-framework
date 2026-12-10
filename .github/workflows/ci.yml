@@ -132,6 +132,8 @@ jobs:
       - run: task no-sql-in-code
       # shellcheck is preinstalled on ubuntu-latest. Scope: project scripts, not vendored .specify/.
       - run: shellcheck --version && task shellcheck
+      # Prod promotion gating (T179): temp Git repository and a fake gh; no network.
+      - run: task promote
 
   config-rollout:
     name: config-rollout

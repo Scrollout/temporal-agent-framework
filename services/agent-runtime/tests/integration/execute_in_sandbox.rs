@@ -393,6 +393,9 @@ fn sandbox_config() -> SandboxConfig {
         cpu_limit: "1".to_owned(),
         memory_request: "128Mi".to_owned(),
         memory_limit: "512Mi".to_owned(),
+        ephemeral_storage_limit: "1Gi".to_owned(),
+        state_size_limit: "256Mi".to_owned(),
+        active_deadline_seconds: 3900,
         anthropic_base_url: "http://broker.test:8080".to_owned(),
         model: "test-model".to_owned(),
         backend: RunnerBackend::MessagesApi,
@@ -811,6 +814,86 @@ async fn sandbox_activities_run_in_a_span_with_the_run_id() {
         capture.run_ids().contains(&RUN_ID.to_owned()),
         "span with run_id: {:?}",
         capture.run_ids()
+    );
+}
+
+/// A credential-shaped value inside a reason: logs must never show it.
+const SECRET_IN_REASON: &str = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
+
+/// Events with this message, from the span capture.
+fn events_with(
+    capture: &span_capture::SpanCapture,
+    message: &str,
+) -> Vec<span_capture::EventFields> {
+    capture
+        .events()
+        .into_iter()
+        .filter(|e| e.get("message").map(String::as_str) == Some(message))
+        .collect()
+}
+
+/// T185 (FR-016, constitution VII): the readable reason of a runner `error` line is in the log,
+/// redacted (no credential-shaped value).
+#[tokio::test]
+async fn a_runner_error_logs_its_reason_redacted() {
+    let capture = span_capture::SpanCapture::default();
+    let _guard = capture.install();
+    let reason = format!("The model is overloaded; key {SECRET_IN_REASON} was refused");
+    let f = Fixture::new(Kube::new(Start::Runs, vec![error_line(&reason)], 0)).await;
+    capture.rearm();
+
+    f.execute(0).await.expect_err("runner error");
+
+    let events = events_with(&capture, "runner reported an error");
+    assert_eq!(events.len(), 1, "{:?}", capture.events());
+    let logged = events[0].get("reason").expect("reason field");
+    assert!(logged.contains("The model is overloaded"), "{logged}");
+    assert!(logged.contains("was refused"), "{logged}");
+    assert!(
+        !logged.contains("sk-ant-"),
+        "credential in the log: {logged}"
+    );
+    assert!(
+        capture.run_ids().contains(&RUN_ID.to_owned()),
+        "in the run span"
+    );
+}
+
+/// T185: `reportState` logs the failure reason of a failed run, redacted.
+#[tokio::test]
+async fn report_state_logs_the_failure_reason_redacted() {
+    let capture = span_capture::SpanCapture::default();
+    let _guard = capture.install();
+    let f = Fixture::new(Kube::new(Start::Runs, vec![], 0)).await;
+    capture.rearm();
+
+    let reason = format!("The run failed in its sandbox: bad key {SECRET_IN_REASON}");
+    f.service
+        .report_state(&report(RunState::Failed, Some(&reason)))
+        .await
+        .expect("204");
+    f.service
+        .report_state(&report(RunState::Completed, None))
+        .await
+        .expect("204");
+
+    let events = events_with(&capture, "run state reported");
+    assert_eq!(events.len(), 2, "{:?}", capture.events());
+    let logged = events[0]
+        .get("failure_reason")
+        .expect("failure_reason field");
+    assert!(
+        logged.contains("The run failed in its sandbox: bad key"),
+        "{logged}"
+    );
+    assert!(
+        !logged.contains("sk-ant-"),
+        "credential in the log: {logged}"
+    );
+    assert!(
+        !events[1].contains_key("failure_reason"),
+        "no reason for a completed run: {:?}",
+        events[1]
     );
 }
 

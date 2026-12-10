@@ -150,6 +150,9 @@ impl WorkflowStarter for NoStarter {
     fn stop_run(&self, run_id: String) -> StopFuture<'_> {
         panic!("the list endpoint must not stop a workflow: {run_id}");
     }
+    fn describe_run(&self, run_id: String) -> control_api::DescribeFuture<'_> {
+        panic!("the list tests describe no workflow: {run_id}");
+    }
 }
 
 struct Env {
