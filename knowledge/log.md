@@ -1,6 +1,7 @@
 # Directory Update Log
 
 ## 2026-12-10
+* **Update**: Recorded the CI run rules (tasks T200, T201) in [7](architecture/07-deployment-view.md): promotion-only pushes skip the build, test, and image jobs; newer branch runs cancel older ones; `main` runs are never cancelled.
 * **Update**: Recorded the separate internal ports (tasks T188, T190) in [7](architecture/07-deployment-view.md): control-api serves `/internal/v1` and credential-broker its token API on TCP 8081, reachable only from agent-runtime; sandbox pods reach only the broker model proxy on 8080.
 * **Update**: Recorded the test credential deviation (task T191, option b): test uses the mock model and a random credential, not an Anthropic API key; the real provider path first runs in prod. Fixed the test credential row in [7](architecture/07-deployment-view.md) and added the debt "Real provider path first runs in prod" to [11](architecture/11-risks-and-technical-debt.md). Source: plan.md Complexity Tracking.
 * **Update**: Recorded the prod path for the tested build (task T179) in [7](architecture/07-deployment-view.md) and [11](architecture/11-risks-and-technical-debt.md): `tools/promote.sh prod` copies the test digests only after a passed `evals-gate-test` job (tested offline by `task promote`); `prod/argocd-services.yaml` holds the service Applications; nothing applied to prod.

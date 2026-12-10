@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# CI change detection (T201): print `code=false` only if every file changed between <base> and <head>
-# is an image pin of an overlay (tools/promote.sh writes these). Else print `code=true`.
+# CI change detection (T201): print `code=false` only if every change between <base> and <head> is an
+# image pin in an overlay (tools/promote.sh writes these): path and changed lines. Else print `code=true`.
 # code=false skips the build, test and image jobs of ci.yml. The cheap checks (config-rollout,
 # network-api-address, contracts) always run.
 # <base-run-conclusion>: conclusion of the ci.yml push run of <base>. If given and not `success`: code=true.
@@ -25,4 +25,13 @@ files="$(git diff --name-only "$base...$head")"
 while IFS= read -r f; do
   [[ "$f" =~ ^(services/[^/]+/deploy/overlays/|apps/ui/deploy/overlays/|deploy/environments/[^/]+/agents/) ]] || code true
 done <<<"$files"
+# Each changed line must be an image pin as tools/promote.sh writes it: `digest: sha256:<hex>`,
+# `newName: <image>`, or `AGENT_RUNTIME_SANDBOX_IMAGE=<image>@sha256:<hex>`. Any other overlay change
+# (e.g. a configuration value) runs the component tests, which check every overlay.
+pin='^[+-][[:space:]]*(digest:[[:space:]]+sha256:[0-9a-f]{64}|newName:[[:space:]]+[^[:space:]]+|-[[:space:]]+AGENT_RUNTIME_SANDBOX_IMAGE=[^[:space:]]+@sha256:[0-9a-f]{64})[[:space:]]*(#.*)?$'
+while IFS= read -r line; do
+  [[ "$line" =~ ^(\+\+\+|---)[[:space:]] ]] && continue
+  [[ "$line" =~ ^[+-] ]] || continue
+  [[ "$line" =~ $pin ]] || code true
+done < <(git diff -U0 --no-color "$base...$head")
 code false

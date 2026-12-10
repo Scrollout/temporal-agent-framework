@@ -4,7 +4,7 @@ title: "7. Deployment View"
 description: "arc42 section 7: the technical infrastructure that executes the system and the mapping of building blocks onto it."
 tags: [arc42, architecture, arc42-section-07]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T22:00:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T23:30:00Z" }
 sources:
   - id: arc42-section-7
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/07_deployment_view.adoc
@@ -135,6 +135,7 @@ flowchart TB
 | prod | Running: `postgres-prod`, `temporal-prod` Synced and Healthy (2026-12-08)[^prod-readme] | Not deployed. The Applications exist in the repository (`argocd-services.yaml`) but are not applied.[^argocd-services-prod] The prod overlays still pin the placeholder registry `registry.invalid` until the first `tools/promote.sh prod`.[^overlays][^prod-readme] |
 
 * CI builds each image once on a push to `main` or `001-tracer-bullet`. It pushes the image to `ghcr.io/scrollout/<name>` and publishes the artifact `image-digests`.[^ci][^test-readme]
+* A push that changes only overlay image pins (a promotion commit) skips the build, test, and image jobs; the overlay checks still run. A newer run on a branch cancels the older one; runs on `main` are never cancelled (tasks T200, T201).[^ci]
 * `tools/promote.sh <environment> <ci-run-id>` writes the CI digests into the overlays of dev or test. The commit is the record.[^promote]
 * `tools/promote.sh prod` takes no CI run. It copies the digests of the test overlays into the prod overlays. It refuses unless the job `evals-gate-test` passed on a commit whose test overlays pin the same digests. It never copies the mock model.[^promote]
 * `task promote` tests this gating offline with a fake `gh`; `task checks` runs it.[^promote-test]

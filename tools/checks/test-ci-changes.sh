@@ -16,6 +16,15 @@ commit() { # commit <file>...: change each file, commit, print the commit hash
   for f in "$@"; do mkdir -p "$tmp/$(dirname "$f")"; echo "$RANDOM" >> "$tmp/$f"; done
   git -C "$tmp" add -A && git -C "$tmp" commit -q -m change && git -C "$tmp" rev-parse HEAD
 }
+pins() { # pins <file>...: change only image pins in each file (as tools/promote.sh does), commit
+  local f h
+  for f in "$@"; do
+    mkdir -p "$tmp/$(dirname "$f")"
+    h="$(printf '%064x' "$RANDOM$RANDOM")"
+    { echo "    digest: sha256:$h"; echo "      - AGENT_RUNTIME_SANDBOX_IMAGE=ghcr.io/o/agent-runner@sha256:$h"; } >> "$tmp/$f"
+  done
+  git -C "$tmp" add -A && git -C "$tmp" commit -q -m pins && git -C "$tmp" rev-parse HEAD
+}
 
 fail=0
 expect() { # expect <true|false> <name> <args>...
@@ -25,7 +34,7 @@ expect() { # expect <true|false> <name> <args>...
 }
 
 c0="$(commit services/control-api/src/main.rs)"
-c_pins="$(commit services/control-api/deploy/overlays/test/kustomization.yaml \
+c_pins="$(pins services/control-api/deploy/overlays/test/kustomization.yaml \
   services/agent-runtime/deploy/overlays/dev/kustomization.yaml \
   apps/ui/deploy/overlays/test/kustomization.yaml \
   deploy/environments/test/agents/kustomization.yaml)"
@@ -34,7 +43,8 @@ c_mixed="$(commit services/control-api/deploy/overlays/test/kustomization.yaml a
 c_base="$(commit services/control-api/deploy/base/deployment.yaml)"
 c_env="$(commit deploy/environments/test/network/access.yaml)"
 c_wf="$(commit .github/workflows/ci.yml)"
-c_pins2="$(commit services/credential-broker/deploy/overlays/prod/kustomization.yaml)"
+c_pins2="$(pins services/credential-broker/deploy/overlays/prod/kustomization.yaml)"
+c_cfg="$(commit services/control-api/deploy/overlays/test/kustomization.yaml)"
 c_empty="$(git -C "$tmp" commit -q --allow-empty -m empty && git -C "$tmp" rev-parse HEAD)"
 
 expect false "promotion commit (overlay pins only), base run success" "$c0" "$c_pins" success
@@ -49,7 +59,8 @@ expect true  "base manifests change" "$c_mixed" "$c_base" success
 expect true  "network overlay of an environment (not agents/)" "$c_base" "$c_env" success
 expect true  "workflow change" "$c_env" "$c_wf" success
 expect false "prod pins only" "$c_wf" "$c_pins2" success
-expect true  "empty diff" "$c_pins2" "$c_empty" success
+expect true  "overlay configuration value, not a pin" "$c_pins2" "$c_cfg" success
+expect true  "empty diff" "$c_cfg" "$c_empty" success
 expect true  "new branch (zero base)" 0000000000000000000000000000000000000000 "$c_pins" success
 expect true  "empty base" "" "$c_pins" success
 expect true  "unknown base (force push)" 1234567890abcdef1234567890abcdef12345678 "$c_pins" success

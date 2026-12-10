@@ -38,7 +38,7 @@ Run `task --list` from the repo root. It lists every task with a description, e.
   `task evals:check` alone only checks the committed results (`task evals:ci`).
 - CI runs: a new push or pull request run cancels the older run of the same ref. Runs on `main` are never cancelled.
   If a push changes only overlay image pins (a promotion commit): CI skips the build, test, and image jobs.
-  The cheap checks still run. Rules: `tools/checks/ci-changes.sh`.
+  Any other overlay change runs the component tests, which check every overlay. The cheap checks always run. Rules: `tools/checks/ci-changes.sh`.
   If the run of the base commit did not pass, e.g. it was cancelled: CI builds and publishes `image-digests` again.
 - Deploy to test: CI publishes the artifact `image-digests`. Run `tools/promote.sh test <ci-run-id>`, then commit and push.
   ArgoCD syncs the Applications in `deploy/environments/test/argocd-services.yaml`. Steps and records: `deploy/environments/test/README.md`.
