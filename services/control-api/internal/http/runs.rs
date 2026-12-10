@@ -151,6 +151,9 @@ async fn start_run(state: &AppState, id: String, prompt: String) -> Response {
             Err(e) => internal_error(&run.id, "marking the run failed did not succeed", &e),
         };
     }
+    // Lifecycle logs at info level: each run has control-api log records in every environment
+    // (FR-016), not only the debug SQL records of dev.
+    tracing::info!(run_id = %run.id, "run started");
     created(run)
 }
 

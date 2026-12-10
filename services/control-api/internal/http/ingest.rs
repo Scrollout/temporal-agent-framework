@@ -144,9 +144,11 @@ pub(crate) async fn state(
         .set_final_state(owner_id, &id, &final_state)
         .await
     {
-        Ok(FinalOutcome::Changed(run) | FinalOutcome::Unchanged(run)) => {
+        Ok(FinalOutcome::Changed(run)) => {
+            tracing::info!(run_id = %run.id, state = %run.state, "run ended");
             Json(StoredStateBody::from(run)).into_response()
         }
+        Ok(FinalOutcome::Unchanged(run)) => Json(StoredStateBody::from(run)).into_response(),
         Ok(FinalOutcome::NotFound) => problem(StatusCode::NOT_FOUND, NOT_FOUND_DETAIL),
         Err(e) => internal_error(&id, "storing the final state failed", &e),
     }

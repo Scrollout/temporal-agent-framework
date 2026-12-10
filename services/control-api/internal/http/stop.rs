@@ -56,7 +56,11 @@ pub(crate) async fn stop(State(state): State<Arc<AppState>>, Path(id): Path<Stri
         .set_final_state(owner_id, &run.id, &FinalState::Stopped)
         .await
     {
-        Ok(FinalOutcome::Changed(run) | FinalOutcome::Unchanged(run)) => ok(run),
+        Ok(FinalOutcome::Changed(run)) => {
+            tracing::info!(run_id = %run.id, "run stopped");
+            ok(run)
+        }
+        Ok(FinalOutcome::Unchanged(run)) => ok(run),
         Ok(FinalOutcome::NotFound) => problem(StatusCode::NOT_FOUND, NOT_FOUND_DETAIL),
         Err(e) => stop_failed(&run.id, "storing the stopped state failed", &e),
     }
