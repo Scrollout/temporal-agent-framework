@@ -37,7 +37,8 @@ Run `task --list` from the repo root. It lists every task with a description, e.
   `prod` is refused. Rubric: `tools/evals/RUBRIC.md`. Steps: `tools/evals/README.md`.
 - Budget gate: `task evals:gate` in `.github/workflows/evals-test.yml` measures test after each promotion.
   `task evals:check` alone only checks the committed results (`task evals:ci`).
-- CI runs: a new push or pull request run cancels the older run of the same ref. Runs on `main` are never cancelled.
+- CI runs: a new push or pull request run cancels the older run of the same ref, on `main` too.
+  A cancelled run publishes no `image-digests`: promote the newest passed run.
   If a push changes only overlay image pins (a promotion commit): CI skips the build, test, and image jobs.
   Any other overlay change runs the component tests, which check every overlay. The cheap checks always run. Rules: `tools/checks/ci-changes.sh`.
   If the run of the base commit did not pass, e.g. it was cancelled: CI builds and publishes `image-digests` again.

@@ -12,11 +12,11 @@ on:
 permissions:
   contents: read
 
-# Superseded runs (T200): a new run on a branch or pull request cancels the older run of the same ref.
-# main is never cancelled: each main run gets its own group, so each main commit keeps its image-digests.
-# On other branches a cancelled run leaves no digests; the `changes` job then builds in the next run.
+# Superseded runs (T200): a new run cancels the older run of the same ref, on main too.
+# A cancelled run leaves no image-digests; the `changes` job then builds in the next run
+# (tools/checks/ci-changes.sh: base run not `success` → code=true). Promote the newest passed run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
