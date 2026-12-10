@@ -37,4 +37,4 @@ configMapGenerator:
 images:
   - name: control-api
     newName: ghcr.io/scrollout/control-api
-    digest: sha256:2b8c3fc00e68065815b6ca1608538fbed4e8362e2bfef6cd23c9f46b3bdebbe0
+    digest: sha256:d12687f7e5b640f7b9745bd6fd4f965962ce5d5cd7dadcd113b203cb8a6efda5
