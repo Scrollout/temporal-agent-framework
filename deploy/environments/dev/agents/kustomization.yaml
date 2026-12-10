@@ -13,4 +13,4 @@ resources:
 images:
   - name: registry.invalid/mock-model
     newName: ghcr.io/scrollout/mock-model
-    digest: sha256:ab5e669ddee4baf1e9e1ba0f4e3468850778ca287c3b0cd90040cb5666b2602f
+    digest: sha256:9c53d01676643ca0d0bb61bf2051fca45bf07082681643e0072efa4ab1f5e829
