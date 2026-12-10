@@ -11,5 +11,5 @@ resources:
 # Image pin: tools/promote.sh writes the CI digest (same digest in every environment, SC-007).
 images:
   - name: mock-model
-    newName: registry.invalid/mock-model   # PLACEHOLDER: ${IMAGE_REGISTRY}/mock-model
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000   # PLACEHOLDER
+    newName: ghcr.io/scrollout/mock-model
+    digest: sha256:c81905789e9ca0759f2ed04bf4d243fafceec99114a7c648a75865295e28bc2a

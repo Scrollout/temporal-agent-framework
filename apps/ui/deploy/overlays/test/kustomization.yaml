@@ -14,5 +14,5 @@ generatorOptions:
 # Image pin: CI or promotion replaces newName and digest (same digest in every environment, SC-007).
 images:
   - name: ui
-    newName: registry.invalid/ui # PLACEHOLDER: ${IMAGE_REGISTRY}/ui
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000 # PLACEHOLDER
+    newName: ghcr.io/scrollout/ui
+    digest: sha256:595c2509818eebeb2c526651ea85dabc2d009ba599e3c70237da0602eb9e7ddf

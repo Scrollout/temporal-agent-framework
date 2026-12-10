@@ -18,5 +18,5 @@ configMapGenerator:
 # Image pin: CI or promotion replaces newName and digest (same digest as the migrate Job, same digest in every environment, SC-007).
 images:
   - name: credential-broker
-    newName: registry.invalid/credential-broker   # PLACEHOLDER: ${IMAGE_REGISTRY}/credential-broker
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000   # PLACEHOLDER
+    newName: ghcr.io/scrollout/credential-broker
+    digest: sha256:ab3acd652e91a1ff6a1de8571ca4b16c1fd9f4290585ae25045977b99308282b
