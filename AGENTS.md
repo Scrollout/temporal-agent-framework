@@ -63,6 +63,7 @@ Run `task --list` from the repo root. It lists every task with a description, e.
 - `tools/evals/`: budget measurements (idle CPU and memory, memory per run, time to first output, stop latency).
 - `specs/`: feature specs, plans, contracts, tasks (Spec Kit).
 - `knowledge/`: OKF bundle: arc42 architecture and decisions.
+- `docs/knowledge-graph.md`: generated Mermaid graph of `knowledge/` that GitHub renders. Regenerate: `task knowledge-graph`.
 - No root Cargo workspace: each Rust component is its own Cargo project.
 
 ## Conventions

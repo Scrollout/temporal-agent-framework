@@ -64,8 +64,15 @@ tasks:
     cmd: shellcheck tools/*.sh tools/checks/*.sh tools/e2e/*.sh deploy/environments/*/*.sh services/*/deploy/*.sh
 
   knowledge:
-    desc: Validate the OKF knowledge bundle in knowledge/ (warnings fail). Needs PyYAML (tools/knowledge-requirements.txt)
-    cmd: python3 .claude/skills/okf-generate/scripts/validate.py --strict knowledge
+    desc: Validate the OKF knowledge bundle in knowledge/ (warnings fail) and check that docs/knowledge-graph.md is current. Needs PyYAML (tools/knowledge-requirements.txt)
+    cmds:
+      - python3 .claude/skills/okf-generate/scripts/validate.py --strict knowledge
+      - python3 tools/test_knowledge_graph.py
+      - python3 tools/knowledge-graph.py --check knowledge
+
+  knowledge-graph:
+    desc: Write docs/knowledge-graph.md, a Mermaid graph of the knowledge bundle that GitHub renders
+    cmd: python3 tools/knowledge-graph.py knowledge
 
   checks:
     desc: All repository-level checks
