@@ -177,6 +177,10 @@ Dev and test only. Prod never gets the mock model (it records credentials).
    `cross_client.spec.ts` (scenarios 6 and 7) also needs the CLI: build `apps/cli` (`cargo build`), then add
    `E2E_CLI="<repo>/apps/cli/target/debug/cli --api-url http://127.0.0.1:8080"`.
    `reconnect.spec.ts` (scenario 9) reloads the run view during a run. The text so far and the live text continue.
+   `worker_restart.spec.ts` (scenario 8 in the UI) restarts the worker while the run view is open.
+   The view must show `completed` and the whole text once. It needs the restart command, e.g.
+   `E2E_RESTART_CMD="kubectl --context <ctx> -n agents delete pod -l app.kubernetes.io/name=agent-runtime"`.
+   If `E2E_RESTART_CMD` is not set: the test is skipped with a message.
    Reference result (2026-12-10, commit `9b89654`): 6 tests in 4 spec files, 6 passed, 0 failed (1.5 min), exit 0.
    `cross_client.spec.ts` 3 passed (scenario 6 CLI → UI 10.1 s, scenario 6 UI → CLI 9.5 s, scenario 7 8.5 s).
    `reconnect.spec.ts` 1 passed (scenario 9, 36.8 s), `start_stream.spec.ts` 1, `stop.spec.ts` 1.

@@ -20,6 +20,8 @@
 # the activity keeps the pod on cancel and the workflow deletes it (T153).
 # curl checks the stored output and state.
 # Scenario 9 (reload the UI) is apps/ui/tests/e2e/reconnect.spec.ts.
+# Scenario 8 in the UI (the run view stays open through a restart) is
+# apps/ui/tests/e2e/worker_restart.spec.ts; it needs E2E_RESTART_CMD (deploy/environments/dev/README.md).
 #
 # Prerequisites:
 #   - Stack deployed with the dev (or test) overlays; credential-broker upstream = mock-model.
@@ -53,7 +55,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --context) ctx="${2:?--context needs a value}"; shift 2 ;;
     --namespace) ns="${2:?--namespace needs a value}"; shift 2 ;;
-    -h|--help) sed -n '2,45p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,47p' "$0"; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
