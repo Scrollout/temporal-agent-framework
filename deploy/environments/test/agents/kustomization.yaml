@@ -1,0 +1,15 @@
+# test only: shared objects of namespaces agents and agents-sandbox, and the test-only mock model.
+# ArgoCD Application `agents-test` (../argocd-services.yaml). Never copy the mock model to prod.
+# Pull access: Secret `ghcr-pull` (created by hand, see ../README.md) on the default ServiceAccounts.
+# Pods without their own ServiceAccount (control-api, credential-broker, ui, mock-model, sandbox pods)
+# use these. agent-runtime has its own ServiceAccount: its test overlay adds the same Secret.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - serviceaccounts.yaml
+  - ../../../../tools/e2e/mock-model/deploy
+# Image pin: tools/promote.sh writes the CI digest (same digest in every environment, SC-007).
+images:
+  - name: mock-model
+    newName: registry.invalid/mock-model   # PLACEHOLDER: ${IMAGE_REGISTRY}/mock-model
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000   # PLACEHOLDER

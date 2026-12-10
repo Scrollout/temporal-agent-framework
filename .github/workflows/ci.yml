@@ -6,7 +6,8 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    # 001-tracer-bullet: images for the test deploy before the merge (T084). Remove after the merge.
+    branches: [main, 001-tracer-bullet]
   pull_request:
 
 permissions:
@@ -203,7 +204,40 @@ jobs:
           push: true
           secrets: |
             gh_token=${{ github.token }}
-          tags: ${{ vars.IMAGE_REGISTRY }}/${{ vars.IMAGE_NAMESPACE }}/${{ matrix.name }}
+          # The commit tag is for people; deploys pin the digest (tools/promote.sh).
+          tags: |
+            ${{ vars.IMAGE_REGISTRY }}/${{ vars.IMAGE_NAMESPACE }}/${{ matrix.name }}:${{ github.sha }}
       - name: Image reference by digest
         if: steps.check.outputs.present == 'true'
-        run: echo "${{ vars.IMAGE_REGISTRY }}/${{ vars.IMAGE_NAMESPACE }}/${{ matrix.name }}@${{ steps.build.outputs.digest }}"
+        run: |
+          ref="${{ vars.IMAGE_REGISTRY }}/${{ vars.IMAGE_NAMESPACE }}/${{ matrix.name }}@${{ steps.build.outputs.digest }}"
+          echo "$ref"
+          mkdir -p digest && printf '%s\n' "$ref" > "digest/${{ matrix.name }}"
+      - if: steps.check.outputs.present == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.name }}
+          path: digest/${{ matrix.name }}
+          retention-days: 90
+
+  image-digests:
+    # One artifact `image-digests` (JSON: image name -> repo@sha256:...) for promotion: tools/promote.sh.
+    name: image-digests
+    needs: [image]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: digest
+      - run: |
+          jq -Rn '[inputs | capture("^(?<ref>.*/(?<name>[^/@]+)@sha256:[0-9a-f]{64})$")] | map({(.name): .ref}) | add' \
+            digest/* > image-digests.json
+          cat image-digests.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-digests
+          path: image-digests.json
+          retention-days: 90

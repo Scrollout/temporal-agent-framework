@@ -41,3 +41,11 @@ images:
   - name: agent-runtime
     newName: registry.invalid/agent-runtime   # PLACEHOLDER: ${IMAGE_REGISTRY}/agent-runtime
     digest: sha256:0000000000000000000000000000000000000000000000000000000000000000   # PLACEHOLDER
+# Registry pull Secret `ghcr-pull` (created by hand, deploy/environments/test/README.md). The other
+# pods use the default ServiceAccounts, which get it from deploy/environments/test/agents.
+patches:
+  - target: {kind: ServiceAccount, name: agent-runtime}
+    patch: |-
+      - op: add
+        path: /imagePullSecrets
+        value: [{name: ghcr-pull}]
