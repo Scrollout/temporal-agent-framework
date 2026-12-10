@@ -1,5 +1,5 @@
 # dev only: shared objects of namespaces agents and agents-sandbox, and the test-only mock model.
-# Apply by hand (../README.md, "Services"). Never copy the mock model to prod.
+# ArgoCD Application `agents-dev` (../argocd-services.yaml). Never copy the mock model to prod.
 # Pull access: Secret `ghcr-pull` (created by hand, see ../README.md) on the default ServiceAccounts.
 # Pods without their own ServiceAccount (control-api, credential-broker, ui, mock-model, sandbox pods)
 # use these. agent-runtime has its own ServiceAccount: its dev overlay adds the same Secret.

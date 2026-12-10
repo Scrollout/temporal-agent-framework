@@ -48,7 +48,7 @@ tasks:
       - tools/checks/config-rollout.py
 
   network-api-address:
-    desc: Render the test and prod network overlays offline; the API server address patch must apply (T189)
+    desc: Render the dev, test and prod network overlays offline; the API server address patch must apply (T189)
     cmd: tools/checks/network-api-address.py
 
   promote:

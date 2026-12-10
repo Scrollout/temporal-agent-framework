@@ -2,7 +2,7 @@
 """Fail if an environment network overlay does not set the API server address (T189).
 
 Usage: tools/checks/network-api-address.py [network-dir ...]
-  No args: deploy/environments/test/network and deploy/environments/prod/network.
+  No args: the dev, test and prod network overlays (deploy/environments/<env>/network).
 
 Each directory is rendered offline with `kubectl kustomize`. No cluster is used.
 The overlays patch the egress rule of NetworkPolicy agents/agent-runtime by list index.
@@ -19,7 +19,8 @@ import yaml
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 PLACEHOLDER = "192.0.2.10/32"
-DEFAULT_DIRS = ["deploy/environments/test/network", "deploy/environments/prod/network"]
+DEFAULT_DIRS = ["deploy/environments/dev/network", "deploy/environments/test/network",
+                "deploy/environments/prod/network"]
 
 
 def api_cidrs(docs):
