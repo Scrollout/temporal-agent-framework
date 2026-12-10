@@ -64,9 +64,9 @@ sources:
     title: "tools/checks/test-promote.sh and Taskfile.yml task promote: offline test of the prod gating"
     last_modified: "2026-12-10T16:40:22+02:00"
   - id: ci
-    resource: https://github.com/Scrollout/temporal-agent-framework/blob/a7340e401b4252633cbdfb4271efb538e2e7d63b/.github/workflows/ci.yml
+    resource: https://github.com/Scrollout/temporal-agent-framework/blob/f604e74f1ac0395db15ee6ce8278b5c9d64f1b94/.github/workflows/ci.yml
     title: "ci.yml: concurrency, pin-only skip, config-rollout job, image-digests artifact"
-    last_modified: "2026-12-10T18:19:54+02:00"
+    last_modified: "2026-12-11T01:52:03+02:00"
   - id: config-rollout
     resource: https://github.com/Scrollout/temporal-agent-framework/tree/03e72554c4b936fbdcff1efc58c2818416b1267d
     title: "tools/checks/config-rollout.py and Taskfile.yml task config-rollout: each pod uses a hashed ConfigMap"
@@ -230,7 +230,7 @@ Traefik with allowlist `lan-only` replaces the NodePorts.[^overlays][^access-rul
 | prod | Undeployed on 2026-12-10: Applications, namespaces, and PVC data deleted on k3s-apps[^prod-readme] | Never deployed. The Applications exist in the repository (`argocd-services.yaml`).[^argocd-services-prod] |
 
 * CI builds each image once on a push to `main`. It pushes the image to `ghcr.io/scrollout/<name>` and publishes the artifact `image-digests`.[^ci]
-* A push that changes only overlay image pins (a promotion commit) skips the build, test, and image jobs; the overlay checks still run. A newer run on a branch cancels the older one; runs on `main` are never cancelled (tasks T200, T201).[^ci]
+* A push that changes only overlay image pins (a promotion commit) skips the build, test, and image jobs; the overlay checks still run. A newer run cancels the older run of the same ref, on `main` too; the next run then builds the images again (tasks T200, T201).[^ci]
 * `tools/promote.sh <environment> <ci-run-id>` writes the CI digests into the overlays of dev or test. The commit is the record.[^promote]
 * `tools/promote.sh prod` takes no CI run. It copies the digests of the test overlays into the prod overlays. It refuses unless the job `evals-gate-test` passed on a commit whose test overlays pin the same digests. It never copies the mock model.[^promote]
 * `task promote` tests this gating offline with a fake `gh`; `task checks` runs it.[^promote-test]
