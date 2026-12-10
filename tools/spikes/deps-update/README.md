@@ -47,5 +47,5 @@ With `RENOVATE_PLATFORM=local`, Renovate ignores `renovate.json` in the reposito
 
 ## Not tested
 
-* Pull request creation: it needs the `RENOVATE_TOKEN` secret (see `.github/workflows/renovate.yml`).
+* Pull request creation: it needs the GitHub App (variable `RENOVATE_APP_CLIENT_ID`, secret `RENOVATE_APP_PRIVATE_KEY`; setup in `.github/workflows/renovate.yml`).
 * Auto-merge: off by default; not configured.
