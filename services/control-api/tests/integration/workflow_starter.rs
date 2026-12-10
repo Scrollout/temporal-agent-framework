@@ -22,8 +22,8 @@ use control_api::reconcile::{self, ReconcileReport};
 use control_api::store::{FinalState, RunState, RunStore, StartOutcome};
 use control_api::temporal::{TemporalStarter, TemporalTimeouts};
 use control_api::{
-    DescribeFuture, RunWorkflowInput, StartFuture, Started, StopFuture, Stopped, WorkflowStarter,
-    WorkflowStatus,
+    DescribeFuture, RunWorkflowInput, StartError, StartFuture, Started, StopFuture, Stopped,
+    WorkflowStarter, WorkflowStatus,
 };
 use sqlx::migrate::Migrator;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -514,5 +514,174 @@ async fn reconciler_stores_the_result_state_of_a_closed_workflow() {
     let run = stored(&db, &completed).await;
     assert_eq!(run.state, RunState::Completed);
     assert_eq!(run.failure_reason, None);
+    db.finish().await;
+}
+
+// --- T203: a start whose outcome is unknown, and a definite rejection --------------------------
+
+/// T203 (SC-001, Constitution II): a start that times out has an unknown outcome, not a
+/// rejection: the workflow may exist. The run stays `running`; the reconciler starts the
+/// workflow (`Started::New`) or finds it (`Started::Existing`), and never starts it twice.
+#[tokio::test]
+async fn a_start_timeout_is_unknown_and_the_reconciler_resolves_it() {
+    let env = start_temporal().await;
+    let client = env.client().clone();
+    let starter = TemporalStarter::new(client.clone(), PREFIX, TIMEOUTS);
+    let no_time = TemporalStarter::new(
+        client.clone(),
+        PREFIX,
+        TemporalTimeouts {
+            start: Duration::ZERO,
+            ..TIMEOUTS
+        },
+    );
+    let db = TestDb::new().await;
+
+    // The start call gets no time: its outcome is unknown.
+    let timed_out = db.start("timed out prompt").await;
+    let result = no_time
+        .start_run(RunWorkflowInput {
+            run_id: timed_out.clone(),
+            owner_id: OWNER.to_owned(),
+            prompt: "timed out prompt".to_owned(),
+        })
+        .await;
+    assert!(
+        matches!(result, Err(StartError::Unknown(_))),
+        "a timeout is an unknown outcome: {result:?}"
+    );
+
+    // The start reached Temporal, but its answer was lost (the same unknown outcome).
+    let lost = db.start("lost prompt").await;
+    starter
+        .start_run(RunWorkflowInput {
+            run_id: lost.clone(),
+            owner_id: OWNER.to_owned(),
+            prompt: "lost prompt".to_owned(),
+        })
+        .await
+        .expect("start");
+
+    let report = reconcile::reconcile_once(&db.store, &starter, OWNER, Duration::ZERO)
+        .await
+        .expect("reconcile");
+    assert_eq!(report.failed, 0, "{report:?}");
+    assert_eq!(report.ended, 0, "{report:?}");
+    assert_eq!(
+        report.recovered + report.already_started,
+        2,
+        "each run gets its one workflow: {report:?}"
+    );
+    for (id, prompt) in [(&timed_out, "timed out prompt"), (&lost, "lost prompt")] {
+        assert!(workflow_exists(&client, id).await);
+        assert_eq!(
+            started_input(&client, &format!("run-{id}")).await,
+            serde_json::json!({"runId": id, "ownerId": OWNER, "prompt": prompt})
+        );
+        assert_eq!(stored(&db, id).await.state, RunState::Running);
+    }
+    let again = reconcile::reconcile_once(&db.store, &starter, OWNER, Duration::ZERO)
+        .await
+        .expect("reconcile");
+    assert_eq!(
+        again,
+        ReconcileReport {
+            recovered: 0,
+            already_started: 2,
+            ended: 0,
+            failed: 0
+        },
+        "a second pass starts nothing"
+    );
+
+    db.finish().await;
+    env.shutdown().await.expect("stop the Temporal dev server");
+}
+
+/// T203: Temporal answers and refuses the start (here: a workflow ID over the server's length
+/// limit gives `InvalidArgument`). No workflow exists: the start is a definite rejection.
+#[tokio::test]
+async fn a_refused_start_is_a_definite_rejection() {
+    let env = start_temporal().await;
+    let client = env.client().clone();
+    let starter = TemporalStarter::new(client.clone(), PREFIX, TIMEOUTS);
+    let too_long = "x".repeat(2000);
+    let result = starter
+        .start_run(RunWorkflowInput {
+            run_id: too_long.clone(),
+            owner_id: OWNER.to_owned(),
+            prompt: "secret prompt".to_owned(),
+        })
+        .await;
+    match result {
+        Err(StartError::Rejected(e)) => assert!(!e.contains("secret prompt"), "{e}"),
+        other => panic!("a refused start is a definite rejection: {other:?}"),
+    }
+    env.shutdown().await.expect("stop the Temporal dev server");
+}
+
+/// Refuses every start.
+struct RejectingStarter;
+
+impl WorkflowStarter for RejectingStarter {
+    fn start_run(&self, _input: RunWorkflowInput) -> StartFuture<'_> {
+        Box::pin(async { Err(StartError::Rejected("InvalidArgument".to_owned())) })
+    }
+    fn stop_run(&self, run_id: String) -> StopFuture<'_> {
+        panic!("the reconciler sends no stop: {run_id}");
+    }
+    fn describe_run(&self, run_id: String) -> DescribeFuture<'_> {
+        panic!("a rejected start is not described: {run_id}");
+    }
+}
+
+/// Gives no definite answer to any start.
+struct UnknownStarter;
+
+impl WorkflowStarter for UnknownStarter {
+    fn start_run(&self, _input: RunWorkflowInput) -> StartFuture<'_> {
+        Box::pin(async { Err(StartError::Unknown("timed out".to_owned())) })
+    }
+    fn stop_run(&self, run_id: String) -> StopFuture<'_> {
+        panic!("the reconciler sends no stop: {run_id}");
+    }
+    fn describe_run(&self, run_id: String) -> DescribeFuture<'_> {
+        panic!("an unknown start is not described: {run_id}");
+    }
+}
+
+/// T203: in a reconcile pass, a definite rejection ends the run `failed` with a readable reason
+/// (it frees its slot); an unknown outcome leaves the run `running` for the next pass.
+#[tokio::test]
+async fn reconciler_ends_a_rejected_run_and_keeps_an_unknown_one() {
+    let db = TestDb::new().await;
+    let rejected = db.start("rejected prompt").await;
+    let report = reconcile::reconcile_once(&db.store, &RejectingStarter, OWNER, Duration::ZERO)
+        .await
+        .expect("reconcile");
+    assert_eq!(
+        report,
+        ReconcileReport {
+            recovered: 0,
+            already_started: 0,
+            ended: 1,
+            failed: 0
+        }
+    );
+    let run = stored(&db, &rejected).await;
+    assert_eq!(run.state, RunState::Failed);
+    let reason = run.failure_reason.expect("a readable reason");
+    assert!(reason.contains("Start a new run"), "{reason}");
+    assert!(
+        !reason.contains("InvalidArgument"),
+        "no internal detail: {reason}"
+    );
+
+    let unknown = db.start("unknown prompt").await;
+    let report = reconcile::reconcile_once(&db.store, &UnknownStarter, OWNER, Duration::ZERO)
+        .await
+        .expect("reconcile");
+    assert_eq!(report.failed, 1, "{report:?}");
+    assert_eq!(stored(&db, &unknown).await.state, RunState::Running);
     db.finish().await;
 }

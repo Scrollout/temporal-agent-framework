@@ -80,11 +80,43 @@ function backoffMs(attempt: number, retryAfter: string | null | undefined): numb
   return Math.min(1000 * 2 ** (attempt - 1), MAX_BACKOFF_MS);
 }
 
+/** Reason for an upstream 401 or 403: the delegated credential was rejected. */
+export const CREDENTIAL_REJECTED_REASON =
+  "model credential rejected (HTTP 401): renew the credential and start a new run";
+
+/**
+ * Message of the broker's run-token rejection (contract section 3): `403`, type
+ * `permission_error`. The run token reached its request limit, expired or was revoked; the
+ * credential is fine. Must match the broker (`services/credential-broker/internal/proxy/mod.rs`).
+ */
+export const RUN_TOKEN_REJECTED_MESSAGE =
+  "Run token rejected: the run reached its request limit, or its token expired or was revoked";
+
+/** Reason for a broker run-token rejection. */
+export const RUN_TOKEN_REJECTED_REASON =
+  "The run reached its model request limit or its access expired. Start a new run.";
+
+/** True if a 403 body is the broker's run-token rejection, not an upstream permission error. */
+function isRunTokenRejection(e: APIError): boolean {
+  const body: unknown = e.error;
+  if (typeof body !== "object" || body === null || !("error" in body)) return false;
+  const inner: unknown = body.error;
+  return (
+    typeof inner === "object" &&
+    inner !== null &&
+    "message" in inner &&
+    inner.message === RUN_TOKEN_REJECTED_MESSAGE
+  );
+}
+
 /** Maps a failure to a readable reason. Never includes the request, headers or the key. */
 export function describeError(e: unknown): string {
   if (e instanceof APIError && typeof e.status === "number") {
+    if (e.status === 403 && isRunTokenRejection(e)) {
+      return RUN_TOKEN_REJECTED_REASON;
+    }
     if (e.status === 401 || e.status === 403) {
-      return "model credential rejected (HTTP 401): renew the credential and start a new run";
+      return CREDENTIAL_REJECTED_REASON;
     }
     if (e.status === 429 || e.status === 529) {
       return `model rate limit or overload (HTTP ${e.status}) persisted after retries: try again later`;

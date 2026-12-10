@@ -4,7 +4,7 @@ title: "10. Quality Requirements"
 description: "arc42 section 10: all relevant quality requirements, refining the top quality goals with concrete scenarios."
 tags: [arc42, architecture, arc42-section-10]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T13:05:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T00:30:00Z" }
 sources:
   - id: arc42-section-10
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/10_quality_requirements.adoc
@@ -109,7 +109,7 @@ Status "verified in dev" or "verified in test" means a recorded test result on t
 | QS-6 | No run is running. | Services hold no per-run compute. | Idle memory and CPU within the budgets above.[^evals] | Measured in dev: 18.3 / 12.1 / 10.0 MiB; 0.5 / 0.6 / 0.2 m.[^evals] Measured in test: 14.8 / 9.3 / 4.4 MiB; 0.4 / 0.7 / 0.2 m.[^test-results] |
 | QS-7 | Three runs are running. | Each run uses one microVM. | Memory per run ≤ 880 MiB.[^evals] | Measured in dev: microVM RSS 700.5 MiB.[^evals] Measured in test: node delta 303.8 MiB per run (test budget 384 MiB; no microVM RSS).[^test-results][^evals] |
 | QS-8 | The UI reloads the run view during a run. | It shows the text so far; the live text continues. | No gap, no duplicate (`Last-Event-ID`).[^dev-readme] | Verified in dev: `reconnect.spec.ts` passed.[^dev-readme] Verified in test: the Playwright suite passed, 7 of 7.[^test-readme] |
-| QS-9 | One build is promoted from dev to test (change scenario). | It runs without change; only configuration differs. | The end-to-end scenarios pass in test without rebuild (SC-007).[^spec] | Verified in dev and test (2026-12-10): both run the images of CI run `48531431979`; `us1`–`us4`, `telemetry_check.sh`, and the Playwright suite passed in each.[^test-readme][^dev-readme] |
+| QS-9 | One build is promoted from dev to test (change scenario). | It runs without change; only configuration differs. | The end-to-end scenarios pass in test without rebuild (SC-007).[^spec] | Verified in dev and test (2026-12-10): both run the images of CI run `48578016966` (commit `1b3c9d5`, task T189); `us1`–`us4`, `telemetry_check.sh`, and the Playwright suite passed in each.[^test-readme][^dev-readme] |
 | QS-10 | A slice moves to its own repository (change scenario). | It builds without code changes. | No code change; each Rust component is its own Cargo project and uses `libs/telemetry` by version tag.[^plan] | Not tested. |
 | QS-11 | A user pauses an agent at depth 3 of the agent tree. | The agent pauses; the pause survives a worker restart. | Within the control-latency budget.[^constitution-v3-0-1] | Not built: the tracer bullet has no pause and no agent tree. |
 

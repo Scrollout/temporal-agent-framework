@@ -23,6 +23,11 @@ import {
 let stack: Stack;
 const dir = tempDir();
 const PROMPT = "Say something about unicorns, please.";
+/** Fixed body of a broker run-token rejection (internal-contracts.md section 3). */
+const BROKER_REJECTED_BODY =
+  '{"type":"error","error":{"type":"permission_error","message":"Run token rejected: the run reached its request limit, or its token expired or was revoked"}}';
+const UPSTREAM_FORBIDDEN_BODY =
+  '{"type":"error","error":{"type":"permission_error","message":"Your API key does not have permission to use the specified resource."}}';
 
 beforeAll(async () => {
   stack = await startStack();
@@ -34,6 +39,7 @@ beforeEach(async () => {
   stack.captured.length = 0;
   stack.stallAfterDeltas = undefined;
   stack.stopReason = undefined;
+  stack.answer = undefined;
   await stack.control("DELETE", "/_mock/behavior");
 });
 
@@ -336,6 +342,29 @@ describe.each(BACKENDS)("backend %s", (backend) => {
       expect(String(last?.["reason"])).toMatch(/credential/i);
       expect(String(last?.["reason"])).toMatch(/renew/i);
       expect(r.lines.some((l) => l["type"] === "done")).toBe(false);
+      noSecrets(r);
+    }, 60_000);
+
+    // T202: the broker answers a rejected run token (limit reached, expired, revoked) with 403 and
+    // a fixed body (contract section 3). The credential is fine: the reason must not say "renew".
+    it("a broker run-token rejection says the run reached its limit or its access expired", async () => {
+      stack.answer = { status: 403, body: BROKER_REJECTED_BODY };
+      const r = await runRunner(contractEnv(stack, PROMPT, backend), dir);
+      expect(r.code).not.toBe(0);
+      expect(lastLine(r)).toEqual({
+        type: "error",
+        reason: "The run reached its model request limit or its access expired. Start a new run.",
+      });
+      expect(r.lines.some((l) => l["type"] === "done")).toBe(false);
+      expect(messagesRequests(stack)).toHaveLength(1);
+      noSecrets(r);
+    }, 60_000);
+
+    it("an upstream 403 still tells the user to renew the credential", async () => {
+      stack.answer = { status: 403, body: UPSTREAM_FORBIDDEN_BODY };
+      const r = await runRunner(contractEnv(stack, PROMPT, backend), dir);
+      expect(r.code).not.toBe(0);
+      expect(String(lastLine(r)?.["reason"])).toMatch(/renew the credential/);
       noSecrets(r);
     }, 60_000);
 

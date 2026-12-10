@@ -26,6 +26,8 @@ export interface Stack {
   stallAfterDeltas: number | undefined;
   /** If set: the proxy replaces the mock's stop reason `end_turn` with this one (e.g. `max_tokens`). */
   stopReason: string | undefined;
+  /** If set: the proxy answers every request with this status and JSON body, as the broker does. */
+  answer: { status: number; body: string } | undefined;
   control: (method: string, path: string, body?: unknown) => Promise<void>;
   close: () => Promise<void>;
 }
@@ -62,6 +64,12 @@ export async function startStack(): Promise<Stack> {
         headers: req.headers,
         body: body.toString("utf8"),
       });
+      const answer = stack.answer;
+      if (answer !== undefined) {
+        res.writeHead(answer.status, { "content-type": "application/json" });
+        res.end(answer.body);
+        return;
+      }
       const up = httpRequest(
         {
           host: "127.0.0.1",
@@ -110,6 +118,7 @@ export async function startStack(): Promise<Stack> {
     captured,
     stallAfterDeltas: undefined,
     stopReason: undefined,
+    answer: undefined,
     control: async (method, path, body) => {
       await fetch(`${mockUrl}${path}`, {
         method,

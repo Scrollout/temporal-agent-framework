@@ -55,8 +55,12 @@ passthrough of the upstream model API, not a broker-owned API.
   not revoked, under the request limit), removes it, and writes a `CredentialUseRecord`
   before the credential leaves the broker. Then it adds the real credential and forwards.
 - Audit write fails → `503` with a fixed body, no forward, no credential data in the body.
-- Invalid token → `401` with a body that contains no credential data.
-- Responses (including streams) pass through unchanged.
+- Rejected run token (missing, unknown, expired, revoked, or at its request limit) → `403` with
+  a fixed body, no forward, no credential data in the body:
+  `{"type":"error","error":{"type":"permission_error","message":"Run token rejected: the run reached its request limit, or its token expired or was revoked"}}`.
+  The runner matches this message. Not `401`: a run-token rejection is no credential fault.
+- Responses (including streams) pass through unchanged, also an upstream `401` (credential
+  rejected) or `403`.
 
 ## Source and change rule
 

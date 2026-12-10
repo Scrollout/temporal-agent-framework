@@ -3,6 +3,8 @@
 //!
 //! - Task queue `<prefix>.runs`; the prefix is the one agent-runtime polls (configuration).
 //! - Workflow ID `run-<runId>`; a second start of the same ID is a success (idempotent).
+//! - A failed start is [`StartError::Rejected`] (Temporal refused it; no workflow exists) or
+//!   [`StartError::Unknown`] (timeout or no definite answer; the workflow may exist), T203.
 //! - Input `{ runId, ownerId, prompt }` as JSON.
 //! - Signal `stop` with no payload. A workflow that does not exist or is closed is
 //!   [`Stopped::NotRunning`], not an error.
@@ -16,6 +18,7 @@ use std::time::Duration;
 use temporalio_client::errors::{
     WorkflowGetResultError, WorkflowInteractionError, WorkflowStartError,
 };
+use temporalio_client::tonic;
 use temporalio_client::{
     Client, WorkflowDescribeOptions, WorkflowExecutionStatus, WorkflowGetResultOptions,
     WorkflowIdReusePolicy, WorkflowSignalOptions, WorkflowStartOptions,
@@ -24,8 +27,8 @@ use temporalio_common::{HasWorkflowDefinition, SignalDefinition, WorkflowDefinit
 
 use crate::store::{FinalState, RunState};
 use crate::{
-    DescribeFuture, RunWorkflowInput, StartFuture, Started, StopFuture, Stopped, WorkflowStarter,
-    WorkflowStatus,
+    DescribeFuture, RunWorkflowInput, StartError, StartFuture, Started, StopFuture, Stopped,
+    WorkflowStarter, WorkflowStatus,
 };
 
 /// Workflow type name, owned by agent-runtime.
@@ -38,8 +41,9 @@ pub const STOP_SIGNAL: &str = "stop";
 /// Upper bounds of the Temporal calls (T193: from configuration, `CONTROL_API_*_TIMEOUT_SECS`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TemporalTimeouts {
-    /// One start call. A start that takes longer fails the run with a readable reason, so
-    /// `POST /v1/runs` never hangs on an unavailable Temporal.
+    /// One start call, so `POST /v1/runs` never hangs on an unavailable Temporal. A start that
+    /// takes longer has an unknown outcome (T203): the run stays `running` and the reconciler
+    /// resolves it.
     pub start: Duration,
     /// One stop signal call, so `POST /v1/runs/{id}/stop` never hangs.
     pub stop: Duration,
@@ -101,7 +105,7 @@ impl TemporalStarter {
         }
     }
 
-    async fn start(&self, input: RunWorkflowInput) -> Result<Started, String> {
+    async fn start(&self, input: RunWorkflowInput) -> Result<Started, StartError> {
         let id = workflow_id(&input.run_id);
         let options = WorkflowStartOptions::new(self.task_queue.as_str(), id.as_str())
             // A run ID is never used twice: a second run of the same ID would duplicate output.
@@ -111,20 +115,21 @@ impl TemporalStarter {
         match tokio::time::timeout(self.timeouts.start, start).await {
             Ok(Ok(_)) => Ok(Started::New),
             Ok(Err(WorkflowStartError::AlreadyStarted { .. })) => Ok(Started::Existing),
-            Ok(Err(WorkflowStartError::PayloadConversion(_))) => {
-                Err("cannot encode the workflow input".to_owned())
-            }
-            Ok(Err(WorkflowStartError::Rpc(status))) => Err(format!(
-                "Temporal rejected the start: {:?}: {}",
-                status.code(),
-                status.message()
+            // Never sent: no workflow exists.
+            Ok(Err(WorkflowStartError::PayloadConversion(_))) => Err(StartError::Rejected(
+                "cannot encode the workflow input".to_owned(),
             )),
-            // The error enum is non-exhaustive; its text holds no input.
-            Ok(Err(other)) => Err(format!("Temporal start failed: {other}")),
-            Err(_) => Err(format!(
+            Ok(Err(WorkflowStartError::Rpc(status))) => Err(start_error_of_status(&status)),
+            // The error enum is non-exhaustive; its text holds no input. A variant this
+            // client does not know gives no definite answer.
+            Ok(Err(other)) => Err(StartError::Unknown(format!(
+                "Temporal start failed: {other}"
+            ))),
+            // The request may have reached Temporal and started the workflow (T203).
+            Err(_) => Err(StartError::Unknown(format!(
                 "Temporal did not answer within {} s",
                 self.timeouts.start.as_secs()
-            )),
+            ))),
         }
     }
 
@@ -207,6 +212,31 @@ impl TemporalStarter {
     }
 }
 
+/// Classifies a start that Temporal answered with an error status (T203).
+///
+/// Rejected: codes that say the server refused the request and created no execution (bad
+/// input, unknown namespace, no permission, precondition, rate limit, not implemented).
+/// Unknown: every other code, e.g. `Unavailable`, `DeadlineExceeded`, `Cancelled`,
+/// `Internal`, `Unknown`, `Aborted`: the request may have reached the server and started
+/// the workflow. The reconciler resolves an unknown start.
+fn start_error_of_status(status: &tonic::Status) -> StartError {
+    use tonic::Code;
+    let text = format!("{:?}: {}", status.code(), status.message());
+    match status.code() {
+        Code::InvalidArgument
+        | Code::NotFound
+        | Code::PermissionDenied
+        | Code::Unauthenticated
+        | Code::FailedPrecondition
+        | Code::OutOfRange
+        | Code::Unimplemented
+        | Code::ResourceExhausted => {
+            StartError::Rejected(format!("Temporal rejected the start: {text}"))
+        }
+        _ => StartError::Unknown(format!("Temporal start gave no definite answer: {text}")),
+    }
+}
+
 /// Readable reason of a run whose workflow ended without a usable result.
 fn ended_without_state(how: &str) -> String {
     format!("The run's workflow {how} before the run got its final state. Start a new run.")
@@ -255,6 +285,49 @@ impl WorkflowStarter for TemporalStarter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T203: only a status that says the server refused the start is a rejection.
+    #[test]
+    fn start_error_of_a_status_is_rejected_only_if_the_server_refused() {
+        use tonic::Code;
+        for code in [
+            Code::InvalidArgument,
+            Code::NotFound,
+            Code::PermissionDenied,
+            Code::Unauthenticated,
+            Code::FailedPrecondition,
+            Code::OutOfRange,
+            Code::Unimplemented,
+            Code::ResourceExhausted,
+        ] {
+            assert!(
+                matches!(
+                    start_error_of_status(&tonic::Status::new(code, "no")),
+                    StartError::Rejected(_)
+                ),
+                "{code:?}"
+            );
+        }
+        for code in [
+            Code::Ok,
+            Code::Cancelled,
+            Code::Unknown,
+            Code::DeadlineExceeded,
+            Code::AlreadyExists,
+            Code::Aborted,
+            Code::Internal,
+            Code::Unavailable,
+            Code::DataLoss,
+        ] {
+            assert!(
+                matches!(
+                    start_error_of_status(&tonic::Status::new(code, "no")),
+                    StartError::Unknown(_)
+                ),
+                "{code:?}"
+            );
+        }
+    }
 
     #[test]
     fn names_follow_the_contract() {

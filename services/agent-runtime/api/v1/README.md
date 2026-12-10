@@ -106,6 +106,11 @@ Related: [ingest API](../../../control-api/api/v1/internal.md) (target of `repor
 - **Retries**: on `429` or `529`, at most 5 model requests in total and at most 40 s (defaults); then
   `error`. On `401`, the `error` reason tells the user to renew the credential; `messages_api`
   does not retry, `agent_sdk` sends at most 3 requests (the Claude Code CLI retries internally).
+  An upstream `403` gets the same reason.
+- **Run-token rejection**: on the broker's `403` with the fixed run-token message
+  ([broker API](../../../credential-broker/api/v1/README.md)), both backends write the reason
+  "The run reached its model request limit or its access expired. Start a new run." They do
+  not retry. The credential is fine: no "renew" reason.
 - **Answer length**: no time limit; the 40 s limit applies only to retries, before the first
   `chunk`. The `executeInSandbox` schedule-to-close timeout (60 min,
   section 1) is the outer limit.

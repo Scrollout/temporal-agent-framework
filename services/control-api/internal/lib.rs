@@ -55,8 +55,33 @@ pub enum Started {
     Existing,
 }
 
+/// A failed [`WorkflowStarter::start_run`] (T203). The texts hold no prompt.
+///
+/// Rule: only a definite rejection ends the run `failed`. If the outcome is unknown, the
+/// workflow may have started: the run stays `running`, and the reconciler starts the workflow
+/// (`Started::New`) or describes it (`Started::Existing`). A second start is idempotent
+/// (workflow ID `run-<runId>`), so no run gets two workflows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartError {
+    /// Temporal answered and did not start the workflow, or the start was never sent (e.g.
+    /// the input cannot be encoded). The workflow does not exist.
+    Rejected(String),
+    /// No definite answer (e.g. the call timed out, the connection broke, or the server
+    /// reported an internal or unknown error). The workflow may exist.
+    Unknown(String),
+}
+
+impl std::fmt::Display for StartError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Rejected(e) => write!(f, "start rejected: {e}"),
+            Self::Unknown(e) => write!(f, "start outcome unknown: {e}"),
+        }
+    }
+}
+
 /// Boxed future returned by [`WorkflowStarter`] (keeps the trait object-safe).
-pub type StartFuture<'a> = Pin<Box<dyn Future<Output = Result<Started, String>> + Send + 'a>>;
+pub type StartFuture<'a> = Pin<Box<dyn Future<Output = Result<Started, StartError>> + Send + 'a>>;
 
 /// Outcome of a successful [`WorkflowStarter::stop_run`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

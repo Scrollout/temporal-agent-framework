@@ -3,7 +3,9 @@
 //! Flow per request (any method, any path):
 //! 1. Read the run token from `x-api-key`. Hash it (SHA-256 of the full token) and call
 //!    `consume_run_token`. Check and count are one atomic step in the database.
-//! 2. Rejected → `401` with a fixed body, an audit record, and no upstream call.
+//! 2. Rejected → `403` `permission_error` with a fixed body, an audit record, and no upstream
+//!    call. Not `401`: the runner maps an upstream `401` to "renew the credential", and a
+//!    run-token rejection (limit reached, token expired or revoked) is no credential fault (T202).
 //! 3. Accepted → rebuild the request: upstream URL, headers without hop-by-hop headers, `host`,
 //!    `x-api-key` and `authorization`, then add the real credential (ADR-0002, R4). The request
 //!    body is streamed.
@@ -33,8 +35,8 @@
 //!
 //! | Path                                           | Response                       | Audit record                   | Log (run id, outcome only) |
 //! |------------------------------------------------|--------------------------------|--------------------------------|----------------------------|
-//! | Token missing, unknown, expired, revoked       | 401 fixed body                 | `rejected_token`, NULL status  | info                       |
-//! | Token over its limit                           | 401 fixed body                 | `rejected_limit`, NULL status  | info                       |
+//! | Token missing, unknown, expired, revoked       | 403 fixed body                 | `rejected_token`, NULL status  | info                       |
+//! | Token over its limit                           | 403 fixed body                 | `rejected_limit`, NULL status  | info                       |
 //! | Token check fails (database error)             | 503 fixed body, no upstream    | none (database unreachable)    | error                      |
 //! | Request target invalid                         | 400 fixed body, no upstream    | none                           | warn                       |
 //! | Credential not a valid header value            | 502 fixed body, no upstream    | `upstream_error`, NULL status  | error                      |
@@ -71,7 +73,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Idle time between two reads of the upstream body. Streams are not cut by a total timeout.
 const READ_TIMEOUT: Duration = Duration::from_secs(300);
 
-const REJECTED_BODY: &str = r#"{"type":"error","error":{"type":"authentication_error","message":"Invalid or missing run token"}}"#;
+/// Run-token rejection (contract §3, T202). The runner matches this message: change it only with
+/// the runner (`services/agent-runtime/runner/src/model.ts`).
+const REJECTED_BODY: &str = r#"{"type":"error","error":{"type":"permission_error","message":"Run token rejected: the run reached its request limit, or its token expired or was revoked"}}"#;
 const BAD_GATEWAY_BODY: &str =
     r#"{"type":"error","error":{"type":"api_error","message":"Upstream unavailable"}}"#;
 const BAD_REQUEST_BODY: &str = r#"{"type":"error","error":{"type":"invalid_request_error","message":"Invalid request target"}}"#;
@@ -302,13 +306,13 @@ async fn proxy(
             tracing::info!(%run_id, outcome = "rejected_limit", "proxy request rejected");
             state.metrics.request("rejected_limit");
             record(&state.pool, &run_id, None, "rejected_limit").await;
-            return json_response(StatusCode::UNAUTHORIZED, REJECTED_BODY);
+            return json_response(StatusCode::FORBIDDEN, REJECTED_BODY);
         }
         Check::RejectedToken => {
             tracing::info!(outcome = "rejected_token", "proxy request rejected");
             state.metrics.request("rejected_token");
             record(&state.pool, UNKNOWN_RUN_ID, None, "rejected_token").await;
-            return json_response(StatusCode::UNAUTHORIZED, REJECTED_BODY);
+            return json_response(StatusCode::FORBIDDEN, REJECTED_BODY);
         }
     };
 

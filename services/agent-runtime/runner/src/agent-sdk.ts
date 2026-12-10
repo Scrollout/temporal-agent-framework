@@ -9,6 +9,9 @@ import { isAbsolute, join } from "node:path";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { emit } from "./emit.ts";
 import {
+  CREDENTIAL_REJECTED_REASON,
+  RUN_TOKEN_REJECTED_MESSAGE,
+  RUN_TOKEN_REJECTED_REASON,
   RunnerError,
   idleReason,
   idleWatch,
@@ -24,7 +27,7 @@ export function describeSdkError(kind: string | undefined, status?: number | nul
     case "oauth_org_not_allowed":
     case "account_on_hold":
     case "verification_required":
-      return "model credential rejected (HTTP 401): renew the credential and start a new run";
+      return CREDENTIAL_REJECTED_REASON;
     case "rate_limit":
       return "model rate limit or overload (HTTP 429) persisted after retries: try again later";
     case "overloaded":
@@ -34,6 +37,16 @@ export function describeSdkError(kind: string | undefined, status?: number | nul
         ? "model request failed"
         : `model request failed (HTTP ${status})`;
   }
+}
+
+/**
+ * Reason for an assistant error message. Claude Code reports the broker's run-token rejection
+ * (403, contract section 3) as `authentication_failed` with the text "API Error: 403 <message>".
+ */
+export function describeSdkAssistantError(kind: string, text: string): string {
+  return text.includes(RUN_TOKEN_REJECTED_MESSAGE)
+    ? RUN_TOKEN_REJECTED_REASON
+    : describeSdkError(kind);
 }
 
 /** Claude Code state goes under RUNNER_STATE_DIR (a writable volume): config, state and temp files. */
@@ -139,7 +152,8 @@ export async function streamAnswerSdk(opts: ModelOptions): Promise<void> {
         }
       } else if (m.type === "system" && m.subtype === "api_retry") {
         // The CLI retries on its own. Contract: no retry on 401, at most maxRequests requests
-        // (CLAUDE_CODE_MAX_RETRIES), and no retry that starts after retryWindowMs.
+        // (CLAUDE_CODE_MAX_RETRIES), and no retry that starts after retryWindowMs. The CLI does not
+        // retry a 403, so the broker run-token rejection arrives as an assistant error (below).
         lastRetry = m.error;
         if (
           m.error === "authentication_failed" ||
@@ -154,7 +168,7 @@ export async function streamAnswerSdk(opts: ModelOptions): Promise<void> {
         if (m.error === "max_output_tokens") {
           stop(cut);
         } else if (m.error !== undefined) {
-          failure ??= describeSdkError(m.error);
+          failure ??= describeSdkAssistantError(m.error, textOf(m.message.content));
         } else if (!sawDelta) {
           const t = textOf(m.message.content);
           if (t !== "") {

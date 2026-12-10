@@ -56,11 +56,11 @@ pub fn app(config: BrokerConfig, pool: sqlx::PgPool) -> BrokerApps {
     app_with_meter(config, pool, telemetry::meter(METER_NAME))
 }
 
-/// Meter name of the broker's metrics (T099). Metric names are in `proxy`.
+/// Meter name of the broker's metrics (T099, T204). Metric names are in `proxy` and `tokens`.
 const METER_NAME: &str = "credential-broker";
 
-/// Like [`app`], with the meter that receives the proxy metrics. Tests pass a meter backed by an
-/// in-memory exporter.
+/// Like [`app`], with the meter that receives the proxy and token API metrics. Tests pass a meter
+/// backed by an in-memory exporter.
 pub fn app_with_meter(
     config: BrokerConfig,
     pool: sqlx::PgPool,
@@ -73,6 +73,7 @@ pub fn app_with_meter(
         pool,
         token_ttl: config.token_ttl,
         request_limit: config.request_limit,
+        metrics: tokens::TokenMetrics::new(&meter),
     };
     let token_api = Router::new()
         .route("/internal/v1/run-tokens", post(tokens::issue))

@@ -1,5 +1,10 @@
 # Directory Update Log
 
+## 2026-12-11
+* **Update**: Recorded the run-token rejection answer of the broker (task T202) in [5](architecture/05-building-block-view.md): `403` `permission_error` with a fixed body; an upstream `401` or `403` passes through.
+* **Update**: Recorded the start rule of control-api (task T203) in [6](architecture/06-runtime-view.md): a rejected start ends the run `failed`; an unknown outcome keeps it `running` for the reconciler.
+* **Update**: Recorded the current CI run of dev and test (task T205): both run the images of CI run `48578016966` (commit `1b3c9d5`, promoted in `1fabedf`, network fix `5de7bfb`, task T189). Updated the dev and test rows of [7](architecture/07-deployment-view.md) and QS-9 of [10](architecture/10-quality-requirements.md). The test baseline stays at CI run `48531431979`.
+
 ## 2026-12-10
 * **Update**: Recorded the CI run rules (tasks T200, T201) in [7](architecture/07-deployment-view.md): promotion-only pushes skip the build, test, and image jobs; newer branch runs cancel older ones; `main` runs are never cancelled.
 * **Update**: Recorded the separate internal ports (tasks T188, T190) in [7](architecture/07-deployment-view.md): control-api serves `/internal/v1` and credential-broker its token API on TCP 8081, reachable only from agent-runtime; sandbox pods reach only the broker model proxy on 8080.

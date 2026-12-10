@@ -116,8 +116,13 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
     not revoked, under the request limit), removes it, and writes a `CredentialUseRecord`
     before the credential leaves the broker. Then it adds the real credential and forwards.
   - Audit write fails → `503` with a fixed body, no forward, no credential data in the body.
-  - Invalid token → `401` with a body that contains no credential data.
-  - Responses (including streams) pass through unchanged.
+  - Rejected run token (missing, unknown, expired, revoked, or at its request limit) → `403`
+    with a fixed body, no forward, no credential data in the body:
+    `{"type":"error","error":{"type":"permission_error","message":"Run token rejected: the run reached its request limit, or its token expired or was revoked"}}`.
+    The runner matches this message (section 4). Not `401`: a run-token rejection is no
+    credential fault.
+  - Responses (including streams) pass through unchanged, also an upstream `401` (credential
+    rejected) or `403`.
 
 ## 4. Sandbox runner (owner: agent-runtime) — process contract
 
@@ -142,6 +147,10 @@ Each contract is versioned. It becomes `services/<service>/api/v1/` in the ownin
 - **Retries**: on `429` or `529`, at most 5 model requests in total and at most 40 s (defaults); then
   `error`. On `401`, the `error` reason tells the user to renew the credential; `messages_api`
   does not retry, `agent_sdk` sends at most 3 requests (the Claude Code CLI retries internally).
+  An upstream `403` gets the same reason.
+- **Run-token rejection**: on the broker's `403` with the fixed run-token message (section 3),
+  both backends write the reason "The run reached its model request limit or its access
+  expired. Start a new run." They do not retry. The credential is fine: no "renew" reason.
 - **Answer length**: no time limit; the 40 s limit applies only to retries, before the first
   `chunk`. The `executeInSandbox` schedule-to-close timeout (60 min,
   section 1) is the outer limit.

@@ -17,7 +17,7 @@ configMapGenerator:
       - CONTROL_API_LISTEN_ADDR=0.0.0.0:8080
       - CONTROL_API_INGEST_LISTEN_ADDR=0.0.0.0:8081
       - CONTROL_API_INGEST_TOKEN_FILE=/var/run/ingest/token
-      # Each open event stream holds one connection (LISTEN): the pool also bounds open streams.
+      # One pool connection is the shared LISTEN connection for all event streams (T180); the rest serve requests.
       - CONTROL_API_DB_POOL_SIZE=20   # INITIAL
       # The one fixed owner until sign-in exists (data-model.md Run.owner_id). Row-level security
       # keys on it: a new value hides every earlier run.

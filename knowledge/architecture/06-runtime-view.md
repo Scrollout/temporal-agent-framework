@@ -4,7 +4,7 @@ title: "6. Runtime View"
 description: "arc42 section 6: concrete behavior and interactions of the building blocks, described as scenarios."
 tags: [arc42, architecture, arc42-section-06]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T08:45:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T00:45:00Z" }
 sources:
   - id: arc42-section-6
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/06_runtime_view.adoc
@@ -60,7 +60,7 @@ sequenceDiagram
 1. The UI or the CLI sends `POST /v1/runs` with the prompt.
 2. control-api validates the prompt and stores the run in state `running`. The store enforces the configured maximum of running runs. Above it: `429`.[^control-api-code]
 3. control-api starts `agent-runtime.RunWorkflow` with the workflow ID `run-<runId>` and the input `{ runId, ownerId, prompt }`.[^internal-contracts]
-4. If the workflow does not start: the run ends `failed` with a readable reason.[^control-api-code]
+4. If Temporal rejects the start: the run ends `failed` with a readable reason. If the start outcome is unknown (e.g. a timeout): the run stays `running`, and the reconciler starts the workflow or reads its state (task T203).[^control-api-code]
 5. The workflow runs `issueRunToken`. The broker issues a run token. agent-runtime writes it into a per-run Kubernetes Secret. The token never enters workflow history.[^internal-contracts]
 6. The workflow runs `executeInSandbox`. It creates the Kata pod `run-<runId>`. The prompt is the env var `RUN_PROMPT`.[^sandbox-code]
 7. The runner calls the model through the broker with the run token. The broker replaces the token with the real credential.[^internal-contracts]

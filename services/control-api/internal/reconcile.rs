@@ -12,6 +12,9 @@
 //!   got its final state (e.g. `reportState` ended non-retryable): the reconciler stores the
 //!   workflow result state, or `failed` with a readable reason. So the run frees its slot of the
 //!   run limit. A running workflow is left alone.
+//! - A start whose outcome is unknown (T203: e.g. a timeout in `POST /v1/runs`) leaves the run
+//!   `running`; the next pass resolves it as above. A definitely rejected start ends the run
+//!   `failed` with a readable reason, as `POST /v1/runs` does.
 //! - The minimum age is longer than the start timeout of `POST /v1/runs`, so a start in
 //!   progress is never raced.
 //!
@@ -22,8 +25,9 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tracing::Instrument;
 
-use crate::store::{FinalOutcome, RunStore, StoreError};
-use crate::{RunWorkflowInput, Started, WorkflowStarter, WorkflowStatus};
+use crate::http::runs::START_FAILED_REASON;
+use crate::store::{FinalOutcome, FinalState, RunStore, StoreError};
+use crate::{RunWorkflowInput, StartError, Started, WorkflowStarter, WorkflowStatus};
 
 /// Counter of runs whose missing workflow the reconciler started.
 pub const METRIC_RUNS_RECOVERED: &str = "control_api.runs.recovered";
@@ -88,7 +92,22 @@ pub async fn reconcile_once(
                     }
                 }
             }
-            Err(e) => {
+            Err(StartError::Rejected(e)) => {
+                tracing::error!(run_id = %id, error = %e, "reconciler start was rejected: the run ends failed");
+                let failed = FinalState::Failed {
+                    reason: Some(START_FAILED_REASON.to_owned()),
+                };
+                match store.set_final_state(owner_id, &id, &failed).await {
+                    Ok(FinalOutcome::Changed(_)) => report.ended += 1,
+                    // Ended meanwhile (e.g. stopped): nothing to do.
+                    Ok(_) => report.already_started += 1,
+                    Err(e) => {
+                        tracing::error!(run_id = %id, error = %e, "reconciler could not end the rejected run");
+                        report.failed += 1;
+                    }
+                }
+            }
+            Err(StartError::Unknown(e)) => {
                 tracing::error!(run_id = %id, error = %e, "reconciler could not start the workflow");
                 report.failed += 1;
             }

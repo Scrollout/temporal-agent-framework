@@ -20,7 +20,9 @@
 //!   `consume_run_token`). A `rejected_token` record has no known run: the broker writes a fixed
 //!   non-empty placeholder (e.g. `unknown`). data-model.md does not fix it, so the tests only
 //!   check that it is non-empty;
-//! - rejected requests return `401` and never reach the upstream;
+//! - rejected run tokens (missing, unknown, expired, revoked, over the limit) return `403` with
+//!   type `permission_error` and a fixed message (T202), and never reach the upstream; an
+//!   upstream `401` passes through unchanged, so the runner can tell the two apart;
 //! - an upstream response with status >= 500 is passed through and recorded as `upstream_error`
 //!   with its status; any other upstream response is recorded as `forwarded`;
 //! - a client request body that breaks is answered `400` and recorded as `client_error` (NULL
@@ -67,6 +69,8 @@ const TOKEN_REQUEST_COUNT: &str = include_str!("sql/token_request_count.sql");
 const UPSTREAM_BODY: &str = r#"{"id":"msg_fixed","content":"hello"}"#;
 const STREAM_PART_1: &str = "data: one\n\n";
 const STREAM_PART_2: &str = "data: two\n\n";
+const UPSTREAM_UNAUTHORIZED_BODY: &str =
+    r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#;
 const REQUEST_BODY: &str = r#"{"model":"m","prompt":"hi"}"#;
 
 static SETUP_LOCK: AsyncMutex<()> = AsyncMutex::const_new(());
@@ -230,6 +234,11 @@ async fn upstream_handler(State(state): State<UpstreamState>, req: Request) -> R
                 .body(Body::from_stream(ReceiverStream::new(rx)))
                 .expect("response")
         }
+        "/v1/unauthorized" => Response::builder()
+            .status(StatusCode::UNAUTHORIZED)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(UPSTREAM_UNAUTHORIZED_BODY))
+            .expect("response"),
         "/v1/fail" => Response::builder()
             .status(StatusCode::SERVICE_UNAVAILABLE)
             .header(header::CONTENT_TYPE, "application/json")
@@ -484,11 +493,15 @@ fn assert_token_shape(token: &str) {
     );
 }
 
-/// `401`; no credential data and no token in body or headers.
+/// Fixed body of a run-token rejection (contract §3, T202). The runner matches the message.
+const RUN_TOKEN_REJECTED_BODY: &str = r#"{"type":"error","error":{"type":"permission_error","message":"Run token rejected: the run reached its request limit, or its token expired or was revoked"}}"#;
+
+/// `403` with the fixed body; no credential data and no token in body or headers.
 async fn assert_rejected(env: &Env, resp: reqwest::Response, token: Option<&str>, what: &str) {
-    assert_eq!(resp.status(), 401, "{what}: status");
+    assert_eq!(resp.status(), 403, "{what}: status");
     let headers = format!("{:?}", resp.headers());
     let body = resp.text().await.expect("body");
+    assert_eq!(body, RUN_TOKEN_REJECTED_BODY, "{what}: body");
     for secret in [Some(env.credential.as_str()), token].into_iter().flatten() {
         assert!(!body.contains(secret), "{what}: secret in body");
         assert!(!headers.contains(secret), "{what}: secret in headers");
@@ -1037,13 +1050,29 @@ async fn upstream_error_is_passed_through_and_recorded() {
     env.finish().await;
 }
 
+/// T202: an upstream `401` (rejected credential) passes through unchanged and is recorded as
+/// `forwarded`. It differs from a run-token rejection (`403`, fixed body).
+#[tokio::test]
+async fn upstream_unauthorized_is_passed_through_unchanged() {
+    let env = Env::start(CredentialKind::ApiKey, 100).await;
+    let (token, _) = env.issue("run-upstream-401").await;
+    let resp = env.proxy("/v1/unauthorized", Some(&token)).await;
+    assert_eq!(resp.status(), 401, "upstream status is passed through");
+    assert_eq!(resp.text().await.expect("body"), UPSTREAM_UNAUTHORIZED_BODY);
+    assert_eq!(
+        env.audit().await,
+        vec![(Some(401), "forwarded".to_string())]
+    );
+    env.finish().await;
+}
+
 #[tokio::test]
 async fn one_audit_record_per_request() {
     let env = Env::start(CredentialKind::ApiKey, 100).await;
     let (token, _) = env.issue("run-audit").await;
     assert_eq!(env.proxy("/v1/messages", Some(&token)).await.status(), 200);
     assert_eq!(env.proxy("/v1/messages", Some(&token)).await.status(), 200);
-    assert_eq!(env.proxy("/v1/messages", None).await.status(), 401);
+    assert_eq!(env.proxy("/v1/messages", None).await.status(), 403);
     let runs = env.audit_runs().await;
     assert_eq!(runs[..2], ["run-audit", "run-audit"], "audit run ids");
     assert_eq!(
@@ -1309,6 +1338,35 @@ impl Metrics {
         out
     }
 
+    /// Counter data points `(attributes, value)` of the metric `name`, sorted. Attributes are
+    /// `key=value` pairs sorted by key.
+    fn counter_points(&self, name: &str) -> Vec<(Vec<String>, u64)> {
+        use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+        self.provider.force_flush().expect("flush");
+        let mut out = Vec::new();
+        let finished = self.exporter.get_finished_metrics().expect("metrics");
+        let Some(last) = finished.last() else {
+            return out;
+        };
+        for sm in last.scope_metrics() {
+            for m in sm.metrics().filter(|m| m.name() == name) {
+                let AggregatedMetrics::U64(MetricData::Sum(sum)) = m.data() else {
+                    panic!("{name} is not a u64 sum");
+                };
+                for dp in sum.data_points() {
+                    let mut attrs: Vec<String> = dp
+                        .attributes()
+                        .map(|kv| format!("{}={}", kv.key.as_str(), kv.value))
+                        .collect();
+                    attrs.sort();
+                    out.push((attrs, dp.value()));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
     /// Histogram data points `(outcome, count, sum)` of the metric `name`, sorted.
     fn histogram(&self, name: &str) -> Vec<(String, u64, f64)> {
         use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
@@ -1345,8 +1403,8 @@ async fn proxy_emits_request_and_upstream_duration_metrics() {
     let (token, _) = env.issue("run-metrics").await;
     assert_eq!(env.proxy("/v1/messages", Some(&token)).await.status(), 200);
     assert_eq!(env.proxy("/v1/fail", Some(&token)).await.status(), 503);
-    assert_eq!(env.proxy("/v1/messages", Some(&token)).await.status(), 401); // over the limit
-    assert_eq!(env.proxy("/v1/messages", None).await.status(), 401);
+    assert_eq!(env.proxy("/v1/messages", Some(&token)).await.status(), 403); // over the limit
+    assert_eq!(env.proxy("/v1/messages", None).await.status(), 403);
     assert_eq!(
         metrics.counter("credential_broker.requests"),
         vec![
@@ -1435,8 +1493,8 @@ async fn proxy_requests_run_inside_a_span_with_the_run_id() {
     let env = Env::start(CredentialKind::ApiKey, 1).await;
     let (token, _) = env.issue("run-span").await;
     assert_eq!(env.proxy("/v1/messages", Some(&token)).await.status(), 200);
-    assert_eq!(env.proxy("/v1/messages", Some(&token)).await.status(), 401);
-    assert_eq!(env.proxy("/v1/messages", None).await.status(), 401);
+    assert_eq!(env.proxy("/v1/messages", Some(&token)).await.status(), 403);
+    assert_eq!(env.proxy("/v1/messages", None).await.status(), 403);
 
     let seen = capture.0.lock().unwrap().clone();
     let count = seen.iter().filter(|r| r.as_str() == "run-span").count();
@@ -1444,6 +1502,124 @@ async fn proxy_requests_run_inside_a_span_with_the_run_id() {
     assert!(
         !seen.iter().any(|r| r == "unknown"),
         "no run span without a token: {seen:?}"
+    );
+    env.finish().await;
+}
+
+/// T204 (FR-016, constitution VII): the token API counts each issue and revoke by fixed
+/// `operation` and `outcome` values. No run id, token or path in the attributes (ADR-0018).
+#[tokio::test]
+async fn token_api_emits_operation_metrics() {
+    let metrics = Metrics::new();
+    let env = Env::start_metered(CredentialKind::ApiKey, 100, |_| {}, metrics.meter()).await;
+    let (token, _) = env.issue("run-token-metrics").await;
+    let (second, _) = env.issue("run-token-metrics").await; // re-issue
+    assert_eq!(env.revoke("run-token-metrics").await.status(), 204);
+    assert_eq!(env.revoke("%20").await.status(), 400);
+    let resp = env
+        .client
+        .post(format!("{}/internal/v1/run-tokens", env.tokens))
+        .header("content-type", "application/json")
+        .body(r#"{"runId":"  "}"#)
+        .send()
+        .await
+        .expect("issue request");
+    assert_eq!(resp.status(), 400);
+    let points =
+        |op: &str, outcome: &str| vec![format!("operation={op}"), format!("outcome={outcome}")];
+    assert_eq!(
+        metrics.counter_points("credential_broker.token_operations"),
+        vec![
+            (points("issue", "invalid"), 1),
+            (points("issue", "ok"), 2),
+            (points("revoke", "invalid"), 1),
+            (points("revoke", "ok"), 1),
+        ]
+    );
+    let dump = format!(
+        "{:?}",
+        metrics.exporter.get_finished_metrics().expect("metrics")
+    );
+    for secret in [
+        "run-token-metrics",
+        token.as_str(),
+        second.as_str(),
+        env.credential.as_str(),
+    ] {
+        assert!(!dump.contains(secret), "metrics carry {secret}");
+    }
+    env.finish().await;
+}
+
+/// T204 (FR-016): issue and revoke run inside a span with the run id.
+#[tokio::test]
+async fn token_api_runs_inside_a_span_with_the_run_id() {
+    use std::sync::{Arc, Mutex};
+    use tracing_subscriber::layer::SubscriberExt;
+
+    #[derive(Clone, Default)]
+    struct Capture(Arc<Mutex<Vec<String>>>);
+    struct Visitor(Option<String>);
+    impl tracing::field::Visit for Visitor {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "run_id" {
+                self.0 = Some(format!("{value:?}"));
+            }
+        }
+    }
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Capture {
+        fn on_new_span(
+            &self,
+            attrs: &tracing::span::Attributes<'_>,
+            _id: &tracing::Id,
+            _ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            let mut v = Visitor(None);
+            attrs.record(&mut v);
+            if let Some(run_id) = v.0 {
+                self.0.lock().unwrap().push(run_id);
+            }
+        }
+    }
+
+    let capture = Capture::default();
+    let _guard = tracing::subscriber::set_default(
+        tracing_subscriber::Registry::default().with(capture.clone()),
+    );
+    tracing_core::callsite::rebuild_interest_cache();
+    let env = Env::start(CredentialKind::ApiKey, 100).await;
+    env.issue("run-token-span").await;
+    assert_eq!(env.revoke("run-token-span").await.status(), 204);
+
+    let seen = capture.0.lock().unwrap().clone();
+    let count = seen
+        .iter()
+        .filter(|r| r.as_str() == "run-token-span")
+        .count();
+    assert!(count >= 2, "a span per issue and revoke: {seen:?}");
+    env.finish().await;
+}
+
+/// T204 (FR-016, constitution VII): a successful issue and revoke log their outcome at info,
+/// with the run id and without the token.
+#[tokio::test]
+async fn token_api_logs_issue_and_revoke_at_info() {
+    broker_log();
+    let env = Env::start(CredentialKind::ApiKey, 100).await;
+    let (token, _) = env.issue("run-token-log").await;
+    assert_eq!(env.revoke("run-token-log").await.status(), 204);
+    let lines = log_lines("run-token-log");
+    for operation in ["issue", "revoke"] {
+        assert!(
+            lines.iter().any(|l| l.contains("INFO")
+                && l.contains(&format!("operation=\"{operation}\""))
+                && l.contains("outcome=\"ok\"")),
+            "{operation}: info event: {lines:?}"
+        );
+    }
+    assert!(
+        lines.iter().all(|l| !l.contains(&token)),
+        "token in the log: {lines:?}"
     );
     env.finish().await;
 }

@@ -4,8 +4,14 @@
 //! contracts/internal-contracts.md §1 (`RunWorkflow` input).
 //!
 //! Order: validate the prompt, store the run in state `running` (the store enforces the
-//! configured maximum of running runs), then start `RunWorkflow`. If the workflow does not
-//! start: the run ends `failed` with a readable reason, and the response carries that run.
+//! configured maximum of running runs), then start `RunWorkflow`.
+//!
+//! Start errors (T203; SC-001, Constitution II):
+//! - Definite rejection ([`StartError::Rejected`]): no workflow exists. The run ends `failed`
+//!   with a readable reason, and the response (`201`) carries that run.
+//! - Unknown outcome ([`StartError::Unknown`], e.g. a timeout): the workflow may have started.
+//!   The run stays `running` (`201`). The reconciler (`crate::reconcile`) later starts the
+//!   workflow (idempotent ID) or describes it, so the run always reaches a final state.
 
 use std::sync::Arc;
 
@@ -18,12 +24,13 @@ use serde::{Deserialize, Serialize};
 use tracing::Instrument;
 
 use super::{AppState, problem};
-use crate::RunWorkflowInput;
 use crate::store::{FinalOutcome, FinalState, StartOutcome, StoredRun};
+use crate::{RunWorkflowInput, StartError};
 
-/// Failure reason of a run whose workflow did not start. Readable; holds no internal detail.
+/// Failure reason of a run whose workflow start was rejected. Readable; holds no internal
+/// detail.
 pub(crate) const START_FAILED_REASON: &str =
-    "The run could not start because the workflow service is not available. Start a new run.";
+    "The run could not start because the workflow service did not accept it. Start a new run.";
 
 /// Request body `StartRun`.
 #[derive(Debug, Deserialize)]
@@ -130,26 +137,38 @@ async fn start_run(state: &AppState, id: String, prompt: String) -> Response {
         owner_id: owner_id.to_owned(),
         prompt,
     };
-    if let Err(e) = state.starter.start_run(input).await {
-        tracing::error!(run_id = %run.id, error = %e, "starting RunWorkflow failed");
-        let failed = FinalState::Failed {
-            reason: Some(START_FAILED_REASON.to_owned()),
-        };
-        return match state
-            .store
-            .set_final_state(owner_id, &run.id, &failed)
-            .await
-        {
-            Ok(FinalOutcome::Changed(run) | FinalOutcome::Unchanged(run)) => created(run),
-            Ok(FinalOutcome::NotFound) => {
-                tracing::error!(run_id = %run.id, "the started run is not found");
-                problem(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "The run could not start. Start a new run.",
-                )
-            }
-            Err(e) => internal_error(&run.id, "marking the run failed did not succeed", &e),
-        };
+    match state.starter.start_run(input).await {
+        Ok(_) => {}
+        Err(StartError::Unknown(e)) => {
+            // The workflow may exist: keep the run `running`; the reconciler resolves it.
+            tracing::warn!(
+                run_id = %run.id,
+                error = %e,
+                "RunWorkflow start outcome unknown: the run stays running for the reconciler"
+            );
+            return created(run);
+        }
+        Err(StartError::Rejected(e)) => {
+            tracing::error!(run_id = %run.id, error = %e, "starting RunWorkflow was rejected");
+            let failed = FinalState::Failed {
+                reason: Some(START_FAILED_REASON.to_owned()),
+            };
+            return match state
+                .store
+                .set_final_state(owner_id, &run.id, &failed)
+                .await
+            {
+                Ok(FinalOutcome::Changed(run) | FinalOutcome::Unchanged(run)) => created(run),
+                Ok(FinalOutcome::NotFound) => {
+                    tracing::error!(run_id = %run.id, "the started run is not found");
+                    problem(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "The run could not start. Start a new run.",
+                    )
+                }
+                Err(e) => internal_error(&run.id, "marking the run failed did not succeed", &e),
+            };
+        }
     }
     // Lifecycle logs at info level: each run has control-api log records in every environment
     // (FR-016), not only the debug SQL records of dev.

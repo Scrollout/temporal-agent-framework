@@ -4,7 +4,7 @@ title: "5. Building Block View"
 description: "arc42 section 5: the static decomposition of the system into building blocks and their dependencies."
 tags: [arc42, architecture, arc42-section-05]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T08:45:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T01:00:00Z" }
 sources:
   - id: arc42-section-5
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/05_building_block_view.adoc
@@ -158,7 +158,7 @@ Modules:[^code]
 | `migrations/`, `queries/` | The `credential_broker` schema and its queries |
 | `tests/security/` | The credential probe: proves that sandbox code cannot read the credential |
 
-The sandbox never gets the credential. An invalid run token gets `401` with no credential data.[^internal-contracts]
+The sandbox never gets the credential. A rejected run token (missing, unknown, expired, revoked, or at its request limit) gets `403` `permission_error` with a fixed body and no credential data; an upstream `401` or `403` passes through unchanged (task T202).[^internal-contracts]
 
 ### White Box Clients
 

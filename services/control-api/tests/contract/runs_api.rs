@@ -31,7 +31,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use control_api::{
-    ControlApiConfig, RunWorkflowInput, StartFuture, Started, StopFuture, WorkflowStarter,
+    ControlApiConfig, RunWorkflowInput, StartError, StartFuture, Started, StopFuture,
+    WorkflowStarter,
 };
 use futures_util::StreamExt;
 use sqlx::migrate::Migrator;
@@ -162,16 +163,15 @@ impl TestDb {
 #[derive(Default)]
 struct FakeStarter {
     starts: Mutex<Vec<RunWorkflowInput>>,
-    fail: bool,
+    fail: Option<StartError>,
 }
 
 impl WorkflowStarter for FakeStarter {
     fn start_run(&self, input: RunWorkflowInput) -> StartFuture<'_> {
         self.starts.lock().expect("lock").push(input);
-        let result = if self.fail {
-            Err("temporal frontend unavailable".to_owned())
-        } else {
-            Ok(Started::New)
+        let result = match &self.fail {
+            Some(e) => Err(e.clone()),
+            None => Ok(Started::New),
         };
         Box::pin(async move { result })
     }
@@ -635,9 +635,11 @@ async fn start_above_the_running_maximum_gives_429() {
 }
 
 #[tokio::test]
-async fn start_whose_workflow_does_not_start_ends_failed_with_a_readable_reason() {
+async fn start_whose_workflow_is_rejected_ends_failed_with_a_readable_reason() {
     let env = Env::start_with(FakeStarter {
-        fail: true,
+        fail: Some(StartError::Rejected(
+            "temporal frontend unavailable".to_owned(),
+        )),
         ..FakeStarter::default()
     })
     .await;
@@ -664,6 +666,40 @@ async fn start_whose_workflow_does_not_start_ends_failed_with_a_readable_reason(
         let run = assert_response_matches_spec(resp, "post", "/v1/runs", 201).await;
         assert_eq!(run["state"], "failed");
     }
+    env.finish().await;
+}
+
+/// T203 (SC-001, Constitution II): the start timed out or its outcome is otherwise unknown. The
+/// workflow may have started, so the run stays `running` (201) and holds its slot; the
+/// reconciler starts the workflow or describes it later.
+#[tokio::test]
+async fn start_with_an_unknown_outcome_leaves_the_run_running() {
+    let env = Env::start_with(FakeStarter {
+        fail: Some(StartError::Unknown(
+            "Temporal did not answer within 10 s".to_owned(),
+        )),
+        ..FakeStarter::default()
+    })
+    .await;
+    let resp = env.post_run("hello").await;
+    let run = assert_response_matches_spec(resp, "post", "/v1/runs", 201).await;
+    assert_eq!(run["state"], "running");
+    assert!(run.get("failureReason").is_none(), "{run}");
+    assert!(run.get("endedAt").is_none(), "{run}");
+    assert_eq!(env.starts().len(), 1, "one start was tried");
+
+    let id = run["id"].as_str().expect("id");
+    let mut admin = env.admin().await;
+    let rows = run_sql(&mut admin, RUN_ROW, &[id]).await.expect("run row");
+    assert_eq!(rows[0].get::<String, _>("state"), "running");
+
+    // The run holds a slot of the running maximum until the reconciler resolves it.
+    for _ in 1..MAX_RUNNING {
+        let resp = env.post_run("again").await;
+        assert_response_matches_spec(resp, "post", "/v1/runs", 201).await;
+    }
+    let resp = env.post_run("full").await;
+    assert_problem(resp, "post", "/v1/runs", 429).await;
     env.finish().await;
 }
 
