@@ -122,7 +122,9 @@ describe.each(BACKENDS)("backend %s", (backend) => {
     for (const status of [429, 529]) {
       it(`persistent ${status} stops within the retry limit and at most 5 requests`, async () => {
         await stack.control("POST", "/_mock/fail", { count: 50, status, retryAfterSeconds: 1 });
-        const r = await runInProcess(backend, { ...SHORT, retryWindowMs: 2_500 });
+        // As in production, the idle limit is longer than the retry limit. With idle 2 s, a slow
+        // agent_sdk start (seen in CI) hit the idle limit first and failed "stream stalled".
+        const r = await runInProcess(backend, { ...SHORT, retryWindowMs: 2_500, idleMs: 5_000 });
         expect(r.error).toMatch(new RegExp(`rate limit or overload \\(HTTP ${status}\\)`));
         expect(r.ms).toBeLessThan(2_500 + 3_000);
         expect(r.chunks).toHaveLength(0);
