@@ -4,7 +4,7 @@ title: "6. Runtime View"
 description: "arc42 section 6: concrete behavior and interactions of the building blocks, described as scenarios."
 tags: [arc42, architecture, arc42-section-06]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T12:00:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T08:45:00Z" }
 sources:
   - id: arc42-section-6
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/06_runtime_view.adoc
@@ -24,13 +24,38 @@ sources:
   - id: dev-record
     resource: "repository file deploy/environments/dev/README.md at commit 270c207 (outside the bundle)"
     title: "Dev environment records of the end-to-end scripts"
+  - id: plan
+    resource: "repository file specs/001-tracer-bullet/plan.md at commit 35623a2 (outside the bundle)"
+    title: "Implementation plan: Tracer Bullet (Complexity Tracking)"
 ---
 
-The runtime view describes concrete behavior and interactions of the building blocks as scenarios: important use cases or features, interactions at critical external interfaces, operation and administration (launch, start-up, stop), and error and exception scenarios. The main criterion for choosing scenarios is their architectural relevance; document a representative selection, not a large number.[^arc42-section-6]
-
-Scenarios use the building blocks of the [Building Block View](05-building-block-view.md).
+This section shows how the building blocks cooperate at run time, in five scenarios.[^arc42-section-6]
+The scenarios cover the main use case (start and stream), the control action (stop), and two
+error cases (worker restart, provider failure). The blocks are those of the
+[Building Block View](05-building-block-view.md).
 
 ## Scenario 1: Start a run
+
+```mermaid
+sequenceDiagram
+  actor U as User (UI or CLI)
+  participant C as control-api
+  participant T as Temporal
+  participant A as agent-runtime
+  participant B as credential-broker
+  participant K as Kubernetes API
+  participant R as sandbox runner
+  U->>C: POST /v1/runs
+  C->>C: store run (running)
+  C->>T: start RunWorkflow run-#lt;runId#gt;
+  T->>A: issueRunToken
+  A->>B: POST /internal/v1/run-tokens
+  B-->>A: run token
+  A->>K: create Secret and Kata pod run-#lt;runId#gt;
+  K-->>R: start runner (RUN_PROMPT)
+  R->>B: model request (x-api-key: run token)
+  B->>B: swap token for the credential
+```
 
 1. The UI or the CLI sends `POST /v1/runs` with the prompt.
 2. control-api validates the prompt and stores the run in state `running`. The store enforces the configured maximum of running runs. Above it: `429`.[^control-api-code]
@@ -42,6 +67,8 @@ Scenarios use the building blocks of the [Building Block View](05-building-block
 
 If control-api stops between steps 2 and 3, the reconciler starts the workflow later. A run that already has a workflow is left alone.[^control-api-code]
 
+**Notable:** the run token never enters workflow history. The prompt enters the sandbox only as an environment variable ([ADR-0014](decisions/adr-0014-prompt-delivery-as-env-var.md)).[^internal-contracts][^sandbox-code]
+
 ## Scenario 2: Stream the answer
 
 1. The runner writes JSON lines on stdout: `chunk` (with `seq`), then `done` or `error`.[^internal-contracts]
@@ -51,6 +78,8 @@ If control-api stops between steps 2 and 3, the reconciler starts the workflow l
 5. Clients read `GET /v1/runs/{id}/events` (SSE). Each `chunk` event has `id: <seq>`. One `state` event ends the stream.[^control-api-code]
 6. After a lost connection, the client sends `Last-Event-ID`. The stream continues with the next `seq`: no gap, no duplicate.[^control-api-code]
 7. After `done`, the workflow runs `deleteSandboxPod`, then `revokeRunToken`, then `reportState(completed)`.[^workflow-code]
+
+**Notable:** output does not pass through Temporal. Workflow history stays small, and a client can reconnect at any `seq`.[^plan]
 
 ## Scenario 3: Stop a run
 
@@ -74,9 +103,18 @@ The run survives the loss of the agent-runtime worker. The sandbox pod keeps run
 
 Dev result: in each of the modes `kill`, `delete`, and `rollout`, the run ended on attempt 2 with one sandbox pod and one model request.[^dev-record]
 
+## Scenario 5: Model provider or sandbox fails
+
+1. Any activity failure ends the run `failed`. This is a workflow result, not a workflow failure.[^workflow-code]
+2. A sandbox error is retried. The attempt with the third sandbox error ends the run.[^workflow-code]
+3. The workflow builds a readable reason, e.g. "The run failed in its sandbox: …". Each word that holds `rtk_` or `sk-ant-` becomes `[redacted]`. The reason has at most 500 characters.[^workflow-code]
+4. The workflow still deletes the pod, revokes the token, and reports `failed` with the reason.[^workflow-code]
+5. Clients show the state `failed` and the reason. The CLI exits `3`.[^internal-contracts]
+
 [^arc42-section-6]: arc42 template (EN), section 6: Runtime View
 [^internal-contracts]: Internal contracts: run workflow, ingest API, broker API, sandbox runner, CLI
 [^workflow-code]: RunWorkflow module header
 [^sandbox-code]: executeInSandbox module header
 [^control-api-code]: control-api module headers (runs.rs, runs_read.rs, stop.rs, reconcile.rs)
 [^dev-record]: Dev environment records of the end-to-end scripts
+[^plan]: Implementation plan: Tracer Bullet (Complexity Tracking)
