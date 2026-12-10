@@ -4,7 +4,7 @@ title: "11. Risks and Technical Debts"
 description: "arc42 section 11: identified technical risks and technical debts, ordered by priority."
 tags: [arc42, architecture, arc42-section-11]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T19:44:07Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T21:06:00Z" }
 sources:
   - id: arc42-section-11
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/11_technical_risks.adoc
@@ -92,7 +92,7 @@ sources:
     resource: /architecture/decisions/adr-0019-dev-on-k3s-apps-via-argocd.md
     title: "ADR-0019: dev on k3s-apps through ArgoCD; test and prod undeployed"
   - id: worker-main
-    resource: "repository file services/agent-runtime/cmd/worker/main.rs at commit 9bb01e5, and the agent-runtime log on k3s-apps of 2026-12-10 (outside the bundle)"
+    resource: "repository file services/agent-runtime/cmd/worker/main.rs at commits 9bb01e5 (fault) and cd53bb8 (fix, task T208), and the agent-runtime log on k3s-apps of 2026-12-10 (outside the bundle)"
     title: "agent-runtime worker entry point; worker shutdown on a missing Temporal namespace"
 ---
 
@@ -121,7 +121,7 @@ The owner has not set the order of the debts. They are listed by their effect on
 | Debt | Detail | Measure |
 | --- | --- | --- |
 | test and prod undeployed | Since 2026-12-10 only dev runs, on k3s-apps.[^adr-0019] The `evals-test` gate needs the test stack, so no promotion to prod can pass it, and no new SC-007 record in test is possible. dev and prod use the same namespaces on k3s-apps.[^adr-0019][^test-readme] | Redeploy test with the steps at the top of `test/README.md` before the next prod promotion. Move or undeploy dev before a prod deploy.[^test-readme][^prod-readme] |
-| Worker stays Ready when its Temporal namespace is missing | If agent-runtime starts before the Temporal namespace exists, its worker shuts down, but the process keeps running and the pod stays Ready. Runs then never start.[^worker-main] | Restart agent-runtime after the namespace is created (`dev/README.md`, setup).[^dev-readme] Later: exit with an error when the worker stops on its own, so the pod restarts. |
+| Worker stays Ready when its Temporal namespace is missing (resolved) | If agent-runtime started before the Temporal namespace existed, its worker stopped, but the process kept running and the pod stayed Ready. Runs then never started.[^worker-main] | Resolved by task T208 (CI run `48641910108`, on dev since commit `99e510d`): the worker waits about 30 s for the namespace, and exits 1 if it is still missing or if the worker stops without a shutdown signal; the kubelet restarts it.[^worker-main] |
 | Services not deployed in prod | test runs the services through ArgoCD with the CI digests.[^test-readme] The prod path exists in the repository: `tools/promote.sh prod` copies the test digests only after a passed `evals-gate-test` job, and `prod/argocd-services.yaml` holds the service Applications.[^promote] Nothing is applied: the prod overlays still pin the placeholder registry `registry.invalid`.[^overlays] | Follow `prod/README.md`, "Services": promote, commit, push, create the Secrets, apply the Applications. Then start a run from the UI and check that the answer streams.[^prod-readme] |
 | Run limit counts per owner, not per environment | FR-007b limits the running runs per environment.[^spec-fr-007b] control-api counts the running runs under row-level security for `app.owner_id` and locks starts per owner, so the limit applies per owner.[^run-limit-queries] Until sign-in, one fixed owner from configuration owns all runs, so per owner equals per environment.[^adr-0017] The owner decided to keep the limit per owner until sign-in.[^owner-decision-run-limit] | With the sign-in feature: count across owners (e.g. a `SECURITY DEFINER` count function and one start lock), or restate FR-007b per owner. |
 | Real provider path first runs in prod | The constitution gives test an Anthropic API key.[^constitution-v3-0-1] The test broker sends the upstream to the mock model, with a random credential.[^broker-test-overlay][^test-readme] The `x-api-key` path to the provider was not tested live.[^research-r4] So a fault in that path (header, upstream URL, key) shows first in prod. Recorded as a deviation in plan.md Complexity Tracking (task T191, option b).[^plan-test-credential] | Revisit before the first prod deploy: an opt-in live check in test (one short run through `api.anthropic.com` with the test API key, outside the default e2e path).[^plan-test-credential] |

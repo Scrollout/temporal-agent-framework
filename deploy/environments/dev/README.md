@@ -138,6 +138,12 @@ Images of CI run `48619654862` (promoted in commit `2a0b7fc`). Dev Applications 
 - The CLI was built from commit `9bb01e5`.
 - First US1 run: runs never completed. Cause: agent-runtime started before the Temporal namespace existed (setup step 4). After the restart, all checks passed.
 
+### Update: CI run `48641910108` (T208) **[verified 2026-12-10]**
+
+Promoted in commit `99e510d`; ArgoCD synced it. Every pod imageID equals the new dev overlay digests
+(e.g. agent-runtime `sha256:1756e65a2b25…`). `us1_start_stream.sh --context k3s-apps`: 40 passed, 0 failed.
+The port-forward check gave `0`. The worker start path with a missing namespace is covered by unit tests only.
+
 ### Budgets on k3s-apps (T210) **[verified 2026-12-10]**
 
 Same stack as above. Measure:
