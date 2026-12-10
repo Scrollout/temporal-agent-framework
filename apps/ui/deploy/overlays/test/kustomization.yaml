@@ -16,4 +16,4 @@ generatorOptions:
 images:
   - name: ui
     newName: ghcr.io/scrollout/ui
-    digest: sha256:3cd22a703f7bd2d935f4fd20efa86c5b23148a56104095d4ccad66c21ce9bcec
+    digest: sha256:5d93a681479335eefb9b13ea14dfed0adf72e4ab06500b037385ba58c404d7a8
