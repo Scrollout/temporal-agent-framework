@@ -10,6 +10,7 @@ type RunsClientOptions = NonNullable<ConstructorParameters<typeof RunsClient>[1]
 // `events` is not streamed (it returns the body as a string). Use EventSource for
 // /v1/runs/{id}/events.
 export function createApiClient(baseUrl: string, options: RunsClientOptions = {}): RunsClient {
+  ensureRandomUUID(globalThis.crypto);
   // The runtime refuses a plain-http URL unless told otherwise. In-cluster and dev base URLs are
   // plain http (TLS ends at the edge, if there is one), so a plain-http base URL is allowed.
   return new RunsClient(baseUrl, {
@@ -31,4 +32,21 @@ export function isProblem(value: unknown): value is Problem {
     "status" in value &&
     typeof value.status === "number"
   );
+}
+
+// The runtime gives each request an ID with crypto.randomUUID(). Browsers expose randomUUID only in
+// secure contexts (https or localhost), so a UI served over plain http on a network address (the
+// test edge) failed every call before sending it. getRandomValues exists in every context. The
+// request ID is a correlation value, not a secret.
+export function ensureRandomUUID(
+  cryptoObj: Pick<Crypto, "getRandomValues"> & Partial<Pick<Crypto, "randomUUID">>,
+): void {
+  if (typeof cryptoObj.randomUUID === "function") return;
+  cryptoObj.randomUUID = () => {
+    const b = cryptoObj.getRandomValues(new Uint8Array(16));
+    b[6] = ((b[6] ?? 0) & 0x0f) | 0x40; // version 4
+    b[8] = ((b[8] ?? 0) & 0x3f) | 0x80; // variant 10
+    const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  };
 }
