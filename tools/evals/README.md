@@ -85,7 +85,7 @@ Do this once. Nothing in the repository registers the runner or creates its cred
    kubectl --kubeconfig "$out" config set-credentials evals-gate --token "$token"
    kubectl --kubeconfig "$out" config set-context k3s-ci --cluster k3s-ci --user evals-gate
    chmod 600 "$out"; rm ca.crt
-   kubectl --kubeconfig "$out" --context k3s-ci -n agents get deployments    # must work
+   kubectl --kubeconfig "$out" --context k3s-ci -n agents get deployment control-api    # must work (get by name; no list)
    kubectl --kubeconfig "$out" --context k3s-ci -n agents get secrets        # must be Forbidden
    ```
 

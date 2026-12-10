@@ -41,7 +41,7 @@ jobs:
     runs-on: [self-hosted, k3s-ci]
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: go-task/setup-task@v2
         with:
           version: ${{ env.TASK_VERSION }}
@@ -64,7 +64,7 @@ jobs:
         run: task evals:gate -- --context "$EVAL_KUBE_CONTEXT" --environment "$EVAL_ENVIRONMENT"
       # The result for review: to make it the new baseline, copy it to results/test-baseline.json and commit.
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: evals-test-${{ github.sha }}
           path: tools/evals/results/test-latest.json
