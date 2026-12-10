@@ -82,21 +82,50 @@ Rollback: delete the Application (`kubectl -n argocd delete application network-
   `temporal operator cluster health` → SERVING; Temporal namespace `default` (72h); about 306 MiB.
 - `TARGET_REVISION` is `001-tracer-bullet` until the branch is merged; then set it to `main`.
 
+## Services **[verified 2026-12-10]** (T084)
+
+ArgoCD deploys the services from the branch with the CI image digests (SC-007).
+
+1. CI (push to `001-tracer-bullet` or `main`) builds each image once, pushes it to `ghcr.io/scrollout/<name>`
+   (private), and publishes the artifact `image-digests`.
+2. Promote: `tools/promote.sh test <ci-run-id>` writes the digests into the test overlays. Commit and push.
+3. Applications (`argocd-services.yaml`, applied by `apply-application.sh`): `agents-test` (default
+   ServiceAccounts with the pull Secret, test-only mock model), `credential-broker-test`, `control-api-test`,
+   `agent-runtime-test`, `ui-test`. The migrations run as PreSync hooks.
+4. One-time Secrets on k3s-ci (never in git):
+   - `ghcr-pull` (type `docker-registry`) in `agents` and `agents-sandbox`: a classic PAT with only `read:packages`.
+     `kubectl create secret docker-registry ghcr-pull --docker-server=ghcr.io --docker-username=<user> --docker-password=<pat>`.
+   - `services/control-api/deploy/create-ingest-secret.sh --context k3s-ci --namespace agents`.
+   - `services/credential-broker/deploy/create-credential-secret.sh --context k3s-ci --namespace agents --kind api_key --file <file>`
+     (a random value: the broker upstream in test is the mock model).
+5. Edges (`network/access.yaml`): UI `http://192.168.1.50:30881`, control-api `http://192.168.1.50:30880`.
+   The UI calls the control-api edge; control-api allows the UI origin (CORS).
+
+Reference result (2026-12-10): images of CI run `48531431979`, overlays at commit `64bef52`.
+All Applications Synced and Healthy.
+
+| Check | Result |
+| --- | --- |
+| `us1_start_stream.sh --context k3s-ci` | 37 passed, 0 failed (1 min 41 s) |
+| `us2_stop.sh` | 38 passed, 0 failed (39 s) |
+| `us3_cli.sh` | 92 passed, 0 failed (49 s) |
+| `us4_durability.sh` | 107 passed, 0 failed (4 min 33 s); retry after `kill` 33.4 s, `delete` 5.9 s, `rollout` 5.4 s |
+| `telemetry_check.sh` | 8 passed, 0 failed (1 min 28 s) |
+| Playwright, UI edge (`E2E_UI_URL=http://192.168.1.50:30881`) | 7 passed, 0 failed (3.0 min) |
+| Evals (`tools/evals/results/test-latest.json`) | Within the budgets: idle 14.8 / 9.3 / 4.4 MiB, time to first output p90 6.2 s, stop p90 171 ms, 304 MiB per run (node delta only) |
+
+- The port-forward check gave `0` after each step.
+- Playwright env: `E2E_MOCK_MODEL_URL` = a port-forward to `svc/mock-model`,
+  `E2E_CLI="<cli> --api-url http://192.168.1.50:30880"`,
+  `E2E_RESTART_CMD="kubectl --context k3s-ci -n agents delete pod -l app.kubernetes.io/name=agent-runtime"`.
+- Defects found on test and fixed: control-api had no info-level run logs (`5a2a31a`); the UI called its own
+  origin for `/v1` (`9c61d92`); the UI failed every call outside a secure context (`82b3916`).
+
 ## Open items
 
 - prod deploy on k3s-apps (same steps with `prod/`).
-- Services on k3s-ci (T084, deferred 2026-12-10). Missing pieces, in order:
-  1. Images: CI has never published one. The `image` job of `.github/workflows/ci.yml` runs only on a push to `main`.
-     The repository variables `IMAGE_REGISTRY` and `IMAGE_NAMESPACE` are not set.
-  2. Pins: the test overlays (`services/*/deploy/overlays/test`, `apps/ui/deploy/overlays/test`) pin `registry.invalid` placeholders.
-     Replace them with the CI digests, including `AGENT_RUNTIME_SANDBOX_IMAGE` (SC-007: same digests in prod later).
-  3. Pull access: if the registry is private, create a pull Secret in `agents` and `agents-sandbox` on k3s-ci.
-  4. ArgoCD: no Application exists for the services, `ui`, or `tools/e2e/mock-model/deploy` (test only, never prod).
-  5. Secrets on k3s-ci: `services/control-api/deploy/create-ingest-secret.sh` and
-     `services/credential-broker/deploy/create-credential-secret.sh`. For the e2e scenarios, the broker upstream is the mock model.
-  6. Git: ArgoCD reads branch `001-tracer-bullet` from GitHub. Push it before the sync.
-  7. Run `tools/e2e/*.sh --context k3s-ci` and `tools/e2e/telemetry_check.sh --context k3s-ci`.
-     Then run `task evals:measure -- --context k3s-ci --environment test`.
+- prod UI: `apps/ui/deploy/overlays/prod` still has `apiBaseUrl: ""`. Give it the control-api edge and CORS, as test does.
+- Config changes: the ConfigMaps have no hash suffix, and the UI mounts `config.json` by `subPath`. After a config-only sync, run `kubectl rollout restart` for the changed Deployment.
 
 ## Repository access for ArgoCD **[verified 2026-12-08]**
 

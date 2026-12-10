@@ -3,8 +3,8 @@
     "environment": "test",
     "context": "k3s-ci",
     "date": "2026-12-10",
-    "commit": "9ca6f35+dirty",
-    "duration_s": 237,
+    "commit": "64bef52",
+    "duration_s": 243,
     "nodes": [
       {
         "name": "k3s-ci",
@@ -13,78 +13,79 @@
         "kubelet": "v1.36.5+k3s1"
       }
     ],
-    "model": "mock-model"
+    "model": "mock-model",
+    "note": "k3s-ci, images of CI run 48531431979 (commit 64bef52 overlays). No --node-exec: per-run memory is the node delta only."
   },
   "idle": {
     "control-api": {
-      "memory_mib_max": 12.1,
-      "memory_mib_mean": 12.1,
+      "memory_mib_max": 14.8,
+      "memory_mib_mean": 14.7,
       "cpu_millicores_max": 0.4,
       "cpu_millicores_mean": 0.3,
       "samples": 4
     },
     "agent-runtime": {
-      "memory_mib_max": 9.0,
-      "memory_mib_mean": 8.8,
+      "memory_mib_max": 9.3,
+      "memory_mib_mean": 9.2,
       "cpu_millicores_max": 0.7,
-      "cpu_millicores_mean": 0.3,
+      "cpu_millicores_mean": 0.4,
       "samples": 4
     },
     "credential-broker": {
-      "memory_mib_max": 4.8,
-      "memory_mib_mean": 4.5,
+      "memory_mib_max": 4.4,
+      "memory_mib_mean": 4.4,
       "cpu_millicores_max": 0.2,
-      "cpu_millicores_mean": 0.1,
+      "cpu_millicores_mean": 0.2,
       "samples": 4
     }
   },
   "time_to_first_output_ms": {
     "n": 5,
     "samples": [
-      5637.6,
-      5182.2,
-      5578.4,
-      5511.9,
-      5852.9
+      5528.9,
+      5365.1,
+      6223.9,
+      5937.5,
+      5127.1
     ],
-    "p50": 5578.4,
-    "p90": 5852.9,
-    "max": 5852.9,
-    "mean": 5552.6
+    "p50": 5528.9,
+    "p90": 6223.9,
+    "max": 6223.9,
+    "mean": 5636.5
   },
   "stop_latency_ms": {
     "n": 5,
     "samples": [
-      23.2,
       20.3,
-      21.4,
-      20.5,
-      20.4
+      17.9,
+      25.0,
+      32.8,
+      170.7
     ],
-    "p50": 20.5,
-    "p90": 23.2,
-    "max": 23.2,
-    "mean": 21.1,
+    "p50": 25.0,
+    "p90": 170.7,
+    "max": 170.7,
+    "mean": 53.3,
     "no_text_after_stopped": "5/5",
     "sandbox_pod_gone_ms": {
       "n": 5,
       "samples": [
-        11548.0,
-        11498.0,
-        11482.3,
-        11529.9,
-        11677.6
+        11879.5,
+        11690.9,
+        11858.3,
+        11815.9,
+        13969.2
       ],
-      "p50": 11529.9,
-      "p90": 11677.6,
-      "max": 11677.6,
-      "mean": 11547.2
+      "p50": 11858.3,
+      "p90": 13969.2,
+      "max": 13969.2,
+      "mean": 12242.8
     }
   },
   "run_memory": {
     "runs": 3,
-    "node_idle_mib": 2406.4,
-    "node_busy_mib": 3265.7,
-    "per_run_mib": 286.4
+    "node_idle_mib": 2587.8,
+    "node_busy_mib": 3499.2,
+    "per_run_mib": 303.8
   }
 }
