@@ -138,9 +138,30 @@ Images of CI run `48619654862` (promoted in commit `2a0b7fc`). Dev Applications 
 - The CLI was built from commit `9bb01e5`.
 - First US1 run: runs never completed. Cause: agent-runtime started before the Temporal namespace existed (setup step 4). After the restart, all checks passed.
 
+### Budgets on k3s-apps (T210) **[verified 2026-12-10]**
+
+Same stack as above. Measure:
+`task evals:measure -- --context k3s-apps --environment dev --node-exec "ssh -o BatchMode=yes 192.168.1.51 sudo --"`,
+then `task evals:check -- --environment dev`: **pass**, 0 failures. Result: `tools/evals/results/dev-latest.json`.
+
+| Measure | Result | Budget |
+| --- | --- | --- |
+| control-api idle memory / CPU | 8.6 MiB / 1.0 m | 24 MiB / 10 m |
+| control-api time to first output (p90) | 7196 ms | 10200 ms |
+| control-api stop latency (p90) | 28.4 ms | 500 ms |
+| agent-runtime idle memory / CPU | 13.1 MiB / 1.0 m | 16 MiB / 10 m |
+| agent-runtime memory per run (with the microVM) | 708.8 MiB | 880 MiB |
+| credential-broker idle memory / CPU | 5.5 MiB / 0.2 m | 16 MiB / 10 m |
+
+- The same `--node-exec` choice as the baseline is required. Without it, `check` fails on the method, not on a value.
+- Let the stack settle for a few minutes after other runs. A measure that started right after another one gave
+  idle CPU 41 m (control-api) and 24 m (agent-runtime): the event streams of the stopped runs still polled.
+
 ## Notes
 
 - k3s-apps also runs ArgoCD, cert-manager, Headlamp and kata-system. Dev shares the node (8 CPU, about 15 GiB) with them.
 - Node kernel: 7.0.0-38-generic, packages on hold (ADR-0012).
-- The dev budget baselines (`tools/evals/results/dev-*.json`) were measured on k3s-dev, not on k3s-apps. Measure again before using them.
+- The dev budget baseline (`tools/evals/results/dev-baseline.json`) was measured on k3s-dev. On 2026-12-10 the dev result
+  on k3s-apps passed every budget of that baseline (below, T210). A new baseline for k3s-apps changes the budgets: see
+  `tools/evals/README.md`, "Change a budget".
 - During a rollout, the old pod shows `Completed` for 1 to 2 s, then the ReplicaSet deletes it. This is normal **[verified, T128]**.
