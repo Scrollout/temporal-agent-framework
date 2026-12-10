@@ -5,9 +5,11 @@ kind: Kustomization
 resources:
   - ../../base/network
   - access.yaml
+# The patch selects the egress rule by index (3 = API server rule of the base).
+# A new egress rule in the base shifts it: `task network-api-address` then fails.
 patches:
   - target: {kind: NetworkPolicy, name: agent-runtime, namespace: agents}
     patch: |-
       - op: replace
-        path: /spec/egress/2/to/0/ipBlock/cidr
+        path: /spec/egress/3/to/0/ipBlock/cidr
         value: 192.168.1.51/32

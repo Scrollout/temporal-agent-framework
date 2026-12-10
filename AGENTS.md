@@ -28,7 +28,7 @@ Run `task --list` from the repo root. It lists every task with a description, e.
 - Each component has its own `Taskfile.yml`. In a component directory, `task <name>` works too.
 - `task <component>:ci` runs exactly what CI runs for that component. CI calls the same tasks.
 - To change a build, lint, or test command: edit the Taskfile, not `ci.yml` or this file.
-- `task checks` runs the repository checks: contracts, knowledge, no SQL in Rust code, config rollout, promote gating, shellcheck.
+- `task checks` runs the repository checks: contracts, knowledge, no SQL in Rust code, config rollout, network API address, promote gating, shellcheck.
 - End-to-end tests run against a cluster, e.g. `tools/e2e/us1_start_stream.sh --context <ctx>`. Records: `deploy/environments/dev/README.md`.
 - UI browser tests: Playwright in `apps/ui/tests/e2e/`. Environment variables: `deploy/environments/dev/README.md`.
 - Telemetry check: `tools/e2e/telemetry_check.sh --context <ctx>` (run ID in traces and logs, no secrets).

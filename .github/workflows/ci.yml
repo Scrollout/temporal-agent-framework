@@ -149,7 +149,7 @@ jobs:
           version: ${{ env.TASK_VERSION }}
           checksum: ${{ env.TASK_SHA256 }}
       # kubectl (with kustomize) is preinstalled on ubuntu-latest. The check renders offline; no cluster.
-      - run: kubectl version --client && task config-rollout
+      - run: kubectl version --client && task config-rollout && task network-api-address
 
   typespec:
     # One job per API directory. The control-api name `typespec` becomes `typespec (<dir>)`.

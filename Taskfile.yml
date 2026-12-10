@@ -47,6 +47,10 @@ tasks:
       - tools/checks/test-config-rollout.sh
       - tools/checks/config-rollout.py
 
+  network-api-address:
+    desc: Render the test and prod network overlays offline; the API server address patch must apply (T189)
+    cmd: tools/checks/network-api-address.py
+
   promote:
     desc: Test the prod gating of tools/promote.sh offline (fake gh, temp Git repository; T179)
     cmd: tools/checks/test-promote.sh
@@ -66,5 +70,6 @@ tasks:
       - task: knowledge
       - task: no-sql-in-code
       - task: config-rollout
+      - task: network-api-address
       - task: promote
       - task: shellcheck
