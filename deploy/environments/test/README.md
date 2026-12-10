@@ -8,9 +8,9 @@
 > Redeploy:
 > 1. Create the Secrets on k3s-ci: Steps, item 1, and Services, item 4. The ingest key and the database passwords are new random values.
 > 2. Run `deploy/environments/test/apply-application.sh` (Steps, item 2). Wait for Synced and Healthy.
-> 3. Create the Temporal namespace (Steps, item 3), then run `kubectl --context k3s-ci -n agents rollout restart deploy/agent-runtime`.
-> 4. Recreate the evals gate access in `agents` (`tools/evals/runner-rbac.yaml`, `tools/evals/README.md`, "CI gate on test").
->    The ClusterRoleBinding `evals-gate` stayed on k3s-ci; the ServiceAccount and token Secret were deleted with `agents`.
+> 3. Create the Temporal namespace (Steps, item 3). agent-runtime waits for it and restarts by itself if it is late (T208).
+> 4. Recreate the evals gate access (`tools/evals/runner-rbac.yaml`, `tools/evals/README.md`, "CI gate on test").
+>    All of it was deleted: the ServiceAccount and token Secret with `agents`, the ClusterRole and ClusterRoleBinding `evals-gate` by hand.
 > 5. Check the digests and run the e2e scripts (Services, reference result).
 
 Target: test (cluster `k3s-ci`). **[unverified]**: written and checked offline only. The clusters were stopped when this was written;

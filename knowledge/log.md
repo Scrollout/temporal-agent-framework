@@ -1,6 +1,7 @@
 # Directory Update Log
 
 ## 2026-12-10
+* **Update**: Regenerated `viz.html` (31 concepts, 66 link edges) with the OKF reference viewer at upstream commit dfef2d1 (`reference_agent.viewer.generate_visualization`). It matches `docs/knowledge-graph.md`. The old view still showed a removed link from 10 to 11 and no ADR-0019.
 * **Creation**: Added draft [ADR-0019](architecture/decisions/adr-0019-dev-on-k3s-apps-via-argocd.md): dev moves from the WSL2 distro k3s-dev to k3s-apps, synced by ArgoCD, LAN access only; test and prod are undeployed but stay in the repository. Marked the dev part of [ADR-0012](architecture/decisions/adr-0012-k3s-hosting-and-environment-mapping.md) as superseded; updated [9](architecture/09-architecture-decisions.md).
 * **Update**: [ADR-0013](architecture/decisions/adr-0013-telemetry-export-and-collector.md): dev installs the collector with Application `otel-collector-dev`, not `install.sh` (removed). [7](architecture/07-deployment-view.md): dev runs on k3s-apps through ArgoCD (CI run `48619654862`, all checks passed); test and prod undeployed. [11](architecture/11-risks-and-technical-debt.md): added the debts "test and prod undeployed" (no `evals-test` gate, shared namespaces on k3s-apps) and "Worker stays Ready when its Temporal namespace is missing".
 * **Update**: Recorded the run-token rejection answer of the broker (task T202) in [5](architecture/05-building-block-view.md): `403` `permission_error` with a fixed body; an upstream `401` or `403` passes through.
