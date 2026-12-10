@@ -122,6 +122,7 @@ To revoke access: delete the Secret `agents/evals-gate-token` on k3s-ci, and rem
 | Memory per run, 3 runs | node delta 505.5 MiB; microVM RSS 700.5 MiB | 880 MiB |
 
 - The time to first output is mostly the Kata pod start.
+- One warm-up run comes before the 5 counted runs (`--warmup-runs`, default 1). After a promotion, the first run pulls the new runner image (about 18 s on k3s-ci).
 - The sandbox pod is gone about 11.5 s to 12.5 s after the stop (informational, not budgeted).
 - The node has 8 CPU and 15.7 GiB. With 880 MiB per run, memory allows about 15 running runs.
 

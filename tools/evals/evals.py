@@ -577,10 +577,12 @@ def measure_idle(stack: Stack, samples: int) -> dict:
     return out
 
 
-def measure_ttfo(stack: Stack, n: int) -> dict:
+def measure_ttfo(stack: Stack, n: int, warmup: int = 1) -> dict:
+    """p90 of n runs. The first `warmup` runs are not counted: after a promotion the node pulls
+    the new runner image on the first run (about 18 s on k3s-ci), which is not the run start."""
     stack.mock_reply("eval: first output.", 5, 20)
     values = []
-    for i in range(n):
+    for i in range(warmup + n):
         t0 = time.monotonic()
         run_id = stack.start(f"eval ttfo {i}")
         es = EventStream(stack.api, run_id, stack.timeout)
@@ -591,7 +593,10 @@ def measure_ttfo(stack: Stack, n: int) -> dict:
         values.append((es.first_chunk - t0) * 1000)
         if stack.wait_final(run_id) != "completed":
             raise RuntimeError(f"run {run_id} did not complete")
-        log(f"time to first output {i + 1}/{n}: {values[-1]:.0f} ms")
+        if i < warmup:
+            log(f"time to first output, warm-up {i + 1}/{warmup}: {values.pop():.0f} ms (not counted)")
+        else:
+            log(f"time to first output {i - warmup + 1}/{n}: {values[-1]:.0f} ms")
         stack.wait_no_sandbox()
     return summary(values)
 
@@ -721,7 +726,7 @@ def cmd_measure(args: argparse.Namespace) -> int:
         log("idle")
         idle = measure_idle(stack, args.idle_samples)
         log("time to first output")
-        ttfo = measure_ttfo(stack, args.runs)
+        ttfo = measure_ttfo(stack, args.runs, args.warmup_runs)
         log("stop latency")
         stop = measure_stop(stack, args.runs)
         log("memory per run")
@@ -889,6 +894,8 @@ def measure_args(m: argparse.ArgumentParser) -> None:
     m.add_argument("--mock-url", default=os.environ.get("EVAL_MOCK_URL"))
     m.add_argument("--runs", type=int, default=int(os.environ.get("EVAL_RUNS", "5")),
                    help="runs per latency measure (default 5)")
+    m.add_argument("--warmup-runs", type=int, default=int(os.environ.get("EVAL_WARMUP_RUNS", "1")),
+                   help="runs before the time to first output that are not counted (default 1)")
     m.add_argument("--concurrent", type=int, default=int(os.environ.get("EVAL_CONCURRENT", "3")),
                    help="running runs for the memory measure; at most the configured maximum")
     m.add_argument("--idle-samples", type=int, default=int(os.environ.get("EVAL_IDLE_SAMPLES", "4")))

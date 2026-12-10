@@ -183,5 +183,33 @@ class Deployed(unittest.TestCase):
                 self.assertIsNotNone(evals.rollout_pending(deployment(self.REF, **kw), self.REF))
 
 
+class FirstOutput(unittest.TestCase):
+    """The warm-up run (cold image pull after a promotion) is not counted in the time to first output."""
+
+    def test_warmup_run_is_not_counted(self):
+        delays = iter([18.0, 6.0, 5.0, 4.0])   # seconds to the first chunk; the first run pulls the image
+        clock = {"now": 0.0}
+
+        class Stream:
+            def __init__(self, api, run_id, timeout):
+                self.first_chunk, self.error, self.states = None, None, []
+
+            def start(self):
+                pass
+
+            def join(self, timeout):
+                self.first_chunk = clock["now"] + next(delays)
+
+        stack = mock.Mock(api="http://api", timeout=60)
+        stack.wait_final.return_value = "completed"
+        with mock.patch.object(evals, "EventStream", Stream), \
+                mock.patch.object(evals.time, "monotonic", lambda: clock["now"]), \
+                mock.patch.object(evals, "log"):
+            result = evals.measure_ttfo(stack, 3, warmup=1)
+        self.assertEqual(stack.start.call_count, 4)
+        self.assertEqual(result["samples"], [6000.0, 5000.0, 4000.0])
+        self.assertEqual(result["max"], 6000.0)
+
+
 if __name__ == "__main__":
     unittest.main()
