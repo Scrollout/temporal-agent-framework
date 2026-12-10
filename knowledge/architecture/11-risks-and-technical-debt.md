@@ -55,12 +55,6 @@ sources:
   - id: evals
     resource: "repository files tools/evals/README.md and tools/evals/RUBRIC.md at the working tree of 2026-12-10 (outside the bundle)"
     title: "Evals: budgets per environment, gate, CI gate on test"
-  - id: evals-test-workflow
-    resource: "repository file .github/workflows/evals-test.yml at the working tree of 2026-12-10 (outside the bundle)"
-    title: "Budget gate on test (self-hosted runner)"
-  - id: owner-status
-    resource: "Claude Code session of 2026-12-10 (T168): runner registration is a one-time owner step in tools/evals/README.md; not done at the time of writing (not stored in the repository)"
-    title: "Session notes (T168): CI runner for k3s-ci not registered yet"
   - id: test-readme
     resource: "repository file deploy/environments/test/README.md at the working tree of 2026-12-10 (outside the bundle)"
     title: "Test environment: services, reference result, open items"
@@ -94,7 +88,6 @@ The owner has not set the order of the debts. They are listed by their effect on
 | Debt | Detail | Measure |
 | --- | --- | --- |
 | Services not deployed in prod | test runs the services through ArgoCD with the CI digests.[^test-readme] The prod overlays still pin the placeholder registry `registry.invalid`.[^overlays] No ArgoCD Application exists for the services in prod.[^argocd-apps] | Deploy prod on k3s-apps with the same steps as test, from `prod/`. Then start a run from the UI and check that the answer streams.[^test-readme] |
-| CI budget gate on test not active | test has its own baseline and budgets.[^evals] `.github/workflows/evals-test.yml` measures each promoted build on k3s-ci and fails on a regression. It runs only on a self-hosted runner with the labels `self-hosted` and `k3s-ci`.[^evals-test-workflow] The owner has not registered this runner yet.[^owner-status] Until then, CI checks only the committed results; it does not measure.[^evals] | Register the runner (`tools/evals/README.md`, "One-time runner setup").[^evals] |
 | No telemetry backend | The collector prints telemetry with a debug exporter. There is no backend and no retention.[^adr-0013] | Choose a backend in a later decision. |
 | Formal verification not built | ADR-0016 decides Verus for security-critical Rust functions. No crate has Verus configuration yet.[^adr-0016] | Opt in the first crate when the owner approves ADR-0016. |
 
@@ -114,7 +107,5 @@ The owner has not set the order of the debts. They are listed by their effect on
 [^adr-0013]: ADR-0013: Telemetry export and OpenTelemetry Collector
 [^adr-0016]: ADR-0016: Verus for formal verification of security-critical Rust logic
 [^evals]: Evals: budgets per environment, gate, CI gate on test
-[^evals-test-workflow]: Budget gate on test (self-hosted runner)
-[^owner-status]: Session notes (T168): CI runner for k3s-ci not registered yet
 [^test-readme]: Test environment: services, reference result, open items
 [^dev-readme]: Dev environment: services and end-to-end records

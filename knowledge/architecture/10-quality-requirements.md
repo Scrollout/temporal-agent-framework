@@ -30,9 +30,9 @@ sources:
   - id: evals-test-workflow
     resource: "repository file .github/workflows/evals-test.yml at the working tree of 2026-12-10 (outside the bundle)"
     title: "Budget gate on test (self-hosted runner)"
-  - id: owner-status
-    resource: "Claude Code session of 2026-12-10 (T168): runner registration is a one-time owner step in tools/evals/README.md; not done at the time of writing (not stored in the repository)"
-    title: "Session notes (T168): CI runner for k3s-ci not registered yet"
+  - id: gate-run
+    resource: "GitHub Actions run 48559782158 of evals-test.yml on 2026-12-10 (runner k3s-ci-evals; outside the repository)"
+    title: "First green run of the budget gate on test"
   - id: test-readme
     resource: "repository file deploy/environments/test/README.md at the working tree of 2026-12-10 (outside the bundle)"
     title: "Test environment: services and reference result"
@@ -92,8 +92,8 @@ has no budget of its own; its memory is inside the per-run budget of agent-runti
 environment, on a hosted runner without a cluster.[^evals] After each promotion to test,
 `.github/workflows/evals-test.yml` waits until k3s-ci runs the promoted digests, measures, and fails
 on a regression.[^evals-test-workflow] That job needs a self-hosted runner with the labels
-`self-hosted` and `k3s-ci`.[^evals-test-workflow] The owner has not registered this runner yet, so the
-gate on test is built but not active.[^owner-status]
+`self-hosted` and `k3s-ci`.[^evals-test-workflow] The runner `k3s-ci-evals` is registered; the first gate run
+passed on 2026-12-10 with all test results within the budgets.[^gate-run]
 
 ## Quality Scenarios
 
@@ -122,6 +122,6 @@ Status "verified in dev" or "verified in test" means a recorded test result on t
 [^dev-readme]: Dev environment: end-to-end records
 [^test-results]: Eval result and baseline of test (k3s-ci, 2026-12-10)
 [^evals-test-workflow]: Budget gate on test (self-hosted runner)
-[^owner-status]: Session notes (T168): CI runner for k3s-ci not registered yet
+[^gate-run]: First green run of the budget gate on test
 [^test-readme]: Test environment: services and reference result
 [^plan]: Implementation plan: Tracer Bullet (Constitution Check)

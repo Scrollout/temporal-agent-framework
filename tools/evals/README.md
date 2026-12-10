@@ -62,7 +62,7 @@ For test: take the result from the `evals-test-<sha>` artifact of a green gate r
 Do this once. Nothing in the repository registers the runner or creates its credentials.
 
 1. **Host**: a Linux machine that reaches the k3s-ci API server (e.g. `https://192.168.1.50:6443`).
-   Install `kubectl`, `git`, `curl`, and Python 3.11+ with `venv` (`python3-venv`).
+   Install `kubectl`, `git`, `curl`, and Python 3.11+ with `venv` (the `python3.X-venv` package of the installed Python, e.g. `python3.14-venv`; without it the venv has no pip).
    The port-forwards go through the API server: the host needs no other port.
 2. **Access on k3s-ci**: apply the least-privilege ServiceAccount `evals-gate` from an admin context:
 
