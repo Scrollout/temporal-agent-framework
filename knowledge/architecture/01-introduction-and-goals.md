@@ -6,28 +6,29 @@ tags: [arc42, architecture, arc42-section-01]
 status: draft
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T08:45:00Z" }
 sources:
-  - id: arc42-section-1
-    resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/01_introduction_and_goals.adoc
-    title: "arc42 template (EN), section 1: Introduction and Goals"
   - id: owner-requirements
-    resource: "requirements stated by the project owner in the Claude Code session of 2026-12-08 (not stored in the repository)"
-    title: "Owner requirements (session notes)"
+    resource: "requirements stated by the project owner in the Claude Code session of 2026-12-08: business goal (Claude agents on Temporal with a delegated credential they never see) and the long-term capabilities (not stored in the repository)"
+    title: "Owner requirements 2026-12-08: business goal and long-term capabilities"
   - id: constitution-v3-0-1
-    resource: "repository file .specify/memory/constitution.md at commit 1efef05 (outside the bundle)"
-    title: "Project constitution v3.0.1"
+    resource: https://github.com/Scrollout/temporal-agent-framework/blob/1efef05c48e0b73284ecb5a3b0fb65e0b790ddf5/.specify/memory/constitution.md
+    title: "Constitution v3.0.1: nine principles, principle I NON-NEGOTIABLE, component definition"
+    last_modified: "2026-12-09T22:43:42+02:00"
   - id: spec
-    resource: "repository file specs/001-tracer-bullet/spec.md at commit 35623a2 (outside the bundle)"
-    title: "Feature specification: Tracer Bullet (001-tracer-bullet)"
+    resource: https://github.com/Scrollout/temporal-agent-framework/blob/35623a2f9501dffe1ceb6b001cb367febe6bb894/specs/001-tracer-bullet/spec.md
+    title: "spec.md (Draft, 2026-12-08): tracer-bullet scope, FR-001 to FR-014, success criteria"
+    last_modified: "2026-12-09T22:43:42+02:00"
   - id: service-yaml
-    resource: "repository files services/*/service.yaml at commit 35623a2 (outside the bundle)"
-    title: "Service descriptors (owner, budgets)"
+    resource: https://github.com/Scrollout/temporal-agent-framework/tree/35623a2f9501dffe1ceb6b001cb367febe6bb894/services
+    title: "services/*/service.yaml: owner Scrollout for each service"
+    last_modified: "2026-12-10T10:17:14+02:00"
   - id: agents-md
-    resource: "repository file AGENTS.md at commit 35623a2 (outside the bundle)"
-    title: "Instructions for AI coding agents"
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/35623a2f9501dffe1ceb6b001cb367febe6bb894/AGENTS.md?plain=1#L87-L94"
+    title: "AGENTS.md Knowledge base: agents use the OKF skills on knowledge/"
+    last_modified: "2026-12-10T10:17:14+02:00"
 ---
 
 This section states what the Temporal Agent Framework must do, its top quality goals, and who
-needs this documentation.[^arc42-section-1]
+needs this documentation.
 It covers the long-term goals and the scope built so far: the tracer bullet `001-tracer-bullet`.
 
 ## Requirements Overview
@@ -93,9 +94,8 @@ The measures and the other quality requirements are in [Quality Requirements](10
 
 Named people and contact details are not recorded yet.
 
-[^arc42-section-1]: arc42 template (EN), section 1: Introduction and Goals
-[^owner-requirements]: Owner requirements (session notes)
-[^constitution-v3-0-1]: Project constitution v3.0.1
-[^spec]: Feature specification: Tracer Bullet (001-tracer-bullet)
-[^service-yaml]: Service descriptors (owner, budgets)
-[^agents-md]: Instructions for AI coding agents
+[^owner-requirements]: Owner requirements 2026-12-08: business goal and long-term capabilities
+[^constitution-v3-0-1]: Constitution v3.0.1: nine principles, principle I NON-NEGOTIABLE, component definition
+[^spec]: spec.md (Draft, 2026-12-08): tracer-bullet scope, FR-001 to FR-014, success criteria
+[^service-yaml]: services/*/service.yaml: owner Scrollout for each service
+[^agents-md]: AGENTS.md Knowledge base: agents use the OKF skills on knowledge/

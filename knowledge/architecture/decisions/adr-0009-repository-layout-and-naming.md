@@ -3,29 +3,49 @@ type: Architecture Decision
 title: "ADR-0009: Repository layout and naming"
 description: "A monorepo of vertical slices under services/, with shared technical code in libs/ and API clients in apps/."
 tags: [adr, repository, naming, modularity]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-08T16:48:46Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T22:59:12Z" }
 sources:
   - id: constitution-extract
-    resource: "repository file specs/_backlog/constitution-extract.md at commit 073a38a (outside the bundle; not in force)"
-    title: "Extracted constitution detail (draft v2.1.0, not in force)"
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/073a38a4c6f9281bb5ff5ee15936d7513a0af5ed/specs/_backlog/constitution-extract.md?plain=1#L317-L384"
+    title: "constitution draft v2.1.0 extract (not in force): repository layout, naming, CI checks"
+    last_modified: "2026-12-08T18:17:54+02:00"
   - id: constitution
-    resource: "repository file .specify/memory/constitution.md at commit 073a38a (outside the bundle)"
-    title: "Project constitution v3.0.0"
-    last_modified: "2026-12-08T16:17:54Z"
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/073a38a4c6f9281bb5ff5ee15936d7513a0af5ed/.specify/memory/constitution.md?plain=1#L84-L107"
+    title: "constitution v3.0.0 principles VIII and IX: names not hardcoded; vertical slices"
+    last_modified: "2026-12-08T18:17:54+02:00"
   - id: owner-decisions
-    resource: "decisions stated by the project owner in the Claude Code session of 2026-12-08, after the first documentation commit (not stored in the repository)"
-    title: "Owner decisions (session notes)"
+    resource: "project owner, Claude Code session of 2026-12-08, after the first documentation commit: approved the repository layout and naming of ADR-0009; not stored in the repository"
+    title: "Owner decision 2026-12-08: repository layout and naming approved"
+  - id: owner-reasons
+    resource: "decision stated by the project owner in the Claude Code session of 2026-12-11: confirmed the reasons for ADR-0008, ADR-0009, ADR-0012, and ADR-0019 (not stored in the repository)"
+    title: "Owner decision 2026-12-11: reasons for ADR-0008, 0009, 0012, 0019 confirmed"
+  - id: adr-log
+    resource: /log.md
+    title: "Bundle log 2026-12-08: ADR-0009 added as draft, then approved"
 ---
+
+# Repository layout and naming
 
 A monorepo of vertical slices under services/, with shared technical code in libs/ and API clients
 in apps/.
 
-## Context
+**Status:** accepted · **Date:** 2026-12-08 (proposed 2026-12-08) · **Decision-makers:** project owner[^adr-log]
+
+## Context and Problem Statement
 
 The system is a set of vertical slices that can each move to their own repository
 ([ADR-0006](adr-0006-modular-vertical-slices.md)).[^constitution]
 
-## Decision
+## Considered Options
+
+* Monorepo of vertical slices under `services/`, shared libraries in `libs/`, API clients in `apps/`
+
+## Decision Outcome
+
+Chosen option: "Monorepo of vertical slices under `services/`, shared libraries in `libs/`, API
+clients in `apps/`", because Principle IX requires each slice to be buildable, testable, and
+deployable on its own, and movable to its own repository without code changes;[^constitution] one
+folder per slice keeps that boundary visible.[^owner-reasons]
 
 The layout and naming below come from the extracted constitution detail.[^constitution-extract]
 The project owner approved them.[^owner-decisions]
@@ -64,11 +84,17 @@ The project owner approved them.[^owner-decisions]
   start with `<service>.`, e.g. `agent-runtime.sessions`.
 * Each service has its deployment in its own `deploy/` directory with one overlay per environment.
 
-## Consequences
+### Consequences
 
-* CI checks import boundaries and builds each service on its own.[^constitution-extract]
-* Names in the patterns come from configuration, not from code literals.[^constitution]
+* Neutral, because names in the patterns come from configuration, not from code
+  literals.[^constitution]
 
-[^constitution-extract]: Extracted constitution detail (draft v2.1.0, not in force)
-[^constitution]: Project constitution v3.0.0
-[^owner-decisions]: Owner decisions (session notes)
+### Confirmation
+
+CI checks import boundaries and builds each service on its own.[^constitution-extract]
+
+[^constitution-extract]: constitution draft v2.1.0 extract (not in force): repository layout, naming, CI checks
+[^constitution]: constitution v3.0.0 principles VIII and IX: names not hardcoded; vertical slices
+[^owner-decisions]: Owner decision 2026-12-08: repository layout and naming approved
+[^owner-reasons]: Owner decision 2026-12-11: reasons for ADR-0008, 0009, 0012, 0019 confirmed
+[^adr-log]: Bundle log 2026-12-08: ADR-0009 added as draft, then approved

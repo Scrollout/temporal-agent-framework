@@ -6,42 +6,40 @@ tags: [arc42, architecture, arc42-section-12]
 status: draft
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T08:45:00Z" }
 sources:
-  - id: arc42-section-12
-    resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/12_glossary.adoc
-    title: "arc42 template (EN), section 12: Glossary"
   - id: constitution-v3-0-1
-    resource: "repository file .specify/memory/constitution.md at commit 1efef05 (outside the bundle)"
-    title: "Project constitution v3.0.1"
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/1efef05c48e0b73284ecb5a3b0fb65e0b790ddf5/.specify/memory/constitution.md"
+    title: "constitution v3.0.1: principles I, II, IV, IX; three environments; Constitution Check; component"
+    last_modified: "2026-12-09T22:43:42+02:00"
   - id: constitution-extract
-    resource: "repository file specs/_backlog/constitution-extract.md at commit 073a38a (outside the bundle; not in force)"
-    title: "Extracted constitution detail (draft v2.1.0, not in force)"
-  - id: temporal
-    resource: "https://temporal.io/"
-    title: "Temporal"
-  - id: verus-guide-overview
-    resource: https://verus-lang.github.io/verus/guide/
-    title: "Verus guide: overview"
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/073a38a4c6f9281bb5ff5ee15936d7513a0af5ed/specs/_backlog/constitution-extract.md?plain=1#L64-L74"
+    title: "constitution draft v2.1.0 extract III (not in force): handoff, transfer, subagent"
+    last_modified: "2026-12-08T18:17:54+02:00"
   - id: adr-0017
     resource: /architecture/decisions/adr-0017-data-ownership-rls-cls.md
-    title: "ADR-0017: Data ownership, row-level security, and column-level security"
+    title: "ADR-0017: RLS on owner_id and column-level grants (CLS)"
   - id: spec
-    resource: "repository file specs/001-tracer-bullet/spec.md at commit 35623a2 (outside the bundle)"
-    title: "Feature specification: Tracer Bullet (Purpose, Key Entities)"
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/35623a2f9501dffe1ceb6b001cb367febe6bb894/specs/001-tracer-bullet/spec.md"
+    title: "spec.md Purpose and Key Entities: tracer bullet, run, credential use record"
+    last_modified: "2026-12-09T22:43:42+02:00"
   - id: data-model
-    resource: "repository file specs/001-tracer-bullet/data-model.md at commit 35623a2 (outside the bundle)"
-    title: "Data model: Tracer Bullet"
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/35623a2f9501dffe1ceb6b001cb367febe6bb894/specs/001-tracer-bullet/data-model.md?plain=1#L5-L42"
+    title: "data-model.md Run and OutputChunk: final states never change; seq starts at 1"
+    last_modified: "2026-12-09T01:10:15+02:00"
   - id: internal-contracts
-    resource: "repository file specs/001-tracer-bullet/contracts/internal-contracts.md at commit 35623a2 (outside the bundle)"
-    title: "Internal contracts: run workflow, ingest API, broker API, sandbox runner"
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/35623a2f9501dffe1ceb6b001cb367febe6bb894/specs/001-tracer-bullet/contracts/internal-contracts.md"
+    title: "internal-contracts.md sections 1-4: RunWorkflow, ingest API, rtk_ run tokens, sandbox runner"
+    last_modified: "2026-12-10T03:00:23+02:00"
   - id: evals
-    resource: "repository files tools/evals/README.md and tools/evals/RUBRIC.md at commit 35623a2 (outside the bundle)"
-    title: "Evals: budget measurements and rubric"
+    resource: "https://github.com/Scrollout/temporal-agent-framework/tree/35623a2f9501dffe1ceb6b001cb367febe6bb894/tools/evals"
+    title: "tools/evals README.md and RUBRIC.md: evals with the mock model set budgets; CI fails above"
+    last_modified: "2026-12-10T10:17:14+02:00"
   - id: e2e
-    resource: "repository file tools/e2e/mock-model/README.md at commit 35623a2 (outside the bundle)"
-    title: "Mock model server"
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/35623a2f9501dffe1ceb6b001cb367febe6bb894/tools/e2e/mock-model/README.md?plain=1#L3-L5"
+    title: "mock-model README: test-only Messages API mock; records headers; never in prod"
+    last_modified: "2026-12-09T12:57:50+02:00"
 ---
 
-This glossary defines the domain and technical terms that people use about the framework.[^arc42-section-12]
+This glossary defines the domain and technical terms that people use about the framework.
 Use these terms, not synonyms.
 
 | Term | Definition |
@@ -68,20 +66,17 @@ Use these terms, not synonyms.
 | Sandbox pod | The Kata pod `run-<runId>` in which the sandbox runner executes one run.[^internal-contracts] |
 | Sandbox runner | The TypeScript process in the sandbox pod that calls the model through credential-broker and writes JSON lines to stdout.[^internal-contracts] |
 | Subagent | A child agent that a parent agent starts, with a narrower tool set, budget, and context.[^constitution-extract] |
-| Temporal | The durable-execution platform of the project.[^temporal] |
+| Temporal | The durable-execution platform of the project ([ADR-0001](decisions/adr-0001-temporal-durable-execution.md)). |
 | Tracer bullet | The first feature: the thinnest path through every layer of the framework, kept as the skeleton of the product.[^spec] |
 | Transfer | One or more agents receive a task and report their results back.[^constitution-extract] |
-| Verus | A static verifier for Rust that proves code meets its specification, with no run-time checks.[^verus-guide-overview] |
+| Verus | A static verifier for Rust that proves code meets its specification, with no run-time checks ([ADR-0016](decisions/adr-0016-verus-formal-verification.md)). |
 | Vertical slice | One bounded context that is buildable, testable, and deployable on its own.[^constitution-v3-0-1] |
 
-[^arc42-section-12]: arc42 template (EN), section 12: Glossary
-[^constitution-v3-0-1]: Project constitution v3.0.1
-[^constitution-extract]: Extracted constitution detail (draft v2.1.0, not in force)
-[^temporal]: Temporal
-[^verus-guide-overview]: Verus guide: overview
-[^adr-0017]: ADR-0017: Data ownership, row-level security, and column-level security
-[^spec]: Feature specification: Tracer Bullet (Purpose, Key Entities)
-[^data-model]: Data model: Tracer Bullet
-[^internal-contracts]: Internal contracts: run workflow, ingest API, broker API, sandbox runner
-[^evals]: Evals: budget measurements and rubric
-[^e2e]: Mock model server
+[^constitution-v3-0-1]: constitution v3.0.1: principles I, II, IV, IX; three environments; Constitution Check; component
+[^constitution-extract]: constitution draft v2.1.0 extract III (not in force): handoff, transfer, subagent
+[^adr-0017]: ADR-0017: RLS on owner_id and column-level grants (CLS)
+[^spec]: spec.md Purpose and Key Entities: tracer bullet, run, credential use record
+[^data-model]: data-model.md Run and OutputChunk: final states never change; seq starts at 1
+[^internal-contracts]: internal-contracts.md sections 1-4: RunWorkflow, ingest API, rtk_ run tokens, sandbox runner
+[^evals]: tools/evals README.md and RUBRIC.md: evals with the mock model set budgets; CI fails above
+[^e2e]: mock-model README: test-only Messages API mock; records headers; never in prod

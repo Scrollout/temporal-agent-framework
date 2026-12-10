@@ -6,30 +6,29 @@ tags: [arc42, architecture, arc42-section-06]
 status: draft
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T17:34:32Z" }
 sources:
-  - id: arc42-section-6
-    resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/06_runtime_view.adoc
-    title: "arc42 template (EN), section 6: Runtime View"
   - id: internal-contracts
-    resource: "repository file specs/001-tracer-bullet/contracts/internal-contracts.md at commit 270c207 (outside the bundle)"
-    title: "Internal contracts: run workflow, ingest API, broker API, sandbox runner, CLI"
+    resource: https://github.com/Scrollout/temporal-agent-framework/blob/270c20756994e59cf72f002053876ac314e634d7/specs/001-tracer-bullet/contracts/internal-contracts.md
+    title: "internal-contracts.md: RunWorkflow input, token Secret, timeouts, worker loss, CLI exit codes"
+    last_modified: "2026-12-10T03:00:23+02:00"
   - id: workflow-code
-    resource: "repository file services/agent-runtime/internal/workflows/run.rs at commit 270c207 (outside the bundle)"
-    title: "RunWorkflow module header"
+    resource: https://github.com/Scrollout/temporal-agent-framework/blob/270c20756994e59cf72f002053876ac314e634d7/services/agent-runtime/internal/workflows/run.rs
+    title: "run.rs RunWorkflow: cleanup order, 3 sandbox errors, redacted reason of 500 chars"
+    last_modified: "2026-12-10T03:00:23+02:00"
   - id: sandbox-code
-    resource: "repository file services/agent-runtime/internal/activities/sandbox.rs at commit 270c207 (outside the bundle)"
-    title: "executeInSandbox module header"
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/270c20756994e59cf72f002053876ac314e634d7/services/agent-runtime/internal/activities/sandbox.rs#L1-L53"
+    title: "sandbox.rs header: prompt env var, chunk batches, heartbeat lastSeq, reattach, no pod delete"
+    last_modified: "2026-12-10T02:11:02+02:00"
   - id: control-api-code
-    resource: "repository directory services/control-api/internal/ at commit 270c207 (outside the bundle)"
-    title: "control-api module headers (runs.rs, runs_read.rs, stop.rs, reconcile.rs)"
+    resource: https://github.com/Scrollout/temporal-agent-framework/tree/9c592dd522aae9a2a2736c008a22fb1fe42eb608/services/control-api/internal
+    title: "control-api internal/ (T203): run limit 429, start errors, reconciler, NOTIFY, SSE resume, stop, 409"
+    last_modified: "2026-12-10T19:34:32+02:00"
   - id: dev-record
-    resource: "repository file deploy/environments/dev/README.md at commit 270c207 (outside the bundle)"
-    title: "Dev environment records of the end-to-end scripts"
-  - id: plan
-    resource: "repository file specs/001-tracer-bullet/plan.md at commit 35623a2 (outside the bundle)"
-    title: "Implementation plan: Tracer Bullet (Complexity Tracking)"
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/270c20756994e59cf72f002053876ac314e634d7/deploy/environments/dev/README.md?plain=1#L149-L172"
+    title: "dev README US4 record: kill, delete, rollout end on attempt 2, one pod, one request"
+    last_modified: "2026-12-10T03:13:05+02:00"
 ---
 
-This section shows how the building blocks cooperate at run time, in five scenarios.[^arc42-section-6]
+This section shows how the building blocks cooperate at run time, in five scenarios.
 The scenarios cover the main use case (start and stream), the control action (stop), and two
 error cases (worker restart, provider failure). The blocks are those of the
 [Building Block View](05-building-block-view.md).
@@ -67,7 +66,7 @@ sequenceDiagram
 
 If control-api stops between steps 2 and 3, the reconciler starts the workflow later. A run that already has a workflow is left alone.[^control-api-code]
 
-**Notable:** the run token never enters workflow history. The prompt enters the sandbox only as an environment variable ([ADR-0014](decisions/adr-0014-prompt-delivery-as-env-var.md)).[^internal-contracts][^sandbox-code]
+**Notable:** the run token never enters workflow history. The prompt enters the sandbox only as an environment variable ([ADR-0014](decisions/adr-0014-prompt-delivery-as-env-var.md)).[^internal-contracts]
 
 ## Scenario 2: Stream the answer
 
@@ -79,7 +78,7 @@ If control-api stops between steps 2 and 3, the reconciler starts the workflow l
 6. After a lost connection, the client sends `Last-Event-ID`. The stream continues with the next `seq`: no gap, no duplicate.[^control-api-code]
 7. After `done`, the workflow runs `deleteSandboxPod`, then `revokeRunToken`, then `reportState(completed)`.[^workflow-code]
 
-**Notable:** output does not pass through Temporal. Workflow history stays small, and a client can reconnect at any `seq`.[^plan]
+**Notable:** output does not pass through Temporal. Workflow history stays small, and a client can reconnect at any `seq` ([Solution Strategy](04-solution-strategy.md)).
 
 ## Scenario 3: Stop a run
 
@@ -105,16 +104,14 @@ Dev result: in each of the modes `kill`, `delete`, and `rollout`, the run ended 
 
 ## Scenario 5: Model provider or sandbox fails
 
-1. Any activity failure ends the run `failed`. This is a workflow result, not a workflow failure.[^workflow-code]
+1. Any activity failure ends the run `failed`. This is a workflow result, not a workflow failure ([Crosscutting Concepts](08-crosscutting-concepts.md)).
 2. A sandbox error is retried. The attempt with the third sandbox error ends the run.[^workflow-code]
 3. The workflow builds a readable reason, e.g. "The run failed in its sandbox: …". Each word that holds `rtk_` or `sk-ant-` becomes `[redacted]`. The reason has at most 500 characters.[^workflow-code]
 4. The workflow still deletes the pod, revokes the token, and reports `failed` with the reason.[^workflow-code]
 5. Clients show the state `failed` and the reason. The CLI exits `3`.[^internal-contracts]
 
-[^arc42-section-6]: arc42 template (EN), section 6: Runtime View
-[^internal-contracts]: Internal contracts: run workflow, ingest API, broker API, sandbox runner, CLI
-[^workflow-code]: RunWorkflow module header
-[^sandbox-code]: executeInSandbox module header
-[^control-api-code]: control-api module headers (runs.rs, runs_read.rs, stop.rs, reconcile.rs)
-[^dev-record]: Dev environment records of the end-to-end scripts
-[^plan]: Implementation plan: Tracer Bullet (Complexity Tracking)
+[^internal-contracts]: internal-contracts.md: RunWorkflow input, token Secret, timeouts, worker loss, CLI exit codes
+[^workflow-code]: run.rs RunWorkflow: cleanup order, 3 sandbox errors, redacted reason of 500 chars
+[^sandbox-code]: sandbox.rs header: prompt env var, chunk batches, heartbeat lastSeq, reattach, no pod delete
+[^control-api-code]: control-api internal/ (T203): run limit 429, start errors, reconciler, NOTIFY, SSE resume, stop, 409
+[^dev-record]: dev README US4 record: kill, delete, rollout end on attempt 2, one pod, one request

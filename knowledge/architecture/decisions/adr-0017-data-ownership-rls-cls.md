@@ -4,34 +4,46 @@ title: "ADR-0017: Data ownership, row-level security, and column-level security"
 description: "Each service owns its own PostgreSQL database; inside it a migrator role owns the schema, a least-privilege runtime role uses it, row-level security on owner_id scopes runs and output per owner, and column-level grants limit writes, make audit append-only, and hide token hashes."
 tags: [adr, data, postgresql, security, rls, cls, ownership]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-09T13:00:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T22:38:57Z" }
 sources:
   - id: constitution
-    resource: "repository file .specify/memory/constitution.md, Principle IX, at commit e9c45ff (outside the bundle)"
-    title: "Project constitution v3.0.0"
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/e9c45ff87bf4561b5778ee88dc2e1bbecbc9409e/.specify/memory/constitution.md?plain=1#L99-L104"
+    title: "Constitution v3.0.0 principle IX: slices share no private code, data stores, or queues"
+    last_modified: "2026-12-08T18:17:54+02:00"
   - id: research-r10
-    resource: "repository file specs/001-tracer-bullet/research.md, R10, at commit e9c45ff (outside the bundle)"
-    title: "Research R10: Storage"
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/e9c45ff87bf4561b5778ee88dc2e1bbecbc9409e/specs/001-tracer-bullet/research.md?plain=1#L215-L249"
+    title: "research.md R10 Storage: database per service, roles and logins, fixed owner until sign-in"
+    last_modified: "2026-12-09T04:34:16+02:00"
   - id: data-model
-    resource: "repository file specs/001-tracer-bullet/data-model.md, section Data ownership and access control, at commit e9c45ff (outside the bundle)"
-    title: "Data model: data ownership and access control"
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/e9c45ff87bf4561b5778ee88dc2e1bbecbc9409e/specs/001-tracer-bullet/data-model.md?plain=1#L79-L116"
+    title: "data-model.md, Data ownership and access control: roles, RLS, CLS, tests"
+    last_modified: "2026-12-09T01:10:15+02:00"
   - id: control-api-migrations
-    resource: "repository directory services/control-api/migrations/ (0001_roles.sql, 0002_runs.sql, 0003_output_chunks.sql) at commit e9c45ff (outside the bundle)"
-    title: "control-api migrations"
+    resource: https://github.com/Scrollout/temporal-agent-framework/tree/e9c45ff87bf4561b5778ee88dc2e1bbecbc9409e/services/control-api/migrations
+    title: "control-api migrations 0001_roles, 0002_runs, 0003_output_chunks: roles, RLS on owner_id, grants"
+    last_modified: "2026-12-09T00:04:46+02:00"
   - id: broker-migrations
-    resource: "repository directory services/credential-broker/migrations/ (0001_roles.sql, 0002_run_tokens.sql, 0003_credential_use_records.sql) at commit e9c45ff (outside the bundle)"
-    title: "credential-broker migrations"
+    resource: https://github.com/Scrollout/temporal-agent-framework/tree/e9c45ff87bf4561b5778ee88dc2e1bbecbc9409e/services/credential-broker/migrations
+    title: "credential-broker migrations 0001_roles, 0002_run_tokens, 0003_credential_use_records: grants, consume_run_token"
+    last_modified: "2026-12-09T01:01:53+02:00"
   - id: access-control-tests
-    resource: "repository files services/control-api/tests/integration/access_control.rs and services/credential-broker/tests/integration/access_control.rs at commit e9c45ff (outside the bundle)"
-    title: "Access control integration tests"
+    resource: https://github.com/Scrollout/temporal-agent-framework/tree/e9c45ff87bf4561b5778ee88dc2e1bbecbc9409e/services
+    title: "access_control.rs integration tests of control-api and credential-broker"
+  - id: adr-log
+    resource: /log.md
+    title: "Bundle log 2026-12-09: ADR-0017 added as draft (proposed)"
 ---
+
+# Data ownership, row-level security, and column-level security
 
 Each service owns its own PostgreSQL database. Inside each database, a migrator role owns the
 schema and a least-privilege runtime role uses it. Row-level security (RLS) on `owner_id` scopes
 runs and output per owner. Column-level grants (CLS) limit writes, make the audit append-only,
 and hide token hashes.
 
-## Context
+**Status:** proposed · **Date:** 2026-12-09 · **Decision-makers:** project owner[^adr-log]
+
+## Context and Problem Statement
 
 Slices must not share private code, data stores, or execution queues
 ([ADR-0006](adr-0006-modular-vertical-slices.md)).[^constitution] All services use PostgreSQL
@@ -39,7 +51,15 @@ Slices must not share private code, data stores, or execution queues
 exists, one fixed owner comes from configuration.[^research-r10] Adding ownership after sign-in
 would change the schema and every query, so it is built now.[^research-r10]
 
-## Decision
+## Considered Options
+
+* One database per service, with RLS on `owner_id` and column-level grants
+
+## Decision Outcome
+
+Chosen option: "One database per service, with RLS on `owner_id` and column-level grants", because
+slices must not share data stores, and adding ownership after sign-in would change the schema and
+every query.[^constitution][^research-r10]
 
 ### Ownership per service
 
@@ -89,33 +109,37 @@ Sources: data model and migrations.[^data-model][^control-api-migrations][^broke
   `search_path` is pinned.[^broker-migrations][^research-r10]
 * The audit stores no credential value and no request or response body.[^broker-migrations]
 
-### Tests
+### Consequences
+
+* Good, because a bug in a query cannot read or change rows of another owner; the database
+  enforces it.[^control-api-migrations]
+* Good, because a missing `app.owner_id` fails closed: empty reads, rejected
+  writes.[^control-api-migrations]
+* Good, because sign-in can replace the fixed owner without a schema change.[^research-r10]
+* Bad, because existing databases need a one-time bootstrap step for the new roles and logins,
+  because the init script runs only on an empty data directory.[^research-r10]
+* Neutral, because one server for all databases is shared infrastructure; separation is by
+  database and role, not by server.[^research-r10]
+
+### Confirmation
 
 * A session with owner A sees 0 rows of owner B; a session without `app.owner_id` sees 0 rows.[^data-model]
 * Forbidden column updates, and audit updates or deletes, fail.[^data-model]
 * The runtime role cannot read `token_hash`.[^data-model]
 * The tests are integration tests in each service.[^access-control-tests]
 
-## Consequences
+## More Information
 
-* A bug in a query cannot read or change rows of another owner; the database enforces it.[^control-api-migrations]
-* A missing `app.owner_id` fails closed: empty reads, rejected writes.[^control-api-migrations]
-* Sign-in can replace the fixed owner without a schema change.[^research-r10]
-* Existing databases need a one-time bootstrap step for the new roles and logins, because the
-  init script runs only on an empty data directory.[^research-r10]
-* One server for all databases is shared infrastructure; separation is by database and role, not
-  by server.[^research-r10]
-
-## Open questions
+### Open questions
 
 * Retention and deletion of runs, output, and audit records: not decided in the sources.
 * Encryption at rest and of Temporal payloads: in the extracted constitution draft only, not in
   force.
-* The project owner has not yet approved this ADR.
 
-[^constitution]: Project constitution v3.0.0
-[^research-r10]: Research R10: Storage
-[^data-model]: Data model: data ownership and access control
-[^control-api-migrations]: control-api migrations
-[^broker-migrations]: credential-broker migrations
-[^access-control-tests]: Access control integration tests
+[^constitution]: Constitution v3.0.0 principle IX: slices share no private code, data stores, or queues
+[^research-r10]: research.md R10 Storage: database per service, roles and logins, fixed owner until sign-in
+[^data-model]: data-model.md, Data ownership and access control: roles, RLS, CLS, tests
+[^control-api-migrations]: control-api migrations 0001_roles, 0002_runs, 0003_output_chunks: roles, RLS on owner_id, grants
+[^broker-migrations]: credential-broker migrations 0001_roles, 0002_run_tokens, 0003_credential_use_records: grants, consume_run_token
+[^access-control-tests]: access_control.rs integration tests of control-api and credential-broker
+[^adr-log]: Bundle log 2026-12-09: ADR-0017 added as draft (proposed)

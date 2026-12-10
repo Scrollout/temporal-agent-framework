@@ -6,64 +6,66 @@ tags: [arc42, architecture, arc42-section-08]
 status: draft
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T08:45:00Z" }
 sources:
-  - id: arc42-section-8
-    resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/08_concepts.adoc
-    title: "arc42 template (EN), section 8: Cross-cutting Concepts"
   - id: constitution-v3-0-1
-    resource: "repository file .specify/memory/constitution.md at commit 1efef05 (outside the bundle)"
-    title: "Project constitution v3.0.1"
+    resource: https://github.com/Scrollout/temporal-agent-framework/blob/1efef05c48e0b73284ecb5a3b0fb65e0b790ddf5/.specify/memory/constitution.md
+    title: "constitution v3.0.1 I, VII, VIII, Governance: audited credential use, test-first, no secrets in telemetry, one artifact"
+    last_modified: "2026-12-09T22:43:42+02:00"
   - id: adr-0013
     resource: /architecture/decisions/adr-0013-telemetry-export-and-collector.md
-    title: "ADR-0013: Telemetry export and OpenTelemetry Collector"
+    title: "ADR-0013: one Collector with debug exporter, no backend; bounded metric attributes"
   - id: adr-0016
     resource: /architecture/decisions/adr-0016-verus-formal-verification.md
-    title: "ADR-0016: Verus for formal verification of security-critical Rust logic"
+    title: "ADR-0016 (draft): Verus for pure security-boundary Rust functions only"
   - id: adr-0017
     resource: /architecture/decisions/adr-0017-data-ownership-rls-cls.md
-    title: "ADR-0017: Data ownership, row-level security, and column-level security"
+    title: "ADR-0017: database per service, migrator and runtime roles, RLS on owner_id, column grants"
   - id: adr-0018
     resource: /architecture/decisions/adr-0018-components-and-telemetry-scope.md
-    title: "ADR-0018: Components and the scope of telemetry"
+    title: "ADR-0018: the sandbox runner exports no telemetry; agent-runtime emits its events"
   - id: broker-code
-    resource: "repository files services/credential-broker/internal/{tokens,proxy}/mod.rs at commit 35623a2 (outside the bundle)"
-    title: "credential-broker token and proxy module headers"
+    resource: https://github.com/Scrollout/temporal-agent-framework/tree/35623a2f9501dffe1ceb6b001cb367febe6bb894/services/credential-broker/internal
+    title: "credential-broker tokens/mod.rs and proxy/mod.rs headers: rtk_ tokens, hash only, atomic check, fixed errors, audit"
+    last_modified: "2026-12-09T16:02:51+02:00"
   - id: broker-overlays
-    resource: "repository files services/credential-broker/deploy/overlays/{dev,test,prod}/kustomization.yaml at commit 35623a2 (outside the bundle)"
-    title: "credential-broker overlays (token TTL, request limit)"
+    resource: https://github.com/Scrollout/temporal-agent-framework/tree/35623a2f9501dffe1ceb6b001cb367febe6bb894/services/credential-broker/deploy/overlays
+    title: "credential-broker {dev,test,prod} kustomization.yaml: token TTL 3600 s, request limit 200, INITIAL"
+    last_modified: "2026-12-09T14:11:17+02:00"
   - id: probe
-    resource: "repository file services/credential-broker/tests/security/credential_probe.rs at commit 35623a2 (outside the bundle)"
-    title: "Credential probe test"
+    resource: https://github.com/Scrollout/temporal-agent-framework/blob/35623a2f9501dffe1ceb6b001cb367febe6bb894/services/credential-broker/tests/security/credential_probe.rs#L1-L5
+    title: "credential_probe.rs header: canary credential hunted by the runner; any hit fails"
+    last_modified: "2026-12-09T16:02:51+02:00"
   - id: workflow-code
-    resource: "repository file services/agent-runtime/internal/workflows/run.rs at commit 35623a2 (outside the bundle)"
-    title: "RunWorkflow: retry policy, patch markers, failure reasons"
+    resource: https://github.com/Scrollout/temporal-agent-framework/blob/35623a2f9501dffe1ceb6b001cb367febe6bb894/services/agent-runtime/internal/workflows/run.rs#L110-L130
+    title: "run.rs: patch markers, failure reason max 500 chars, rtk_ and sk-ant- redacted"
+    last_modified: "2026-12-10T03:00:23+02:00"
   - id: replay
-    resource: "repository directory services/agent-runtime/tests/replay/ at commit 35623a2 (outside the bundle)"
-    title: "Workflow replay tests and recorded histories"
+    resource: https://github.com/Scrollout/temporal-agent-framework/tree/35623a2f9501dffe1ceb6b001cb367febe6bb894/services/agent-runtime/tests/replay
+    title: "agent-runtime tests/replay: recorded histories replayed against the workflow code"
+    last_modified: "2026-12-10T03:00:23+02:00"
   - id: sandbox-pod
-    resource: "repository files services/agent-runtime/internal/sandbox/pod.rs and services/agent-runtime/deploy/base/rbac.yaml at commit 35623a2 (outside the bundle)"
-    title: "Sandbox pod spec and agent-runtime RBAC"
-  - id: network-policies
-    resource: "repository file deploy/environments/base/network/network-policies.yaml at commit 35623a2 (outside the bundle)"
-    title: "Base network policies"
+    resource: https://github.com/Scrollout/temporal-agent-framework/tree/35623a2f9501dffe1ceb6b001cb367febe6bb894/services/agent-runtime
+    title: "agent-runtime internal/sandbox/pod.rs and deploy/base/rbac.yaml: pod hardening, digest pin, RBAC verbs"
+    last_modified: "2026-12-10T02:11:02+02:00"
   - id: no-sql-check
-    resource: "repository file tools/checks/no-sql-in-code.sh at commit 35623a2 (outside the bundle)"
-    title: "CI check: no SQL text in Rust code"
+    resource: https://github.com/Scrollout/temporal-agent-framework/blob/35623a2f9501dffe1ceb6b001cb367febe6bb894/tools/checks/no-sql-in-code.sh#L2
+    title: "no-sql-in-code.sh: fail if Rust source contains SQL text"
+    last_modified: "2026-12-08T23:48:32+02:00"
   - id: plan
-    resource: "repository file specs/001-tracer-bullet/plan.md at commit 35623a2 (outside the bundle)"
-    title: "Implementation plan: Tracer Bullet (Technical Context, Constitution Check)"
+    resource: https://github.com/Scrollout/temporal-agent-framework/blob/35623a2f9501dffe1ceb6b001cb367febe6bb894/specs/001-tracer-bullet/plan.md
+    title: "plan.md Technical Context, Constitution Check, Structure: query_file!, env-only overlays, TypeSpec, test levels"
+    last_modified: "2026-12-09T22:43:42+02:00"
   - id: telemetry-lib
-    resource: "repository file libs/telemetry/src/lib.rs at commit 35623a2 (outside the bundle)"
-    title: "Telemetry library module header"
+    resource: https://github.com/Scrollout/temporal-agent-framework/blob/35623a2f9501dffe1ceb6b001cb367febe6bb894/libs/telemetry/src/lib.rs#L1-L9
+    title: "libs/telemetry lib.rs header: redacting exporters for all signals, run_span"
+    last_modified: "2026-12-09T04:27:22+02:00"
   - id: cli-client
-    resource: "repository files apps/cli/src/client.rs and apps/ui/scripts/gen-api.ts at commit 35623a2 (outside the bundle)"
-    title: "Generated API clients of the CLI and the UI"
-  - id: internal-contracts
-    resource: "repository file specs/001-tracer-bullet/contracts/internal-contracts.md at commit 35623a2 (outside the bundle)"
-    title: "Internal contracts (CLI exit codes)"
+    resource: https://github.com/Scrollout/temporal-agent-framework/tree/35623a2f9501dffe1ceb6b001cb367febe6bb894/apps
+    title: "apps/cli/src/client.rs and apps/ui/scripts/gen-api.ts: clients generated from OpenAPI, check-gen-api"
+    last_modified: "2026-12-09T22:31:57+02:00"
 ---
 
 This section describes the rules and patterns that apply to more than one building block of the
-framework.[^arc42-section-8]
+framework.
 Each concept states the rule and how the code as built applies it.
 
 ## Credential Handling
@@ -93,7 +95,7 @@ As built:
 * Each sandbox pod runs with the Kata runtime class, as non-root, with a read-only root file system, and without a service account token.[^sandbox-pod]
 * The runner image is pinned by digest.[^sandbox-pod]
 * agent-runtime may only create, get, and delete pods, read pod logs, and create and delete Secrets in `agents-sandbox`.[^sandbox-pod]
-* Each namespace denies all traffic by default. A sandbox reaches only credential-broker and CoreDNS.[^network-policies]
+* Each namespace denies all traffic by default. A sandbox reaches only credential-broker and CoreDNS ([Deployment View](07-deployment-view.md)).
 
 ## Data Ownership and Access Control
 
@@ -112,8 +114,8 @@ Detail: [ADR-0017](decisions/adr-0017-data-ownership-rls-cls.md).
 ## Configuration
 
 Secrets, environment-specific values, names, data, and queries are not hardcoded. Code does not
-branch on an environment name. One build artifact runs in each environment.[^constitution-v3-0-1]
-All values come from environment variables; the Kustomize overlays set them.[^plan] Values
+branch on an environment name. One build artifact runs in each environment ([ADR-0005](decisions/adr-0005-twelve-factor-configuration.md)).
+All values come from environment variables; the Kustomize overlays set them ([Deployment View](07-deployment-view.md)). Values
 marked `INITIAL` in the overlays wait for eval results.[^broker-overlays]
 
 ## API Contracts and Generated Clients
@@ -125,7 +127,7 @@ marked `INITIAL` in the overlays wait for eval results.[^broker-overlays]
 
 * A run failure is a workflow result (`failed`), not a workflow failure.[^workflow-code]
 * A failure reason is readable and at most 500 characters. Words that hold `rtk_` or `sk-ant-` become `[redacted]`.[^workflow-code]
-* The CLI maps the final state to its exit code: `0` completed, `2` stopped, `3` failed.[^internal-contracts]
+* The CLI maps the final state to its exit code: `0` completed, `2` stopped, `3` failed ([Building Block View](05-building-block-view.md)).
 
 ## Observability
 
@@ -143,7 +145,7 @@ Detail: [ADR-0013](decisions/adr-0013-telemetry-export-and-collector.md).
 ## Testing
 
 Tests are written before the implementation and fail first. Tests do not depend on live model
-calls by default.[^constitution-v3-0-1]
+calls by default ([Architecture Constraints](02-architecture-constraints.md)).
 
 | Level | Location | Model |
 | --- | --- | --- |
@@ -163,21 +165,18 @@ Sources: the plan[^plan] and the replay tests.[^replay]
 
 Detail: [ADR-0016](decisions/adr-0016-verus-formal-verification.md).
 
-[^arc42-section-8]: arc42 template (EN), section 8: Cross-cutting Concepts
-[^constitution-v3-0-1]: Project constitution v3.0.1
-[^adr-0013]: ADR-0013: Telemetry export and OpenTelemetry Collector
-[^adr-0016]: ADR-0016: Verus for formal verification of security-critical Rust logic
-[^adr-0017]: ADR-0017: Data ownership, row-level security, and column-level security
-[^adr-0018]: ADR-0018: Components and the scope of telemetry
-[^broker-code]: credential-broker token and proxy module headers
-[^broker-overlays]: credential-broker overlays (token TTL, request limit)
-[^probe]: Credential probe test
-[^workflow-code]: RunWorkflow: retry policy, patch markers, failure reasons
-[^replay]: Workflow replay tests and recorded histories
-[^sandbox-pod]: Sandbox pod spec and agent-runtime RBAC
-[^network-policies]: Base network policies
-[^no-sql-check]: CI check: no SQL text in Rust code
-[^plan]: Implementation plan: Tracer Bullet (Technical Context, Constitution Check)
-[^telemetry-lib]: Telemetry library module header
-[^cli-client]: Generated API clients of the CLI and the UI
-[^internal-contracts]: Internal contracts (CLI exit codes)
+[^constitution-v3-0-1]: constitution v3.0.1 I, VII, VIII, Governance: audited credential use, test-first, no secrets in telemetry, one artifact
+[^adr-0013]: ADR-0013: one Collector with debug exporter, no backend; bounded metric attributes
+[^adr-0016]: ADR-0016 (draft): Verus for pure security-boundary Rust functions only
+[^adr-0017]: ADR-0017: database per service, migrator and runtime roles, RLS on owner_id, column grants
+[^adr-0018]: ADR-0018: the sandbox runner exports no telemetry; agent-runtime emits its events
+[^broker-code]: credential-broker tokens/mod.rs and proxy/mod.rs headers: rtk_ tokens, hash only, atomic check, fixed errors, audit
+[^broker-overlays]: credential-broker {dev,test,prod} kustomization.yaml: token TTL 3600 s, request limit 200, INITIAL
+[^probe]: credential_probe.rs header: canary credential hunted by the runner; any hit fails
+[^workflow-code]: run.rs: patch markers, failure reason max 500 chars, rtk_ and sk-ant- redacted
+[^replay]: agent-runtime tests/replay: recorded histories replayed against the workflow code
+[^sandbox-pod]: agent-runtime internal/sandbox/pod.rs and deploy/base/rbac.yaml: pod hardening, digest pin, RBAC verbs
+[^no-sql-check]: no-sql-in-code.sh: fail if Rust source contains SQL text
+[^plan]: plan.md Technical Context, Constitution Check, Structure: query_file!, env-only overlays, TypeSpec, test levels
+[^telemetry-lib]: libs/telemetry lib.rs header: redacting exporters for all signals, run_span
+[^cli-client]: apps/cli/src/client.rs and apps/ui/scripts/gen-api.ts: clients generated from OpenAPI, check-gen-api
