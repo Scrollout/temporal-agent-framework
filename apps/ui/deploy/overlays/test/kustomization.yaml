@@ -7,8 +7,9 @@ resources:
 configMapGenerator:
   - name: ui-config
     literals:
-      # Empty apiBaseUrl: the UI calls its own origin (the edge routes /v1 to control-api).
-      - config.json={"apiBaseUrl":""}
+      # The control-api edge (NodePort 30880, deploy/environments/test/network/access.yaml). The UI
+      # edge (30881) serves only the UI: nginx does not route /v1. control-api allows this origin (CORS).
+      - config.json={"apiBaseUrl":"http://192.168.1.50:30880"}
 generatorOptions:
   disableNameSuffixHash: true
 # Image pin: CI or promotion replaces newName and digest (same digest in every environment, SC-007).
