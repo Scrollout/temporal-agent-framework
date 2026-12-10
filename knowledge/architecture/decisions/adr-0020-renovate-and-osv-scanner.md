@@ -4,7 +4,7 @@ title: "ADR-0020: Renovate and OSV-Scanner for dependency updates and vulnerabil
 description: "Self-hosted Renovate opens grouped update pull requests; OSV-Scanner checks all lockfiles in task checks and fails CI on a known vulnerability; both replace Dependabot as the primary signal."
 tags: [adr, dependencies, security, ci, renovate, osv]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T23:39:12Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T23:45:07Z" }
 sources:
   - id: owner-request
     resource: "requests of the project owner in the Claude Code session of 2026-12-11: find an open-source alternative to Dependabot, run a spike with Renovate and OSV-Scanner, then set them up (not stored in the repository)"
@@ -22,9 +22,9 @@ sources:
     title: "osv-scanner.toml: chrono and unsafe-libyaml ignored until 2027-03-11, with reasons"
     last_modified: "2026-12-11T01:38:43+02:00"
   - id: renovate-workflow
-    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/1e372629642238dab920ede0b5e39853029be591/.github/workflows/renovate.yml"
-    title: "renovate.yml: weekly and manual runs; skipped without the RENOVATE_TOKEN secret"
-    last_modified: "2026-12-11T01:38:43+02:00"
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/90a16de53f773691ec51292bdcc4ba37f801f9fd/.github/workflows/renovate.yml"
+    title: "renovate.yml: weekly and manual runs with a 1-hour GitHub App token; skipped without the app"
+    last_modified: "2026-12-11T01:45:07+02:00"
   - id: adr-log
     resource: /log.md
     title: "Directory update log of the bundle (proposal and approval dates of ADRs)"
@@ -72,16 +72,18 @@ dependencies of 7 types.[^spike]
 * Renovate skips the overlay digests and the own images, reads the ArgoCD Applications, blocks major
   updates of Node and PostgreSQL, and groups updates per component. Platform pins form one group
   that is never merged automatically.[^renovate-config]
-* Renovate runs weekly from a workflow with the repository secret `RENOVATE_TOKEN`. Without the
-  secret, the job is skipped.[^renovate-workflow]
+* Renovate runs weekly from a workflow. It authenticates as a private GitHub App installed on this
+  repository only, with a 1-hour token per run. The built-in `GITHUB_TOKEN` is not enough: its pull
+  requests start no CI, and it cannot change workflow files. Without the app, the job is
+  skipped.[^renovate-workflow]
 
 ### Consequences
 
 * Good, because unmaintained Rust crates and npm advisories show up in the same check.
 * Good, because update pull requests run the normal CI, per component.
 * Neutral, because Dependabot alerts can stay on as a second signal; they do not conflict.
-* Bad, because Renovate needs a token with write access to contents, pull requests, issues, and
-  workflows, which the owner must create and rotate.
+* Bad, because the owner must create the GitHub App once (write access to contents, pull requests,
+  issues, and workflows) and keep its private key in a repository secret.
 * Bad, because the two unmaintained crates (chrono through the Temporal SDK, unsafe-libyaml through
   serde_yaml) are accepted until 2027-03-11 and need a decision by then.[^osv-config]
 
@@ -111,5 +113,5 @@ The spike method, commands, and results are in `tools/spikes/deps-update/README.
 [^spike]: Spike README: OSV-Scanner found 6 advisories incl. 2 RustSec; Renovate found 240 deps, 51 updates, 13 branches
 [^renovate-config]: renovate.json: skip overlays and own images, argocd manager, no Node or PostgreSQL majors, groups per component
 [^osv-config]: osv-scanner.toml: chrono and unsafe-libyaml ignored until 2027-03-11, with reasons
-[^renovate-workflow]: renovate.yml: weekly and manual runs; skipped without the RENOVATE_TOKEN secret
+[^renovate-workflow]: renovate.yml: weekly and manual runs with a 1-hour GitHub App token; skipped without the app
 [^adr-log]: Directory update log of the bundle (proposal and approval dates of ADRs)
