@@ -41,8 +41,10 @@ for name, rel in files.items():
     path = repo / rel
     text = path.read_text()
     repo_ref, digest = digests[name].split("@")
+    # mock-model: the shared base renames the image to its placeholder, so the overlay matches that name.
+    match = "registry.invalid/mock-model" if name == "mock-model" else name
     block = re.compile(
-        rf"(- name: {re.escape(name)}\n\s+newName: )\S+([^\n]*\n\s+digest: )sha256:[0-9a-f]{{64}}[^\n]*"
+        rf"(- name: {re.escape(match)}\n\s+newName: )\S+([^\n]*\n\s+digest: )sha256:[0-9a-f]{{64}}[^\n]*"
     )
     text, n = block.subn(lambda m: f"{m.group(1)}{repo_ref}{m.group(2)}{digest}", text)
     if n != 1:
