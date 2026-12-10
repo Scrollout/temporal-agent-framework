@@ -97,10 +97,19 @@ const LONG_REPLY = { text: LONG_TEXT, chunks: 16, chunkDelayMs: 250 }; // about 
 describe.each(BACKENDS)("backend %s", (backend) => {
   describe("limits (shorter limits injected)", () => {
     it("an answer longer than every limit completes with every chunk", async () => {
-      await stack.control("POST", "/_mock/reply", LONG_REPLY);
-      const r = await runInProcess(backend, SHORT);
+      // The idle limit also covers the start of the model request. agent_sdk: Claude Code sends its
+      // first message after about 0.4 s, but after up to 2.2 s on a loaded runner, so an idle limit
+      // of 2 s failed "stream stalled" in CI. The gaps between chunks stay below 0.4 s even then.
+      // An idle limit of 5 s clears the start; the answer (32 chunks, about 6.4 s) lasts longer.
+      const limits = { ...SHORT, idleMs: 5_000 };
+      await stack.control("POST", "/_mock/reply", {
+        text: LONG_TEXT,
+        chunks: 32,
+        chunkDelayMs: 200,
+      });
+      const r = await runInProcess(backend, limits);
       expect(r.error).toBeUndefined();
-      expect(r.ms).toBeGreaterThan(3_000);
+      expect(r.ms).toBeGreaterThan(limits.idleMs);
       expect(r.chunks.map((c) => c["seq"])).toEqual(r.chunks.map((_, i) => i + 1));
       expect(r.chunks.map((c) => c["text"]).join("")).toBe(LONG_TEXT);
     }, 30_000);
