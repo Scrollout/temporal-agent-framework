@@ -4,7 +4,7 @@ title: "ADR-0012: k3s hosting and environment mapping"
 description: "test runs on the k3s-ci cluster, prod on the k3s-apps cluster, dev on k3s in a dedicated WSL2 distro; ArgoCD deploys test and prod; agent sandboxes use Kata runtime classes."
 tags: [adr, k3s, kata-containers, environments, deployment]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-08T20:35:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T19:44:07Z" }
 sources:
   - id: owner-decisions
     resource: "decisions stated by the project owner in the Claude Code session of 2026-12-08, after the first documentation commit (not stored in the repository)"
@@ -34,10 +34,18 @@ sources:
   - id: kernel-pin
     resource: "kernel log (dmesg) and GRUB/apt changes on k3s-apps and k3s-ci over SSH on 2026-12-08; prod deploy of the platform"
     title: "Kernel 7.0.0-42 AppArmor signal denial and kernel pin, 2026-12-08"
+  - id: adr-0019
+    resource: /architecture/decisions/adr-0019-dev-on-k3s-apps-via-argocd.md
+    title: "ADR-0019: dev on k3s-apps through ArgoCD; test and prod undeployed"
 ---
 
 test runs on the k3s-ci cluster, prod on the k3s-apps cluster, dev on k3s in a dedicated WSL2 distro; ArgoCD deploys test and
 prod; agent sandboxes use Kata runtime classes.
+
+**Superseded in part (2026-12-10).** The dev part of this decision is superseded by
+[ADR-0019](adr-0019-dev-on-k3s-apps-via-argocd.md): dev runs on k3s-apps through ArgoCD, and the
+WSL2 distro k3s-dev is removed. test and prod are undeployed; their mapping to k3s-ci and k3s-apps
+stays the plan for a redeploy.[^adr-0019]
 
 ## Context
 
@@ -106,3 +114,4 @@ The project owner confirmed this mapping.[^owner-decisions]
 [^kata-dev-test]: Kata in dev: T009 results, 2026-12-08
 [^argocd-registration]: ArgoCD registration of k3s-ci, 2026-12-08
 [^kernel-pin]: Kernel 7.0.0-42 AppArmor signal denial and kernel pin, 2026-12-08
+[^adr-0019]: ADR-0019: dev on k3s-apps through ArgoCD; test and prod undeployed

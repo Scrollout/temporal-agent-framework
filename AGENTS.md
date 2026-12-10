@@ -10,7 +10,7 @@ Temporal Agent Framework: a framework that runs Claude agents as durable Tempora
 - Each run executes in its own Kata microVM pod. The sandbox never holds the model credential.
 - A credential broker holds the credential and gives each run a short-lived run token.
 - Runs survive a worker restart. Users can list, follow, and stop runs.
-- Environments: dev, test, prod (k3s). Design: `knowledge/architecture/` (arc42).
+- Environments: dev, test, prod (k3s). Only dev is deployed (k3s-apps). Design: `knowledge/architecture/` (arc42).
 
 ## Setup
 
@@ -19,7 +19,7 @@ Temporal Agent Framework: a framework that runs Claude agents as durable Tempora
 - Install `protoc` (`protobuf-compiler`, `libprotobuf-dev`). The Temporal SDK build needs it.
 - Install Node 24. Each Rust project pins its toolchain in `rust-toolchain.toml`.
 - Install Python 3 and `tools/knowledge-requirements.txt` for `task knowledge`.
-- Dev cluster (k3s in a WSL2 distro, Kata, Temporal, PostgreSQL): follow `deploy/environments/dev/README.md`.
+- Dev cluster: k3s-apps (kube context `k3s-apps`), synced by ArgoCD. Setup and Secrets: `deploy/environments/dev/README.md`.
 
 ## Build, test, and run
 
@@ -42,7 +42,9 @@ Run `task --list` from the repo root. It lists every task with a description, e.
   If the run of the base commit did not pass, e.g. it was cancelled: CI builds and publishes `image-digests` again.
 - Deploy to test: CI publishes the artifact `image-digests`. Run `tools/promote.sh test <ci-run-id>`, then commit and push.
   ArgoCD syncs the Applications in `deploy/environments/test/argocd-services.yaml`. Steps and records: `deploy/environments/test/README.md`.
-- Deploy to dev: run `tools/promote.sh dev <ci-run-id>` with the same CI run, then apply by hand (`deploy/environments/dev/README.md`).
+- Deploy to dev: run `tools/promote.sh dev <ci-run-id>` with the same CI run, then commit and push.
+  ArgoCD on k3s-apps syncs the Applications in `deploy/environments/dev/argocd-services.yaml`. Steps: `deploy/environments/dev/README.md`.
+- test and prod are undeployed since 2026-12-10. Redeploy steps: the note at the top of their READMEs.
 - Deploy to prod: wait for a passed `evals-test` gate on the test digests. Run `tools/promote.sh prod`, then commit and push.
   It copies the test digests only; it refuses without a passed gate. Steps: `deploy/environments/prod/README.md`.
 

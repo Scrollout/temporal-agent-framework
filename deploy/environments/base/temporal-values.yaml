@@ -40,7 +40,7 @@ server:
             manageSchema: true
             maxConns: 5
             maxIdleConns: 2
-    # The install step creates the Temporal namespace (install.sh in dev; one manual command in test/prod, see their README).
+    # The Temporal namespace is created by one manual command in each environment (see its README).
     namespaces:
       create: false
 admintools:

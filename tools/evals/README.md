@@ -20,7 +20,7 @@ Prerequisites: the stack with the mock model (`deploy/environments/dev/README.md
 
 ```bash
 task evals:measure -- --context <ctx> --environment dev \
-  --node-exec "wsl.exe -d k3s-dev -u root --"     # optional: microVM RSS on the node
+  --node-exec "ssh <node> sudo --"     # optional: a command prefix that runs on the node (microVM RSS)
 task evals:check -- --environment dev
 ```
 

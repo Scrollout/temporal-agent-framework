@@ -4,7 +4,7 @@ title: "ADR-0013: Telemetry export and OpenTelemetry Collector"
 description: "Services export redacted traces, logs, and metrics over OTLP/HTTP to a pinned OpenTelemetry Collector in namespace platform that prints them with a debug exporter; there is no telemetry backend yet."
 tags: [adr, telemetry, opentelemetry, observability]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-09T20:45:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T19:44:07Z" }
 sources:
   - id: research-r15
     resource: "repository file specs/001-tracer-bullet/research.md, R15, at commit 363ceea (outside the bundle)"
@@ -34,6 +34,9 @@ sources:
   - id: adr-0018
     resource: /architecture/decisions/adr-0018-components-and-telemetry-scope.md
     title: "ADR-0018: Components and the scope of telemetry"
+  - id: adr-0019
+    resource: /architecture/decisions/adr-0019-dev-on-k3s-apps-via-argocd.md
+    title: "ADR-0019: dev on k3s-apps through ArgoCD; test and prod undeployed"
 ---
 
 Services export redacted traces, logs, and metrics over OTLP/HTTP to a pinned OpenTelemetry
@@ -61,8 +64,8 @@ they name no backend, retention, or query UI.[^research-r15]
   only).[^collector-values]
 * Traces, logs, and metrics pipelines go through `memory_limiter` and `batch` to the `debug`
   exporter with `verbosity: detailed`. No backend stores the data.[^collector-values]
-* dev installs the collector with `install.sh`; test and prod use ArgoCD Applications
-  `otel-collector-test` and `otel-collector-prod`.[^collector-values]
+* Each environment installs the collector with an ArgoCD Application: `otel-collector-dev`,
+  `otel-collector-test`, and `otel-collector-prod`.[^collector-values][^adr-0019]
 * Network policy `telemetry-egress` in `agents` lets control-api, agent-runtime, and
   credential-broker reach the collector on TCP 4318; `otel-collector-ingress` in `platform`
   accepts only that traffic.[^network-policies]
@@ -111,3 +114,4 @@ The chart "requires that `mode` is set".[^otel-helm-collector]
 [^otel-helm-collector]: OpenTelemetry: Collector Helm chart (quoted in research R15)
 [^jaeger-apis]: Jaeger: APIs (quoted in research R15)
 [^adr-0018]: ADR-0018: Components and the scope of telemetry
+[^adr-0019]: ADR-0019: dev on k3s-apps through ArgoCD; test and prod undeployed

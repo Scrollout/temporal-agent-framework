@@ -1,5 +1,18 @@
 # test platform: PostgreSQL 16.6 + Temporal 1.32.3
 
+> **Undeployed on 2026-12-10.** The owner decided to undeploy test; dev moved to ArgoCD on k3s-apps (`../dev/README.md`).
+> ArgoCD Applications `*-test` deleted with cascade; namespaces `agents`, `agents-sandbox`, `platform` deleted on k3s-ci, PVC data included.
+> Kept: the files here, the test overlays, `tools/promote.sh test`, `.github/workflows/evals-test.yml`, the ArgoCD cluster Secret `argocd/cluster-k3s-ci`.
+> While undeployed: a promotion to test starts the `evals-test` gate, which cannot pass (no stack). So `tools/promote.sh prod` gets no new gate.
+>
+> Redeploy:
+> 1. Create the Secrets on k3s-ci: Steps, item 1, and Services, item 4. The ingest key and the database passwords are new random values.
+> 2. Run `deploy/environments/test/apply-application.sh` (Steps, item 2). Wait for Synced and Healthy.
+> 3. Create the Temporal namespace (Steps, item 3), then run `kubectl --context k3s-ci -n agents rollout restart deploy/agent-runtime`.
+> 4. Recreate the evals gate access in `agents` (`tools/evals/runner-rbac.yaml`, `tools/evals/README.md`, "CI gate on test").
+>    The ClusterRoleBinding `evals-gate` stayed on k3s-ci; the ServiceAccount and token Secret were deleted with `agents`.
+> 5. Check the digests and run the e2e scripts (Services, reference result).
+
 Target: test (cluster `k3s-ci`). **[unverified]**: written and checked offline only. The clusters were stopped when this was written;
 nothing was applied there.
 

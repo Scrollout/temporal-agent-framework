@@ -4,7 +4,7 @@ title: "11. Risks and Technical Debts"
 description: "arc42 section 11: identified technical risks and technical debts, ordered by priority."
 tags: [arc42, architecture, arc42-section-11]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T20:00:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T19:44:07Z" }
 sources:
   - id: arc42-section-11
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/11_technical_risks.adoc
@@ -88,6 +88,12 @@ sources:
   - id: research-r4
     resource: "repository file specs/001-tracer-bullet/research.md, R4, at the working tree of 2026-12-10 (outside the bundle)"
     title: "Research R4: credential delegation (API-key path not tested live)"
+  - id: adr-0019
+    resource: /architecture/decisions/adr-0019-dev-on-k3s-apps-via-argocd.md
+    title: "ADR-0019: dev on k3s-apps through ArgoCD; test and prod undeployed"
+  - id: worker-main
+    resource: "repository file services/agent-runtime/cmd/worker/main.rs at commit 9bb01e5, and the agent-runtime log on k3s-apps of 2026-12-10 (outside the bundle)"
+    title: "agent-runtime worker entry point; worker shutdown on a missing Temporal namespace"
 ---
 
 This section lists the known technical risks and technical debts of the framework, ordered by
@@ -100,7 +106,7 @@ The project owner set the priority of risks 1 to 4: 1 is the highest.[^owner-dec
 | Priority | Risk | Detail | Measure |
 | --- | --- | --- | --- |
 | 1 | Provider terms for subscription credentials | Anthropic states that, unless previously approved, third-party developers may not offer claude.ai login or rate limits for their products, including agents built on the Claude Agent SDK.[^agent-sdk-overview] The broker stores and forwards the dev subscription token. | Subscription credentials only in dev, for the developer's own use; test and prod reject them.[^constitution-v3-0-1] The owner accepts the risk for dev only ([ADR-0002](decisions/adr-0002-credentials-per-environment.md)).[^owner-decisions] |
-| 2 | Dev environment parity | Twelve-Factor factor X asks for the same type and version of backing services in all environments.[^twelve-factor-x] | Mitigated: dev runs a full Temporal service ([ADR-0010](decisions/adr-0010-local-temporal-in-containers.md)). Pins: PostgreSQL 16.6 in `base/kustomization.yaml`; Temporal chart 1.9.0 (server 1.32.3) in `dev/versions.env`; `check-pins.sh` checks test and prod against them.[^versions] |
+| 2 | Dev environment parity | Twelve-Factor factor X asks for the same type and version of backing services in all environments.[^twelve-factor-x] | Mitigated: dev runs a full Temporal service ([ADR-0010](decisions/adr-0010-local-temporal-in-containers.md)). Pins: PostgreSQL 16.6 in `base/kustomization.yaml`; Temporal chart 1.9.0 (server 1.32.3) in `dev/versions.env`; `check-pins.sh` checks the dev, test, and prod Applications against them.[^versions] |
 | 3 | Unspecified implementation detail | Implementation rules moved out of the constitution are not in force until specs cover them.[^constitution-extract] | Each later spec takes over the rules it needs. |
 | 4 | Visibility volume in prod | Temporal recommends Elasticsearch or OpenSearch as the visibility store for high-volume production.[^temporal-persistence] | Planned fallback: OpenSearch, triggered by the budget evals ([ADR-0011](decisions/adr-0011-postgresql-and-pinned-versions.md)).[^owner-decisions] |
 | 5 | DNS from the sandbox | A sandbox may query CoreDNS, so it can resolve the broker name. DNS queries can leak data.[^network-policies] | Inject the broker address through `hostAliases` and delete the `sandbox-dns` rule.[^network-policies] |
@@ -114,6 +120,8 @@ The owner has not set the order of the debts. They are listed by their effect on
 
 | Debt | Detail | Measure |
 | --- | --- | --- |
+| test and prod undeployed | Since 2026-12-10 only dev runs, on k3s-apps.[^adr-0019] The `evals-test` gate needs the test stack, so no promotion to prod can pass it, and no new SC-007 record in test is possible. dev and prod use the same namespaces on k3s-apps.[^adr-0019][^test-readme] | Redeploy test with the steps at the top of `test/README.md` before the next prod promotion. Move or undeploy dev before a prod deploy.[^test-readme][^prod-readme] |
+| Worker stays Ready when its Temporal namespace is missing | If agent-runtime starts before the Temporal namespace exists, its worker shuts down, but the process keeps running and the pod stays Ready. Runs then never start.[^worker-main] | Restart agent-runtime after the namespace is created (`dev/README.md`, setup).[^dev-readme] Later: exit with an error when the worker stops on its own, so the pod restarts. |
 | Services not deployed in prod | test runs the services through ArgoCD with the CI digests.[^test-readme] The prod path exists in the repository: `tools/promote.sh prod` copies the test digests only after a passed `evals-gate-test` job, and `prod/argocd-services.yaml` holds the service Applications.[^promote] Nothing is applied: the prod overlays still pin the placeholder registry `registry.invalid`.[^overlays] | Follow `prod/README.md`, "Services": promote, commit, push, create the Secrets, apply the Applications. Then start a run from the UI and check that the answer streams.[^prod-readme] |
 | Run limit counts per owner, not per environment | FR-007b limits the running runs per environment.[^spec-fr-007b] control-api counts the running runs under row-level security for `app.owner_id` and locks starts per owner, so the limit applies per owner.[^run-limit-queries] Until sign-in, one fixed owner from configuration owns all runs, so per owner equals per environment.[^adr-0017] The owner decided to keep the limit per owner until sign-in.[^owner-decision-run-limit] | With the sign-in feature: count across owners (e.g. a `SECURITY DEFINER` count function and one start lock), or restate FR-007b per owner. |
 | Real provider path first runs in prod | The constitution gives test an Anthropic API key.[^constitution-v3-0-1] The test broker sends the upstream to the mock model, with a random credential.[^broker-test-overlay][^test-readme] The `x-api-key` path to the provider was not tested live.[^research-r4] So a fault in that path (header, upstream URL, key) shows first in prod. Recorded as a deviation in plan.md Complexity Tracking (task T191, option b).[^plan-test-credential] | Revisit before the first prod deploy: an opt-in live check in test (one short run through `api.anthropic.com` with the test API key, outside the default e2e path).[^plan-test-credential] |
@@ -147,3 +155,5 @@ The owner has not set the order of the debts. They are listed by their effect on
 [^plan-test-credential]: Implementation plan: deviation of the test credential (task T191)
 [^broker-test-overlay]: credential-broker test overlay (upstream: mock model)
 [^research-r4]: Research R4: credential delegation (API-key path not tested live)
+[^adr-0019]: ADR-0019: dev on k3s-apps through ArgoCD; test and prod undeployed
+[^worker-main]: agent-runtime worker entry point; worker shutdown on a missing Temporal namespace

@@ -1,5 +1,12 @@
 # prod platform: PostgreSQL 16.6 + Temporal 1.32.3
 
+> **Undeployed on 2026-12-10.** The owner decided to run dev on k3s-apps (`../dev/README.md`), in the namespaces prod used.
+> ArgoCD Applications `network-prod`, `postgres-prod`, `temporal-prod` deleted with cascade; namespaces `agents`, `agents-sandbox`, `platform` deleted on k3s-apps, PVC data included.
+> Kept: the files here, the prod overlays, `tools/promote.sh prod`, `cluster/traefik-config.yaml` (applied to kube-system, unchanged).
+>
+> Redeploy: dev and prod use the same namespaces on k3s-apps. First move or undeploy dev
+> (delete its nine `*-dev` Applications with cascade, then the namespaces). Then run Steps 1 to 3 and "Services" below.
+
 Target: prod (cluster `k3s-apps`, same cluster as ArgoCD). **[unverified]**: written and checked offline only. The clusters were stopped when this was written;
 nothing was applied there.
 
