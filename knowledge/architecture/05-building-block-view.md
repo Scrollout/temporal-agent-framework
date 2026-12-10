@@ -4,7 +4,7 @@ title: "5. Building Block View"
 description: "arc42 section 5: the static decomposition of the system into building blocks and their dependencies."
 tags: [arc42, architecture, arc42-section-05]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T01:00:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T17:34:32Z" }
 sources:
   - id: arc42-section-5
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/05_building_block_view.adoc

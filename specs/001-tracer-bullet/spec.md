@@ -26,7 +26,7 @@ The run uses no tools, no handoff, no transfer, and no subagents.
 - Q: When a user stops a run, is the output that was already produced kept and still visible? → A: Yes; partial output stays visible with the state "stopped".
 - Q: How many runs may be in progress at the same time in one environment? → A: A configurable maximum; a start above it is rejected with a readable reason.
 
-### Session 2026-12-11
+### Session 2026-12-10
 
 - Q: How does the user move through the UI, and what does the run list show in empty, long, unknown-ID, and error cases? → A: The UI opens on the start form; each view leads to the start form and the run list; a new run opens at once; each run has its own link; the list loads in pages; empty, unknown-ID, and load-failure cases get readable messages (FR-007c).
 - Q: Does the run list update run states live, or only the run view? → A: The list shows each run's state at the time it loads; the run view shows the state live.

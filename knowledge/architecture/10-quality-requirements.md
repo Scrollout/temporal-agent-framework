@@ -4,7 +4,7 @@ title: "10. Quality Requirements"
 description: "arc42 section 10: all relevant quality requirements, refining the top quality goals with concrete scenarios."
 tags: [arc42, architecture, arc42-section-10]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T00:30:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T17:34:32Z" }
 sources:
   - id: arc42-section-10
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/10_quality_requirements.adoc

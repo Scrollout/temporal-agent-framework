@@ -4,7 +4,7 @@ title: "7. Deployment View"
 description: "arc42 section 7: the technical infrastructure that executes the system and the mapping of building blocks onto it."
 tags: [arc42, architecture, arc42-section-07]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T00:30:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T17:34:32Z" }
 sources:
   - id: arc42-section-7
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/07_deployment_view.adoc
