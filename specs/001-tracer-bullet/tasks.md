@@ -206,12 +206,12 @@ workflow skeleton. No user story starts before this phase is complete.
 ## Phase 7: Polish & Cross-Cutting Concerns
 
 - [X] T081 [P] Build the eval harness (idle CPU and memory per service, memory per run with microVM, time to first output, stop latency) in `tools/evals/`
-- [ ] T082 Run the evals; apply the rubric; record budgets in each `service.yaml`; add the CI regression gate in `.github/workflows/ci.yml`
+- [X] T082 Run the evals; apply the rubric; record budgets in each `service.yaml`; add the CI regression gate in `.github/workflows/ci.yml`
 - [X] T083 [P] Verify telemetry: each log, metric, and trace carries the run ID and contains no secret; add the check to `tools/e2e/telemetry_check.sh`
 - [ ] T084 Deploy to test (`k3s-ci`) through ArgoCD with the same image digests; run all `tools/e2e/` scenarios there (SC-007)
 - [X] T085 [P] Update the OKF bundle with `/okf-generate`: arc42 sections 5 (building blocks) and 6 (runtime: start, stream, stop, restart) from this plan, in `knowledge/architecture/`
 - [X] T086 [P] Fill the AGENTS.md TODO sections (overview, setup, build/test/run, structure) in `AGENTS.md`
-- [ ] T087 Run `specs/001-tracer-bullet/quickstart.md` end to end in dev and record the result
+- [X] T087 Run `specs/001-tracer-bullet/quickstart.md` end to end in dev and record the result
 
 ---
 

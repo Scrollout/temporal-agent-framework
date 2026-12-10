@@ -85,6 +85,18 @@ Rollback: delete the Application (`kubectl -n argocd delete application network-
 ## Open items
 
 - prod deploy on k3s-apps (same steps with `prod/`).
+- Services on k3s-ci (T084, deferred 2026-12-10). Missing pieces, in order:
+  1. Images: CI has never published one. The `image` job of `.github/workflows/ci.yml` runs only on a push to `main`.
+     The repository variables `IMAGE_REGISTRY` and `IMAGE_NAMESPACE` are not set.
+  2. Pins: the test overlays (`services/*/deploy/overlays/test`, `apps/ui/deploy/overlays/test`) pin `registry.invalid` placeholders.
+     Replace them with the CI digests, including `AGENT_RUNTIME_SANDBOX_IMAGE` (SC-007: same digests in prod later).
+  3. Pull access: if the registry is private, create a pull Secret in `agents` and `agents-sandbox` on k3s-ci.
+  4. ArgoCD: no Application exists for the services, `ui`, or `tools/e2e/mock-model/deploy` (test only, never prod).
+  5. Secrets on k3s-ci: `services/control-api/deploy/create-ingest-secret.sh` and
+     `services/credential-broker/deploy/create-credential-secret.sh`. For the e2e scenarios, the broker upstream is the mock model.
+  6. Git: ArgoCD reads branch `001-tracer-bullet` from GitHub. Push it before the sync.
+  7. Run `tools/e2e/*.sh --context k3s-ci` and `tools/e2e/telemetry_check.sh --context k3s-ci`.
+     Then run `task evals:measure -- --context k3s-ci --environment test`.
 
 ## Repository access for ArgoCD **[verified 2026-12-08]**
 

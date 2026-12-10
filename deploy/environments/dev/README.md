@@ -206,6 +206,28 @@ Dev and test only. Prod never gets the mock model (it records credentials).
    The run used the same stack, checkout and CLI as step 4, after the four scripts.
    After the run, stop the three port-forwards. The port-forward check gives `0` (2026-12-10, commit `40e3af6`).
 
+## Quickstart run (T087) **[verified]**
+
+`specs/001-tracer-bullet/quickstart.md` end to end, 2026-12-10, clean `git worktree` of commit `35623a2`.
+The stack and images are the ones of the section above; no service code changed up to `35623a2`.
+The CLI was built from the same checkout (`E2E_CLI_BIN`).
+
+| Step | Covers (quickstart) | Result |
+| --- | --- | --- |
+| Kata check pod (§1.2) | R6 | Ready; pod kernel `6.18.62`, WSL kernel `6.18.58.1-microsoft-standard-WSL2` |
+| `us4_durability.sh` | scenario 8 | 107 passed, 0 failed (4 min 42 s); retry after `kill` 32.0 s, `delete` 5.9 s, `rollout` 5.3 s |
+| `us1_start_stream.sh` | scenarios 2, 10, 11, 12 | 37 passed, 0 failed (3 min 6 s) |
+| `us2_stop.sh` | scenario 4, stop from the CLI | 38 passed, 0 failed (48 s) |
+| `us3_cli.sh` | scenario 5, CLI commands | 92 passed, 0 failed (58 s) |
+| `telemetry_check.sh` | FR-016, T083 | 8 passed, 0 failed (1 min 28 s) |
+| Playwright, 7 tests in 5 spec files | scenarios 1, 3, 6 (both directions), 7, 8 (UI), 9 | 7 passed, 0 failed (2.9 min) |
+| `tools/evals/evals.py measure` | budgets (R13) | `task evals:check`: all results within the budgets (`tools/evals/results/dev-latest.json`) |
+
+- The steps ran in the order of the table on the same stack.
+- The port-forward check gave `0` after each step.
+- Run the telemetry check: `tools/e2e/telemetry_check.sh --context <ctx>`. It needs no other run at the same time.
+- Run the evals: `task evals:measure -- --context <ctx> --environment dev --node-exec "wsl.exe -d k3s-dev -u root --"`.
+
 ## Stop and remove
 
 ```bash
