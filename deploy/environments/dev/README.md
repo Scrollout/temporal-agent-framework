@@ -146,7 +146,32 @@ Dev runs the CI images from `ghcr.io/scrollout/<name>`, as test does (SC-007, Co
 `docker save <image> | wsl.exe -d k3s-dev -u root -- k3s ctr images import -`. Pin it in a local copy of the overlay.
 Do not commit that pin. Do not record such a run as the dev record. Restore the promoted digests after the test.
 
-Open (T169): the dev record with the CI images of run `48531431979` is pending. The `ghcr-pull` Secret is not on k3s-dev yet.
+**Reference result, CI images (T169, SC-007) [verified 2026-12-10]:** images of CI run `48531431979`, overlays at commit `03e7255`.
+These are the digests of the test record (`deploy/environments/test/README.md`, "Services").
+
+| Image | Digest |
+| --- | --- |
+| `ghcr.io/scrollout/control-api` | `sha256:2b8c3fc00e68065815b6ca1608538fbed4e8362e2bfef6cd23c9f46b3bdebbe0` |
+| `ghcr.io/scrollout/agent-runtime` | `sha256:f854abd0e7e2e0caef1ae4db7b56c6e40b8f7270255de1d3b4d8cb5b41d12254` |
+| `ghcr.io/scrollout/credential-broker` | `sha256:fcbd30ff26c4e07ec292fcc04302767f0fdbcff011ae17e663776822fd4c7218` |
+| `ghcr.io/scrollout/ui` | `sha256:5d93a681479335eefb9b13ea14dfed0adf72e4ab06500b037385ba58c404d7a8` |
+| `ghcr.io/scrollout/mock-model` | `sha256:df9776a68c367be60eadb0b57a964dc738f468fb5f1521852ff0b8b300b0723f` |
+| `ghcr.io/scrollout/agent-runner` (sandbox) | `sha256:0610f282cc3976b4d4713e111414a7594977746fda3238d9d0ea12fbe9e72c4f` |
+
+| Check | Result |
+| --- | --- |
+| Pod `imageID` (5 Deployments, 2 migrate Jobs) | Each equals the ghcr digest above |
+| Sandbox pods during the runs | 31 pods, each `imageID` = the `agent-runner` digest above |
+| `us1_start_stream.sh --context k3s-dev` | 37 passed, 0 failed (2 min 23 s) |
+| `us2_stop.sh` | 38 passed, 0 failed (49 s) |
+| `us3_cli.sh` | 92 passed, 0 failed (1 min 1 s) |
+| `us4_durability.sh` | 107 passed, 0 failed (4 min 40 s); retry after `kill` 32.9 s, `delete` 6.0 s, `rollout` 5.4 s |
+| `telemetry_check.sh` | 8 passed, 0 failed (1 min 28 s) |
+| Playwright, 7 tests in 5 spec files (env of step 5) | 7 passed, 0 failed (2.9 min) |
+
+- The steps ran in the order of the table on the same stack.
+- The port-forward check gave `0` after each step.
+- The CLI was built from commit `03e7255` (`E2E_CLI_BIN`, `E2E_CLI`).
 
 Reference records below up to "Quickstart run" used local builds (`localdev/*`), before T169. They do not show SC-007.
 

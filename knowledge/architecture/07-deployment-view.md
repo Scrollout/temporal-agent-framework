@@ -121,7 +121,7 @@ flowchart TB
 
 | Environment | Platform | Framework services |
 | --- | --- | --- |
-| dev | Running[^dev-readme] | Running. All end-to-end scripts and UI browser tests passed on 2026-12-10 with local builds (`localdev/*`).[^dev-readme] The dev overlays now pin the CI digests of run `48531431979`, the same as test.[^overlays] The dev record with these digests is pending: the `ghcr-pull` Secret is not on k3s-dev.[^dev-readme] |
+| dev | Running[^dev-readme] | Running the images of CI run `48531431979`, the same digests as test.[^overlays] All end-to-end scripts and UI browser tests passed with them on 2026-12-10 (commit `03e7255`).[^dev-readme] |
 | test | Running: `postgres-test`, `temporal-test` Synced and Healthy (2026-12-08)[^test-readme] | Running (2026-12-10): images of CI run `48531431979`, overlays at commit `64bef52`. All Applications Synced and Healthy. All end-to-end scripts and UI browser tests passed.[^test-readme] |
 | prod | Running: `postgres-prod`, `temporal-prod` Synced and Healthy (2026-12-08)[^prod-readme] | Not deployed. No ArgoCD Application exists for the services.[^argocd-apps] The prod overlays pin the placeholder registry `registry.invalid`.[^overlays] |
 
