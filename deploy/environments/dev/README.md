@@ -158,14 +158,25 @@ Dev and test only. Prod never gets the mock model (it records credentials).
    A retry after the heartbeat timeout starts about 34 s or more after the SIGTERM.
    Last, the script stops a streaming run with `cli stop`. No `run-<id>` pod remains after the state `stopped`.
    The script needs rights to delete pods and restart the Deployment.
-   Reference result (2026-12-10, commit `40e3af6`): 107 passed, 0 failed, exit 0 (4 min 38 s).
+   Reference result (2026-12-10, commit `5c7a53d`): 107 passed, 0 failed, exit 0 (4 min 39 s).
+   `kill`: attempt 2, retry 33.1 s after the kill. `delete`: attempt 2, retry 5.7 s after the SIGTERM.
+   `rollout`: attempt 2, retry 6.0 s after the SIGTERM. Each mode: one sandbox pod UID, one model request.
+   The history of the `kill` run has the patch marker `execute-time-bound` (`temporal workflow show`).
+   Its `executeInSandbox` has a schedule-to-close timeout of 3600 s (T167).
+   The port-forward check gives `0` after the script.
+   This run used a clean `git worktree` of commit `5c7a53d`, with the CLI built from it (`E2E_CLI_BIN`).
+   Only the `agent-runtime` image was rebuilt: `localdev/agent-runtime:5c7a53d`.
+   Up to `5c7a53d`, only `agent-runtime` code changed (`internal/workflows/run.rs`, `git diff --stat 40e3af6 5c7a53d`).
+   The other images are unchanged since `40e3af6`. The US1–US3 and UI records stay at `40e3af6`.
+   Earlier reference result (2026-12-10, commit `40e3af6`): 107 passed, 0 failed, exit 0 (4 min 38 s).
    `kill`: attempt 2, retry 33.0 s after the kill. `delete`: attempt 2, retry 5.6 s after the SIGTERM.
    `rollout`: attempt 2, retry 5.3 s after the SIGTERM. Each mode: one sandbox pod UID, one model request.
    The four scripts ran in sequence on the same stack (`us4_durability.sh` first, then US1, US2, US3).
    Each script ran from a clean `git worktree` of commit `40e3af6` (no local changes).
    The CLI was built from the same checkout (`E2E_CLI_BIN`).
-   The `agent-runtime`, `agent-runner`, `control-api` and `ui` images were built from the same checkout.
-   Tags: `localdev/<svc>:40e3af6`. The dev overlays of `40e3af6` were applied, with the image pins replaced.
+   The `agent-runner`, `control-api` and `ui` images were built from the same checkout.
+   Tags: `localdev/<svc>:40e3af6`. The `agent-runtime` image was `localdev/agent-runtime:40e3af6` for these runs.
+   It is now `localdev/agent-runtime:5c7a53d` (the `us4_durability.sh` record at `5c7a53d` above). The dev overlays of `40e3af6` were applied, with the image pins replaced.
    The runner image is referenced by digest (`localdev/agent-runner@sha256:adfaf212…`).
    The `credential-broker` image is from commit `b1999cc` (`localdev/credential-broker:b1999cc`).
    Up to `40e3af6`, only a comment in its `service.yaml` changed; the image does not contain that file.
