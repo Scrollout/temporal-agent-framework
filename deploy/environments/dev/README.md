@@ -146,32 +146,38 @@ Dev runs the CI images from `ghcr.io/scrollout/<name>`, as test does (SC-007, Co
 `docker save <image> | wsl.exe -d k3s-dev -u root -- k3s ctr images import -`. Pin it in a local copy of the overlay.
 Do not commit that pin. Do not record such a run as the dev record. Restore the promoted digests after the test.
 
-**Reference result, CI images (T169, SC-007) [verified 2026-12-10]:** images of CI run `48531431979`, overlays at commit `03e7255`.
+**Reference result, CI images (T189, SC-007) [verified 2026-12-10]:** images of CI run `48578016966` (commit `1b3c9d5`),
+overlays at commit `1fabedf`, stack checked at commit `5de7bfb`.
 These are the digests of the test record (`deploy/environments/test/README.md`, "Services").
 
 | Image | Digest |
 | --- | --- |
-| `ghcr.io/scrollout/control-api` | `sha256:2b8c3fc00e68065815b6ca1608538fbed4e8362e2bfef6cd23c9f46b3bdebbe0` |
-| `ghcr.io/scrollout/agent-runtime` | `sha256:f854abd0e7e2e0caef1ae4db7b56c6e40b8f7270255de1d3b4d8cb5b41d12254` |
-| `ghcr.io/scrollout/credential-broker` | `sha256:fcbd30ff26c4e07ec292fcc04302767f0fdbcff011ae17e663776822fd4c7218` |
-| `ghcr.io/scrollout/ui` | `sha256:5d93a681479335eefb9b13ea14dfed0adf72e4ab06500b037385ba58c404d7a8` |
-| `ghcr.io/scrollout/mock-model` | `sha256:df9776a68c367be60eadb0b57a964dc738f468fb5f1521852ff0b8b300b0723f` |
-| `ghcr.io/scrollout/agent-runner` (sandbox) | `sha256:0610f282cc3976b4d4713e111414a7594977746fda3238d9d0ea12fbe9e72c4f` |
+| `ghcr.io/scrollout/control-api` | `sha256:d12687f7e5b640f7b9745bd6fd4f965962ce5d5cd7dadcd113b203cb8a6efda5` |
+| `ghcr.io/scrollout/agent-runtime` | `sha256:c71fa720ca368b886d24323bbe271eab4c95130c38106d4ce1b08319b1f8ae51` |
+| `ghcr.io/scrollout/credential-broker` | `sha256:957b8014603382cb228980b4f0766316bcd3edcee17e159bb23137b37e8eba9c` |
+| `ghcr.io/scrollout/ui` | `sha256:e950ee07d8b9a865e84b44f762fd2b5371ec9e612854297bf0f6f333023b39a4` |
+| `ghcr.io/scrollout/mock-model` | `sha256:86b104e66450cbdec2907327d519bc50c4b1d628de627a152034bf5a4cb21b8e` |
+| `ghcr.io/scrollout/agent-runner` (sandbox) | `sha256:e5a31d6cd56e83f0c0bee499bb8279a63d88b79f7830bf7ec7f518db7bf6aa54` |
 
 | Check | Result |
 | --- | --- |
 | Pod `imageID` (5 Deployments, 2 migrate Jobs) | Each equals the ghcr digest above |
-| Sandbox pods during the runs | 31 pods, each `imageID` = the `agent-runner` digest above |
-| `us1_start_stream.sh --context k3s-dev` | 37 passed, 0 failed (2 min 23 s) |
-| `us2_stop.sh` | 38 passed, 0 failed (49 s) |
-| `us3_cli.sh` | 92 passed, 0 failed (1 min 1 s) |
-| `us4_durability.sh` | 107 passed, 0 failed (4 min 40 s); retry after `kill` 32.9 s, `delete` 6.0 s, `rollout` 5.4 s |
+| Sandbox pod of a run | `imageID` = the `agent-runner` digest above |
+| `us1_start_stream.sh --context k3s-dev` | 38 passed, 0 failed (1 min 54 s); edge check skipped (dev has no edge Service) |
+| `us2_stop.sh` | 38 passed, 0 failed (38 s) |
+| `us3_cli.sh` | 92 passed, 0 failed (49 s) |
+| `us4_durability.sh` | 107 passed, 0 failed (4 min 28 s); retry after `kill` 32.9 s, `delete` 5.4 s, `rollout` 5.5 s |
 | `telemetry_check.sh` | 8 passed, 0 failed (1 min 28 s) |
 | Playwright, 7 tests in 5 spec files (env of step 5) | 7 passed, 0 failed (2.9 min) |
 
 - The steps ran in the order of the table on the same stack.
-- The port-forward check gave `0` after each step.
-- The CLI was built from commit `03e7255` (`E2E_CLI_BIN`, `E2E_CLI`).
+- The port-forward check gave `0` after each step. Count only `k3s-dev` port-forwards: the evals gate runner on the same host opens `k3s-ci` port-forwards.
+- The CLI was built from commit `1b3c9d5` (`E2E_CLI_BIN`, `E2E_CLI`).
+- The base network policies changed (T188, T190): apply `network/` again as `install.sh` does, before the overlays.
+- `us1_start_stream.sh` needs `cargo` on `PATH` (cluster credential probe). Without it, the probe check fails.
+- The images contain T176–T198 (Phase 30 and 31). `5de7bfb` changed no image input (T189 network fix).
+
+Earlier record (T169): images of CI run `48531431979`, overlays at commit `03e7255`, same checks, all passed (US1 37 checks).
 
 Reference records below up to "Quickstart run" used local builds (`localdev/*`), before T169. They do not show SC-007.
 

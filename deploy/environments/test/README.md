@@ -105,20 +105,44 @@ ArgoCD deploys the services from the branch with the CI image digests (SC-007).
    It runs on a self-hosted runner (labels `self-hosted`, `k3s-ci`). One-time setup: `tools/evals/README.md`,
    "CI gate on test".
 
-Reference result (2026-12-10): images of CI run `48531431979`, overlays at commit `64bef52`.
-All Applications Synced and Healthy.
+Reference result (2026-12-10, T189): images of CI run `48578016966` (commit `1b3c9d5`), overlays at commit `1fabedf`,
+stack checked at commit `5de7bfb`. All Applications Synced and Healthy. The digests equal the dev record
+(`deploy/environments/dev/README.md`, "Reference result, CI images (T189, SC-007)").
+
+| Image | Digest |
+| --- | --- |
+| `ghcr.io/scrollout/control-api` | `sha256:d12687f7e5b640f7b9745bd6fd4f965962ce5d5cd7dadcd113b203cb8a6efda5` |
+| `ghcr.io/scrollout/agent-runtime` | `sha256:c71fa720ca368b886d24323bbe271eab4c95130c38106d4ce1b08319b1f8ae51` |
+| `ghcr.io/scrollout/credential-broker` | `sha256:957b8014603382cb228980b4f0766316bcd3edcee17e159bb23137b37e8eba9c` |
+| `ghcr.io/scrollout/ui` | `sha256:e950ee07d8b9a865e84b44f762fd2b5371ec9e612854297bf0f6f333023b39a4` |
+| `ghcr.io/scrollout/mock-model` | `sha256:86b104e66450cbdec2907327d519bc50c4b1d628de627a152034bf5a4cb21b8e` |
+| `ghcr.io/scrollout/agent-runner` (sandbox) | `sha256:e5a31d6cd56e83f0c0bee499bb8279a63d88b79f7830bf7ec7f518db7bf6aa54` |
 
 | Check | Result |
 | --- | --- |
-| `us1_start_stream.sh --context k3s-ci` | 37 passed, 0 failed (1 min 41 s) |
-| `us2_stop.sh` | 38 passed, 0 failed (39 s) |
-| `us3_cli.sh` | 92 passed, 0 failed (49 s) |
-| `us4_durability.sh` | 107 passed, 0 failed (4 min 33 s); retry after `kill` 33.4 s, `delete` 5.9 s, `rollout` 5.4 s |
-| `telemetry_check.sh` | 8 passed, 0 failed (1 min 28 s) |
-| Playwright, UI edge (`E2E_UI_URL=http://192.168.1.50:30881`) | 7 passed, 0 failed (3.0 min) |
-| Evals (`tools/evals/results/test-latest.json`) | Within the budgets: idle 14.8 / 9.3 / 4.4 MiB, time to first output p90 6.2 s, stop p90 171 ms, 304 MiB per run (node delta only) |
+| Pod `imageID` (5 Deployments, 2 migrate Jobs) | Each equals the ghcr digest above; runner image in the agent-runtime ConfigMap equals `agent-runner` |
+| `us1_start_stream.sh --context k3s-ci` | 40 passed, 0 failed (1 min 59 s); `/internal/v1` through edge `30880` answers 404 (T190) |
+| `us2_stop.sh` | 38 passed, 0 failed (35 s) |
+| `us3_cli.sh` | 92 passed, 0 failed (44 s) |
+| `us4_durability.sh` | 107 passed, 0 failed (4 min 24 s); retry after `kill` 33.9 s, `delete` 5.6 s, `rollout` 5.4 s |
+| `telemetry_check.sh` | 8 passed, 0 failed (1 min 27 s) |
+| Playwright, UI edge (`E2E_UI_URL=http://192.168.1.50:30881`) | 7 passed, 0 failed (2.7 min) |
+| `evals-test` gate, run `48588893018` (`tools/evals/results/test-latest.json`) | Passed: idle 18.7 / 8.5 / 4.7 MiB, time to first output p90 5.8 s, stop p90 26 ms, 305 MiB per run (node delta only) |
 
-- The port-forward check gave `0` after each step.
+- The port-forward check gave `0` after each step (only `k3s-ci` port-forwards of the e2e scripts counted).
+- Playwright env: as in the earlier record below.
+- The gate ran after the e2e scripts (no other load on k3s-ci). It was started by hand (`workflow_dispatch`):
+  the push gate of `1fabedf` (run `48583054558`) failed on the defect below, and `5de7bfb` changed no test overlay.
+- The sandbox pod is gone about 2.2 s after a stop (T192 SIGTERM handler); it was about 11.5 s before.
+- Defect found on test and fixed (`5de7bfb`): the API server patch of `network/kustomization.yaml` named egress
+  rule 2, but T188 and T190 added a rule to the base. Kustomize failed, so `network-test` did not sync
+  (ComparisonError), agent-runtime could not reach the 8081 ports, and runs gave no output.
+  `task network-api-address` now renders the test and prod network overlays in CI.
+
+Earlier reference result (2026-12-10, T084): images of CI run `48531431979`, overlays at commit `64bef52`.
+US1 37, US2 38, US3 92, US4 107, telemetry 8, Playwright 7 passed, 0 failed; evals within the budgets
+(idle 14.8 / 9.3 / 4.4 MiB, time to first output p90 6.2 s, stop p90 171 ms, 304 MiB per run).
+
 - Playwright env: `E2E_MOCK_MODEL_URL` = a port-forward to `svc/mock-model`,
   `E2E_CLI="<cli> --api-url http://192.168.1.50:30880"`,
   `E2E_RESTART_CMD="kubectl --context k3s-ci -n agents delete pod -l app.kubernetes.io/name=agent-runtime"`.
