@@ -1,0 +1,36 @@
+# Eval harness for the budgets (research R13). CI runs `task evals:ci` (.github/workflows/ci.yml).
+# `measure` needs a deployed stack with the mock model; the other tasks need no cluster.
+version: "3"
+
+vars:
+  BASELINE: results/dev-baseline.json   # source of the budgets in each service.yaml
+  LATEST: results/dev-latest.json       # last recorded result; the CI gate checks it
+
+tasks:
+  test:
+    desc: Unit tests of the rubric, the gate and the service.yaml rewrite
+    cmd: python3 -m unittest -v test_evals
+
+  measure:
+    desc: "Measure a stack (mock model) and write {{.LATEST}}. e.g. task evals:measure -- --context <ctx> --environment dev"
+    cmd: python3 evals.py measure --out {{.LATEST}} {{.CLI_ARGS}}
+
+  budgets:
+    desc: Apply the rubric (RUBRIC.md) to {{.BASELINE}} and write the budgets into each service.yaml
+    cmd: python3 evals.py budgets --results {{.BASELINE}}
+
+  check:
+    desc: Fail if a result in {{.LATEST}} exceeds a budget in a service.yaml (the regression gate)
+    cmd: python3 evals.py check --results {{.LATEST}}
+
+  gate:
+    desc: "Measure a live stack, then check it against the budgets. e.g. task evals:gate -- --context <ctx>"
+    cmds:
+      - python3 evals.py measure --out {{.LATEST}} {{.CLI_ARGS}}
+      - task: check
+
+  ci:
+    desc: Everything CI runs for the evals
+    cmds:
+      - task: test
+      - task: check

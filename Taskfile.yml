@@ -26,6 +26,9 @@ includes:
   mock-model:
     taskfile: ./tools/e2e/mock-model
     dir: ./tools/e2e/mock-model
+  evals:
+    taskfile: ./tools/evals
+    dir: ./tools/evals
 
 tasks:
   contracts:

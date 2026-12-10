@@ -1,5 +1,8 @@
 # Directory Update Log
 
+## 2026-12-10
+* **Update**: Filled [5. Building Block View](architecture/05-building-block-view.md) and [6. Runtime View](architecture/06-runtime-view.md) (start, stream, stop, worker restart) from the tracer bullet plan, contracts, data model, and code at commit 270c207 (T085).
+
 ## 2026-12-09
 * **Creation**: Added draft [ADR-0018](architecture/decisions/adr-0018-components-and-telemetry-scope.md) (components and the scope of telemetry) from constitution v3.0.1, FR-016, and the agent-runtime sandbox activity; updated [1](architecture/01-introduction-and-goals.md), [8](architecture/08-crosscutting-concepts.md), [9](architecture/09-architecture-decisions.md), [12](architecture/12-glossary.md), and [ADR-0013](architecture/decisions/adr-0013-telemetry-export-and-collector.md).
 * **Creation**: Added draft [ADR-0017](architecture/decisions/adr-0017-data-ownership-rls-cls.md) (data ownership, row-level security, and column-level security) from research R10, the data model, and the migrations; updated [8](architecture/08-crosscutting-concepts.md), [9](architecture/09-architecture-decisions.md), and [12](architecture/12-glossary.md).

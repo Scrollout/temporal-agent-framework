@@ -4,11 +4,13 @@ task_queues: []   # control-api starts workflows; it runs no worker
 api_versions:
   - v1   # api/v1/main.tsp
 budgets:
-  # Placeholders. Values come from the evals (T081, T082); do not set by hand.
-  time_to_first_output_ms: null
-  stop_latency_ms: null
-  memory_mib: null
-  cpu_millicores: null
+  # From the evals (tools/evals, rubric tools/evals/RUBRIC.md). Do not set by hand:
+  # run `task evals:budgets`. CI fails if a result exceeds a budget (`task evals:check`).
+  # Baseline: tools/evals/results/dev-baseline.json (dev, 2026-12-10, commit 270c207)
+  idle_memory_mib: 24
+  idle_cpu_millicores: 10
+  time_to_first_output_ms: 10200
+  stop_latency_ms: 500
 dependencies:
   - temporal
   - postgresql (database control_api)

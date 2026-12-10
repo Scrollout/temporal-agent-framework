@@ -65,7 +65,7 @@ spec:
             initialDelaySeconds: 60
             periodSeconds: 20
           resources:
-            # INITIAL values (R13: budgets come from the eval harness, T077).
+            # INITIAL values (R13: budgets come from the eval harness, T081, T082).
             requests: {cpu: 50m, memory: 64Mi}
             limits: {memory: 256Mi}
       volumes:

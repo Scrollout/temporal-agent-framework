@@ -4,12 +4,22 @@ Guidance for AI coding agents (Claude Code, Codex, Cursor, etc.) working in this
 
 ## Project overview
 
-_TODO: describe what this project is and its goals._
+Temporal Agent Framework: a framework that runs Claude agents as durable Temporal workflows.
+
+- A user starts a run from the web UI or the CLI. The answer streams back live.
+- Each run executes in its own Kata microVM pod. The sandbox never holds the model credential.
+- A credential broker holds the credential and gives each run a short-lived run token.
+- Runs survive a worker restart. Users can list, follow, and stop runs.
+- Environments: dev, test, prod (k3s). Design: `knowledge/architecture/` (arc42).
 
 ## Setup
 
 - Install [Task](https://taskfile.dev) at the version pinned in `.github/workflows/ci.yml` (`TASK_VERSION`).
 - If `cargo` is not found: `export PATH=$HOME/.cargo/bin:$PATH`.
+- Install `protoc` (`protobuf-compiler`, `libprotobuf-dev`). The Temporal SDK build needs it.
+- Install Node 24. Each Rust project pins its toolchain in `rust-toolchain.toml`.
+- Install Python 3 and `tools/knowledge-requirements.txt` for `task knowledge`.
+- Dev cluster (k3s in a WSL2 distro, Kata, Temporal, PostgreSQL): follow `deploy/environments/dev/README.md`.
 
 ## Build, test, and run
 
@@ -18,10 +28,29 @@ Run `task --list` from the repo root. It lists every task with a description, e.
 - Each component has its own `Taskfile.yml`. In a component directory, `task <name>` works too.
 - `task <component>:ci` runs exactly what CI runs for that component. CI calls the same tasks.
 - To change a build, lint, or test command: edit the Taskfile, not `ci.yml` or this file.
+- `task checks` runs the repository checks: contracts, knowledge, no SQL in Rust code, shellcheck.
+- End-to-end tests run against a cluster, e.g. `tools/e2e/us1_start_stream.sh --context <ctx>`. Records: `deploy/environments/dev/README.md`.
+- UI browser tests: Playwright in `apps/ui/tests/e2e/`. Environment variables: `deploy/environments/dev/README.md`.
+- Telemetry check: `tools/e2e/telemetry_check.sh --context <ctx>` (run ID in traces and logs, no secrets).
+- Budgets: `task evals:measure -- --context <ctx>`, then `task evals:check` (the CI gate). Rubric: `tools/evals/RUBRIC.md`.
 
 ## Project structure
 
-_TODO: outline key directories and files._
+- `services/control-api/`: Rust. Public API (`api/v1/main.tsp` → OpenAPI), run store, SSE output, ingest API.
+- `services/agent-runtime/`: Rust. Temporal worker of `RunWorkflow`, sandbox pod adapter.
+- `services/agent-runtime/runner/`: TypeScript. Sandbox runner that calls the model.
+- `services/credential-broker/`: Rust. Run tokens, model proxy, credential audit.
+- `libs/telemetry/`: Rust. Tracing, OpenTelemetry, redaction. Services use it by version tag.
+- `apps/ui/`: TypeScript and Vite. Web UI with a generated API client.
+- `apps/cli/`: Rust. CLI with a generated API client.
+- `deploy/environments/`: platform per environment (dev, test, prod), network policies, ArgoCD applications.
+- Each service: `service.yaml` (owner, budgets), `migrations/`, `queries/` (one `.sql` file per query), `deploy/{base,overlays}/`.
+- `tools/e2e/`: end-to-end scripts per user story, mock model server.
+- `tools/checks/`: CI checks, e.g. no SQL text in Rust code.
+- `tools/evals/`: budget measurements (idle CPU and memory, memory per run, time to first output, stop latency).
+- `specs/`: feature specs, plans, contracts, tasks (Spec Kit).
+- `knowledge/`: OKF bundle: arc42 architecture and decisions.
+- No root Cargo workspace: each Rust component is its own Cargo project.
 
 ## Conventions
 
