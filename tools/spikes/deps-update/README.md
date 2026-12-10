@@ -1,8 +1,9 @@
 # Dependency update spike: Renovate + OSV-Scanner (2026-12-11)
 
 Question: can open-source tools replace Dependabot for update pull requests and vulnerability alerts?
-Result: yes. Renovate opens the update pull requests; OSV-Scanner checks the lockfiles in CI.
-Decision: ADR-0020 in `knowledge/architecture/decisions/`.
+Result: both work. OSV-Scanner now checks the lockfiles in CI (`task vulns`).
+Renovate was dropped on 2026-12-11: pull requests that run CI need a GitHub App, and the owner
+judged that setup too complex. Decision: ADR-0020 in `knowledge/architecture/decisions/`.
 
 ## Method
 
@@ -38,7 +39,7 @@ With `RENOVATE_PLATFORM=local`, Renovate ignores `renovate.json` in the reposito
 * Found 240 dependencies: Cargo 106, GitHub Actions 50, npm 40, Dockerfile 21, Kustomize 16, rust-toolchain 5, pip 2.
 * Proposed 51 updates: 14 patch, 26 minor, 11 major.
 * Without a token, 42 dependencies are skipped (`github-token-required`), mostly GitHub Actions.
-* The default config needs these rules (now in `renovate.json`):
+* The default config needs these rules (the dropped `renovate.json` had them):
   * Skip the overlay digests (owned by `tools/promote.sh`) and the own images `ghcr.io/scrollout/*` (401 otherwise).
   * Read the ArgoCD Applications: the `argocd` manager needs a file pattern. Then it finds 22 dependencies, e.g. the Temporal and OTel Collector charts.
   * Block major updates of Node (24 is pinned) and PostgreSQL (16 is pinned, ADR-0011).
@@ -47,5 +48,6 @@ With `RENOVATE_PLATFORM=local`, Renovate ignores `renovate.json` in the reposito
 
 ## Not tested
 
-* Pull request creation: it needs the GitHub App (variable `RENOVATE_APP_CLIENT_ID`, secret `RENOVATE_APP_PRIVATE_KEY`; setup in `.github/workflows/renovate.yml`).
+* Pull request creation. The built-in `GITHUB_TOKEN` is not enough: its pull requests start no CI,
+  and it cannot change workflow files. A GitHub App or a personal token is needed.
 * Auto-merge: off by default; not configured.

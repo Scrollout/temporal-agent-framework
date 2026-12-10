@@ -27,7 +27,7 @@ flowchart LR
     n29["<b>ADR-0017: Data ownership, row-level security, and column-level security</b><br/>[Architecture Decision: proposed]"]:::t1proposed
     n30["<b>ADR-0018: Components and the scope of telemetry</b><br/>[Architecture Decision: accepted]"]:::t1accepted
     n31["<b>ADR-0019: dev on k3s-apps through ArgoCD; test and prod undeployed</b><br/>[Architecture Decision: proposed]"]:::t1proposed
-    n32["<b>ADR-0020: Renovate and OSV-Scanner for dependency updates and vulnerability checks</b><br/>[Architecture Decision: proposed]"]:::t1proposed
+    n32["<b>ADR-0020: OSV-Scanner for vulnerability checks in CI</b><br/>[Architecture Decision: proposed]"]:::t1proposed
   end
   subgraph g2["Architecture Section"]
     n1["<b>1. Introduction and Goals</b><br/>[Architecture Section]"]:::t2
@@ -192,4 +192,4 @@ flowchart LR
 * [ADR-0017: Data ownership, row-level security, and column-level security](../knowledge/architecture/decisions/adr-0017-data-ownership-rls-cls.md) - Architecture Decision, proposed
 * [ADR-0018: Components and the scope of telemetry](../knowledge/architecture/decisions/adr-0018-components-and-telemetry-scope.md) - Architecture Decision, accepted
 * [ADR-0019: dev on k3s-apps through ArgoCD; test and prod undeployed](../knowledge/architecture/decisions/adr-0019-dev-on-k3s-apps-via-argocd.md) - Architecture Decision, proposed
-* [ADR-0020: Renovate and OSV-Scanner for dependency updates and vulnerability checks](../knowledge/architecture/decisions/adr-0020-renovate-and-osv-scanner.md) - Architecture Decision, proposed
+* [ADR-0020: OSV-Scanner for vulnerability checks in CI](../knowledge/architecture/decisions/adr-0020-osv-scanner-vulnerability-checks.md) - Architecture Decision, proposed
