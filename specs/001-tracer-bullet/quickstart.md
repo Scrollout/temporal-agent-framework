@@ -7,21 +7,21 @@ names below match the contracts.
 
 ## Prerequisites
 
-- dev: WSL2 distro `k3s-dev` with k3s (`deploy/environments/dev/README.md`), kubectl, Rust toolchain, Node 24.
+- dev: kubectl access to `k3s-apps`; ArgoCD on `k3s-apps` syncs dev (`deploy/environments/dev/README.md`, ADR-0019); Rust toolchain, Node 24.
 - test: kubectl access to `k3s-ci`; ArgoCD on `k3s-apps` registered for `k3s-ci`; `gh`, `jq`, `python3` for `tools/promote.sh`.
 - test, once per cluster: the Secrets `ghcr-pull`, ingest key, and broker credential on `k3s-ci`, never in git.
   Steps and the test edges: `deploy/environments/test/README.md`, section "Services".
-- dev, once per cluster: the same three Secrets on `k3s-dev` (`deploy/environments/dev/README.md`, "Services").
+- dev, once per cluster: the same three Secrets on `k3s-apps`, plus the database Secrets (`deploy/environments/dev/README.md`, "One-time setup").
+- test and prod are undeployed since 2026-12-10; redeploy steps: their READMEs. Until then, SC-007 runs in dev only.
 - A credential for the environment, stored as a Kubernetes Secret for the broker only.
 
 ## 1. Start the stack (dev)
 
-1. Start the `k3s-dev` distro and install the platform: Temporal v1.32.3 and PostgreSQL 16.6
-   (`deploy/environments/dev/`).
+1. Apply the dev ArgoCD Applications once (`deploy/environments/dev/README.md`, "One-time setup").
+   ArgoCD installs the platform on `k3s-apps`: Temporal v1.32.3 and PostgreSQL 16.6.
 2. Check Kata: run the Kata test pod (research R6).
 3. Run `tools/promote.sh dev <ci-run-id>` with the CI run of test → dev and test pin the same digests (SC-007).
-   Apply `deploy/environments/dev/agents` (pull Secret on the default ServiceAccounts, mock model; never prod).
-   Then deploy the services with the dev overlays. Steps: `deploy/environments/dev/README.md`, "Services".
+   Commit and push: ArgoCD syncs `deploy/environments/dev/agents` and the dev overlays. Steps: `deploy/environments/dev/README.md`, "Deploy".
 4. Set up the CLI (scenarios 5–7): build it with `cargo build --manifest-path apps/cli/Cargo.toml`
    (binary: `apps/cli/target/debug/cli`).
    Port-forward `svc/control-api` to a local port, e.g. `kubectl -n agents port-forward svc/control-api 8080:8080`.

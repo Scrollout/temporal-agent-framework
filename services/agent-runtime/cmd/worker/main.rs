@@ -7,6 +7,10 @@
 //! `executeInSandbox` keeps its pod and ends with a retryable failure, so another worker retries
 //! it at once and reattaches ([`agent_runtime::worker`]). Last, telemetry is flushed.
 //!
+//! Start (T208): after the connection, the worker waits until its Temporal namespace exists
+//! (bounded retry). The worker may end only after a shutdown signal: if it stops on its own, e.g.
+//! because it cannot poll, the process exits 1 so the kubelet restarts it.
+//!
 //! Exit codes: 0 clean shutdown, 1 configuration or runtime failure. Messages never hold secret
 //! values.
 
@@ -15,7 +19,10 @@ use std::time::Duration;
 
 use agent_runtime::activities::{RunActivities, sandbox::SandboxService, token::TokenService};
 use agent_runtime::config::WorkerSettings;
+use agent_runtime::worker::{NamespaceCheck, run_outcome, wait_for_namespace};
+use temporalio_client::tonic::IntoRequest;
 use temporalio_client::{Client, ClientOptions, ConnectionOptions};
+use temporalio_common::protos::temporal::api::workflowservice::v1::DescribeNamespaceRequest;
 use temporalio_sdk::{Runtime, Worker};
 use tokio::sync::watch;
 
@@ -53,6 +60,20 @@ async fn run() -> Result<(), String> {
         return Ok(());
     };
 
+    let namespace = settings.temporal.namespace.clone();
+    tokio::select! {
+        result = wait_for_namespace(
+            &namespace,
+            || namespace_check(&client, &namespace),
+            CONNECT_ATTEMPTS,
+            CONNECT_DELAY,
+        ) => result?,
+        _ = shutdown.wait_for(|stop| *stop) => {
+            tracing::info!("shutdown requested before the Temporal namespace was ready");
+            return Ok(());
+        }
+    }
+
     let task_queue = settings.temporal.task_queue();
     let runtime = Runtime::from_current_tokio(Default::default())
         .map_err(|e| format!("cannot start the Temporal runtime: {e}"))?;
@@ -70,15 +91,38 @@ async fn run() -> Result<(), String> {
         shutdown_grace_seconds = settings.shutdown_grace.as_secs(),
         "agent-runtime worker polling"
     );
-    worker
+    let signalled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = signalled.clone();
+    let result = worker
         .run_until(async move {
             let _ = shutdown.wait_for(|stop| *stop).await;
+            seen.store(true, std::sync::atomic::Ordering::SeqCst);
             tracing::info!("shutdown signal received: stopping the worker");
         })
-        .await
-        .map_err(|e| format!("worker failed: {e}"))?;
+        .await;
+    run_outcome(result, signalled.load(std::sync::atomic::Ordering::SeqCst))?;
     tracing::info!("agent-runtime worker stopped");
     Ok(())
+}
+
+/// One `DescribeNamespace` call: `NotFound` means the namespace does not exist yet.
+async fn namespace_check(client: &Client, namespace: &str) -> NamespaceCheck {
+    let request = DescribeNamespaceRequest {
+        namespace: namespace.to_owned(),
+        ..Default::default()
+    };
+    match client
+        .connection()
+        .workflow_service()
+        .describe_namespace(request.into_request())
+        .await
+    {
+        Ok(_) => NamespaceCheck::Exists,
+        Err(status) if status.code() == temporalio_client::tonic::Code::NotFound => {
+            NamespaceCheck::Missing
+        }
+        Err(status) => NamespaceCheck::Unavailable(status.message().to_owned()),
+    }
 }
 
 /// Connects with a bounded retry, so a pod that starts before Temporal restarts cleanly after the

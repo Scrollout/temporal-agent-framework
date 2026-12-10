@@ -33,7 +33,7 @@ Prettier, and strict `tsc` (research R9a).
 with generated clients, CLI-driven end-to-end tests in `tools/e2e/`, Playwright 1.65 browser tests
 for UI scenarios in `apps/ui/tests/e2e/`, mock model server by default.
 
-**Target Platform**: Linux containers on k3s v1.36 (k3s in a dedicated WSL2 distro in dev); sandboxes on Kata
+**Target Platform**: Linux containers on k3s v1.36 (dev on `k3s-apps` via ArgoCD, ADR-0019); sandboxes on Kata
 (`kata-qemu-runtime-rs`).
 
 **Project Type**: distributed web service: three services, one sandbox runner, a web UI, a CLI.
@@ -65,7 +65,7 @@ environment (8 CPU, ~15 GiB).
 | Constraints | Temporal, Claude, Kata; dev/test/prod; subscription token rejected in test and prod | Pass | Pass (dev risk: R4; test uses the mock model: see Complexity Tracking) |
 
 No unjustified violation. Two open risks are tracked in research: R4 (subscription token through
-a proxy) and R6 (Kata in dev: resolved by T009, k3s in a WSL2 distro).
+a proxy) and R6 (Kata in dev: resolved by T009; dev moved from the WSL2 distro to `k3s-apps`, ADR-0019).
 
 ## Project Structure
 

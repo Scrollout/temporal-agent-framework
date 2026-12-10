@@ -148,6 +148,8 @@ Versions were checked on 2026-12-08 against crates.io, npm, and GitHub releases.
     - Pod deleted. Distro left running.
   - Decision: dev = k3s in a dedicated WSL2 distro `k3s-dev` on `D:\WSL\k3s-dev`. k3d rejected
     (no systemd). A Hyper-V VM is the fallback. Setup: `deploy/environments/dev/README.md`.
+  - **Superseded (2026-12-10, ADR-0019)**: dev runs on `k3s-apps` via ArgoCD. The `k3s-dev` distro is removed.
+    The T009 record above stays as history.
 
 ## R7. Public API contract
 
@@ -267,7 +269,7 @@ Versions were checked on 2026-12-08 against crates.io, npm, and GitHub releases.
 
 - **Decision**: Kustomize `deploy/base` and `deploy/overlays/{dev,test,prod}` per service;
   Temporal via the official Temporal Helm chart in the root `deploy/`; ArgoCD applications for
-  test (k3s-ci) and prod (k3s-apps); k3s in the WSL2 distro `k3s-dev` for dev (R6). Database migrations run as one-off Kubernetes
+  test (k3s-ci) and prod (k3s-apps); dev on `k3s-apps` via ArgoCD (ADR-0019; was the WSL2 distro `k3s-dev`, R6). Database migrations run as one-off Kubernetes
   Jobs (factor XII).
 
 ## R13. Budgets

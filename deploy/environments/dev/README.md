@@ -66,8 +66,8 @@ Status legend: **[verified]** = run end to end on k3s-apps (2026-12-10).
    kubectl --context k3s-apps -n platform exec deploy/temporal-admintools -- temporal operator cluster health   # SERVING
    ```
 
-4. Restart the worker once: `kubectl --context k3s-apps -n agents rollout restart deploy/agent-runtime`.
-   If agent-runtime starts before the namespace exists, its worker shuts down but the pod stays Running and Ready. Runs then never start.
+4. No worker restart is needed (T208). agent-runtime waits about 30 s for the namespace.
+   If the namespace is still missing, the worker exits 1 and the kubelet restarts it with back-off.
 5. If a migrate Job pod shows `ImagePullBackOff` with "anonymous token": delete the pod.
    On a fresh namespace, the PreSync Job can start before `agents-dev` adds `ghcr-pull` to the default ServiceAccount.
 
