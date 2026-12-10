@@ -59,6 +59,10 @@ tasks:
     desc: Test the CI change detection offline (temp Git repository); only overlay pins skip the build (T201)
     cmd: tools/checks/test-ci-changes.sh
 
+  vulns:
+    desc: Scan all lockfiles for known vulnerabilities (OSV-Scanner; ignores with expiry in osv-scanner.toml). Needs osv-scanner 2.7.1
+    cmd: osv-scanner scan source --recursive --config osv-scanner.toml .
+
   shellcheck:
     desc: Lint project shell scripts (not the vendored .specify/)
     cmd: shellcheck tools/*.sh tools/checks/*.sh tools/e2e/*.sh deploy/environments/*/*.sh services/*/deploy/*.sh
@@ -85,3 +89,4 @@ tasks:
       - task: promote
       - task: ci-changes
       - task: shellcheck
+      - task: vulns

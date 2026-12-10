@@ -23,6 +23,8 @@ env:
   # Task (taskfile.dev) pin. The checksum is the SHA256 of task_linux_amd64.tar.gz of that release.
   TASK_VERSION: 3.55.0
   TASK_SHA256: 82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03
+  OSV_SCANNER_VERSION: 2.7.1
+  OSV_SCANNER_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
 
 jobs:
   changes:
@@ -181,6 +183,16 @@ jobs:
       - run: task promote
       # CI change detection (T201): temp Git repository; no network.
       - run: task ci-changes
+      # Known vulnerabilities in all lockfiles (OSV-Scanner, pinned binary and checksum).
+      - name: Install osv-scanner
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/bin/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  $RUNNER_TEMP/bin/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/bin/osv-scanner"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: task vulns
 
   config-rollout:
     name: config-rollout

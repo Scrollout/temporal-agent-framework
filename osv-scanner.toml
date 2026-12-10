@@ -1,0 +1,12 @@
+# OSV-Scanner configuration (task vulns). Each ignore needs a reason and an expiry date.
+# On expiry the check fails again: decide then (replace, accept again, or fix).
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+ignoreUntil = 2027-03-11T00:00:00Z
+reason = "chrono is unmaintained (informational, no known exploit). It comes in through the Temporal SDK (prost-wkt), not our code. Recheck on each Temporal SDK update."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0449"
+ignoreUntil = 2027-03-11T00:00:00Z
+reason = "unsafe-libyaml is unmaintained (informational, no known exploit). It comes in through serde_yaml (deprecated), e.g. a dev-dependency of credential-broker. Replace serde_yaml before the expiry."
