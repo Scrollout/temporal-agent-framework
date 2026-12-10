@@ -1,0 +1,25 @@
+# test overlay: environment values only (constitution VIII). Values marked INITIAL come from no spec; tune them here.
+# Upstream is the test-only mock model (tools/e2e/mock-model, port INITIAL). Deployed from tools/e2e/mock-model/deploy; NetworkPolicy allows broker egress to it (test-only policy).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: agents
+resources:
+  - ../../base
+configMapGenerator:
+  - name: credential-broker-config
+    behavior: merge
+    literals:
+      # Token API listener (T188): agent-runtime only; must differ from the proxy port in base
+      # (BROKER_LISTEN_ADDR) and match containerPort token-api in base/deployment.yaml.
+      - BROKER_TOKEN_API_LISTEN_ADDR=0.0.0.0:8081
+      - BROKER_CREDENTIAL_KIND=api_key
+      - BROKER_UPSTREAM_BASE_URL=http://mock-model.agents.svc.cluster.local:8089
+      - BROKER_TOKEN_TTL_SECONDS=3600   # INITIAL
+      - BROKER_REQUEST_LIMIT=200   # INITIAL
+      - TELEMETRY_OTLP_ENDPOINT=http://otel-collector.platform.svc.cluster.local:4318
+      - TELEMETRY_LOG_LEVEL=info
+# Image pin: CI or promotion replaces newName and digest (same digest as the migrate Job, same digest in every environment, SC-007).
+images:
+  - name: credential-broker
+    newName: ghcr.io/scrollout/credential-broker
+    digest: sha256:292e67cb8c926773c24183a50b71f59a7af9d5047780b2c913da2b64591858e7

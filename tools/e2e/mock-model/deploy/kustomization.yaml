@@ -1,0 +1,12 @@
+# TEST-ONLY mock model (T105). Apply in dev and test only. Never apply in prod: it records credentials.
+# Image pin: CI replaces newName and digest (image name mock-model, context tools/e2e/mock-model).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: agents
+resources:
+  - deployment.yaml
+  - service.yaml
+images:
+  - name: mock-model
+    newName: registry.invalid/mock-model # PLACEHOLDER: ${IMAGE_REGISTRY}/mock-model
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000 # PLACEHOLDER

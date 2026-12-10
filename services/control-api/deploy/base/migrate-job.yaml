@@ -1,0 +1,58 @@
+# Database migrations for control-api (factor XII: admin process, same image and release as the service).
+# Runs the service image with the `migrate` argument; it applies migrations/ (embedded at build
+# time with sqlx::migrate!) to database control_api, then exits 0 (T055).
+# Login: `control_api` (database owner, member of control_api_migrator). The service itself uses `control_api_app`.
+# Secret control-api-db-migrate (namespace agents) comes from create-postgres-secret.sh. Never in git.
+# ArgoCD: PreSync hook, so migrations finish before the Deployment rolls out.
+# Network: the pod label app.kubernetes.io/name=control-api matches the existing control-api policy
+# (PostgreSQL 5432 egress) and policy postgres-ingress. No extra rule needed.
+# Overlays set the image (name `control-api`, digest) with the kustomize `images` field: same digest as the Deployment.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: control-api-migrate
+  labels:
+    app.kubernetes.io/name: control-api
+    app.kubernetes.io/component: migrate
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: control-api
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: migrate
+          image: control-api
+          args: [migrate]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          env:
+            # DB_PASSWORD must come first: Kubernetes expands $(DB_PASSWORD) only for earlier entries.
+            - name: DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: control-api-db-migrate, key: password}}
+            - name: DATABASE_URL
+              value: postgres://control_api:$(DB_PASSWORD)@postgres.platform.svc.cluster.local:5432/control_api
+            # Startup connection retry (T193). Set here, not from ConfigMap control-api-config: this
+            # PreSync hook runs before ArgoCD applies a changed ConfigMap (its name holds a hash).
+            - {name: CONTROL_API_CONNECT_ATTEMPTS, value: "10"}
+            - {name: CONTROL_API_CONNECT_DELAY_SECS, value: "3"}
+            - {name: CONTROL_API_DB_ACQUIRE_TIMEOUT_SECS, value: "5"}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 128Mi}

@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Lists the running runs of the owner set in app.owner_id (RLS hides other owners) that were\n-- created more than $1 seconds ago, oldest first (T121). The reconciler starts the workflow of\n-- each one again (idempotent workflow ID), so a run whose workflow never started still ends.\n-- Uses index runs_owner_running_idx.\n-- $1 minimum age in seconds.\nSELECT\n    id::text AS \"id!\",\n    prompt\nFROM runs\nWHERE state = 'running'\n  AND created_at < now() - make_interval(secs => $1::double precision)\nORDER BY id\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "prompt",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "prompt"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Float8"
+      ]
+    },
+    "nullable": [
+      null,
+      false
+    ]
+  },
+  "hash": "4d5460d8db7d42243fee64d8c97c331adeddcca7dd2931c4e22e5547eda66580"
+}

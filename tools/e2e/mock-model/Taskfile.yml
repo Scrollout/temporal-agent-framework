@@ -1,0 +1,31 @@
+# Check and test the mock model. CI runs `task ci` in this directory (.github/workflows/ci.yml).
+version: "3"
+
+tasks:
+  install:
+    desc: Install dependencies from package-lock.json (skipped if the lock file did not change)
+    cmd: npm ci
+    sources: [package.json, package-lock.json]
+    generates: [node_modules/.package-lock.json]
+
+  lint:
+    desc: Type check, oxlint and prettier
+    deps: [install]
+    cmd: npm run lint
+
+  test:
+    desc: Run unit tests
+    deps: [install]
+    cmd: npm test
+
+  start:
+    desc: Start the mock model server
+    deps: [install]
+    cmd: npm start
+
+  ci:
+    desc: Everything CI runs for this component
+    cmds:
+      - task: install
+      - task: lint
+      - task: test

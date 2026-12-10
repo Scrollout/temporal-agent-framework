@@ -1,0 +1,81 @@
+[package]
+name = "control-api"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "control_api"
+path = "internal/lib.rs"
+
+[[bin]]
+name = "control-api"
+path = "cmd/control-api/main.rs"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "macros", "migrate"] }
+telemetry = { git = "https://github.com/Scrollout/temporal-agent-framework.git", tag = "telemetry-v0.2.0" }
+temporalio-client = "1.4.0"
+temporalio-common = "1.4.0"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
+tracing = "0.1.44"
+opentelemetry = { version = "=0.33.1", default-features = false, features = ["metrics"] }
+uuid = { version = "1", default-features = false, features = ["std", "v7"] }
+
+[dev-dependencies]
+opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["metrics", "testing"] }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["std", "registry"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "migrate"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "net", "time"] }
+uuid = { version = "1", default-features = false, features = ["std", "v7"] }
+reqwest = { version = "0.13", default-features = false, features = ["stream", "json"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+serde_json = "1"
+jsonschema = { version = "0.61", default-features = false }
+serde_yaml = "0.9"
+temporalio-sdk = { version = "1.4.0", features = ["testing"] }
+base64 = "0.22"
+
+[[test]]
+name = "access_control"
+path = "tests/integration/access_control.rs"
+
+[[test]]
+name = "runs_api"
+path = "tests/contract/runs_api.rs"
+
+[[test]]
+name = "ingest_api"
+path = "tests/contract/ingest_api.rs"
+
+[[test]]
+name = "run_store"
+path = "tests/integration/run_store.rs"
+
+[[test]]
+name = "workflow_starter"
+path = "tests/integration/workflow_starter.rs"
+
+[[test]]
+name = "cors"
+path = "tests/contract/cors.rs"
+
+[[test]]
+name = "stop_api"
+path = "tests/contract/stop_api.rs"
+
+[[test]]
+name = "list_api"
+path = "tests/contract/list_api.rs"
+
+[[test]]
+name = "events_reconnect"
+path = "tests/contract/events_reconnect.rs"
+
+[[test]]
+name = "ingest_port"
+path = "tests/contract/ingest_port.rs"

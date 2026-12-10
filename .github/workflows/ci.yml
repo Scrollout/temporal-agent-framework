@@ -1,0 +1,307 @@
+# CI skeleton. Each component builds on its own from its own directory (no root workspace).
+# Each job installs tools, then runs `task ci` (or a root task) from the component's Taskfile.yml, the same
+# entry point as local runs. Commands live in the Taskfiles, not here.
+# The workflow token (read-only) fetches the private telemetry git dependency. Registry and image names come from repository variables.
+name: ci
+
+on:
+  push:
+    # 001-tracer-bullet: images for the test deploy before the merge (T084). Remove after the merge.
+    branches: [main, 001-tracer-bullet]
+  pull_request:
+
+permissions:
+  contents: read
+
+# Superseded runs (T200): a new run on a branch or pull request cancels the older run of the same ref.
+# main is never cancelled: each main run gets its own group, so each main commit keeps its image-digests.
+# On other branches a cancelled run leaves no digests; the `changes` job then builds in the next run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Task (taskfile.dev) pin. The checksum is the SHA256 of task_linux_amd64.tar.gz of that release.
+  TASK_VERSION: 3.55.0
+  TASK_SHA256: 82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03
+
+jobs:
+  changes:
+    # Change detection (T201): `code` is false only if the push or pull request changes nothing but
+    # overlay image pins (a promotion commit of tools/promote.sh). Then the build, test and image jobs
+    # skip; the cheap checks (contracts, config-rollout, network-api-address, ...) always run.
+    # A push also needs a successful ci.yml run of its base commit; else that code has no image-digests yet.
+    # Rules and tests: tools/checks/ci-changes.sh, tools/checks/test-ci-changes.sh.
+    name: changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read   # gh run list: the conclusion of the base run
+    outputs:
+      code: ${{ steps.detect.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # the base commit of a push or pull request can be far back
+      - id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ "$EVENT" = push ]; then
+            conclusion="$(gh run list --workflow ci.yml --event push --branch "$GITHUB_REF_NAME" --commit "$BEFORE" \
+              --json conclusion --jq '.[0].conclusion // "none"')" || conclusion=unknown
+            echo "base run conclusion: ${conclusion:-in progress}"
+            tools/checks/ci-changes.sh "$BEFORE" "$HEAD" "$conclusion" | tee -a "$GITHUB_OUTPUT"
+          else
+            tools/checks/ci-changes.sh "$PR_BASE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
+          fi
+
+  rust:
+    name: rust-${{ matrix.component }}
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [services/control-api, services/agent-runtime, services/credential-broker, libs/telemetry, apps/cli]
+    defaults:
+      run:
+        working-directory: ${{ matrix.component }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Allow cargo to fetch the private telemetry tag
+        run: |
+          git config --global url."https://x-access-token:${{ github.token }}@github.com/".insteadOf "https://github.com/"
+          echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
+      - name: Install protoc (the Temporal SDK build needs it)
+        run: for i in 1 2 3; do sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev && break; sleep 10; done; command -v protoc
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show
+      # Node 24 runs the sandbox runner in the credential-broker probe test (credential_probe.rs).
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: go-task/setup-task@v2
+        with:
+          version: ${{ env.TASK_VERSION }}
+          checksum: ${{ env.TASK_SHA256 }}
+      # Lint and test. The Taskfile starts PostgreSQL (control-api, credential-broker) and sets up the
+      # Temporal dev server (agent-runtime) where the tests need them.
+      - run: task ci
+
+  node:
+    name: node-${{ matrix.component }}
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [services/agent-runtime/runner, apps/ui, tools/e2e/mock-model]
+    defaults:
+      run:
+        working-directory: ${{ matrix.component }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ${{ matrix.component }}/package-lock.json
+      - uses: go-task/setup-task@v2
+        with:
+          version: ${{ env.TASK_VERSION }}
+          checksum: ${{ env.TASK_SHA256 }}
+      # npm ci, lint, test; for apps/ui also the check that the generated API client is up to date.
+      - run: task ci
+
+  contracts:
+    name: internal-contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: go-task/setup-task@v2
+        with:
+          version: ${{ env.TASK_VERSION }}
+          checksum: ${{ env.TASK_SHA256 }}
+      - run: task contracts
+
+  knowledge:
+    name: knowledge
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: python -m pip install -r tools/knowledge-requirements.txt
+      - uses: go-task/setup-task@v2
+        with:
+          version: ${{ env.TASK_VERSION }}
+          checksum: ${{ env.TASK_SHA256 }}
+      - run: task knowledge
+
+  evals:
+    # Budget regression gate (research R13, tools/evals/RUBRIC.md): unit tests of the rubric, then
+    # each committed result (tools/evals/results/<env>-latest.json) against the baseline of the same
+    # environment. A result above a budget fails the build. The measurement of the promoted build
+    # runs on the self-hosted k3s-ci runner after each promotion to test: evals-test.yml.
+    name: evals
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: python -m pip install -r tools/knowledge-requirements.txt   # PyYAML reads service.yaml
+      - uses: go-task/setup-task@v2
+        with:
+          version: ${{ env.TASK_VERSION }}
+          checksum: ${{ env.TASK_SHA256 }}
+      - run: task evals:ci
+
+  no-sql-in-code:
+    name: no-sql-in-code
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: go-task/setup-task@v2
+        with:
+          version: ${{ env.TASK_VERSION }}
+          checksum: ${{ env.TASK_SHA256 }}
+      - run: task no-sql-in-code
+      # shellcheck is preinstalled on ubuntu-latest. Scope: project scripts, not vendored .specify/.
+      - run: shellcheck --version && task shellcheck
+      # Prod promotion gating (T179): temp Git repository and a fake gh; no network.
+      - run: task promote
+      # CI change detection (T201): temp Git repository; no network.
+      - run: task ci-changes
+
+  config-rollout:
+    name: config-rollout
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: python -m pip install -r tools/checks/requirements.txt
+      - uses: go-task/setup-task@v2
+        with:
+          version: ${{ env.TASK_VERSION }}
+          checksum: ${{ env.TASK_SHA256 }}
+      # kubectl (with kustomize) is preinstalled on ubuntu-latest. The check renders offline; no cluster.
+      - run: kubectl version --client && task config-rollout && task network-api-address
+
+  typespec:
+    # One job per API directory. The control-api name `typespec` becomes `typespec (<dir>)`.
+    name: typespec (${{ matrix.api }})
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [services/control-api/api/v1, services/credential-broker/api/v1]
+    defaults:
+      run:
+        working-directory: ${{ matrix.api }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ${{ matrix.api }}/package-lock.json
+      - uses: go-task/setup-task@v2
+        with:
+          version: ${{ env.TASK_VERSION }}
+          checksum: ${{ env.TASK_SHA256 }}
+      # npm ci, build, check that openapi.yaml is up to date, Redocly lint.
+      - run: task ci
+
+  image:
+    # One image per deployable, built once from its own directory, tagged by digest.
+    # The same digest is promoted from test to prod (SC-007).
+    # Each matrix entry needs its Containerfile: a missing one fails the job (T093, T197).
+    # mock-model is test-only: deploy it in dev and test, never in prod.
+    name: image-${{ matrix.name }}
+    needs: [changes, rust, node]
+    if: github.event_name == 'push' && needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: control-api, context: services/control-api }
+          - { name: agent-runtime, context: services/agent-runtime }
+          - { name: credential-broker, context: services/credential-broker }
+          - { name: agent-runner, context: services/agent-runtime/runner }
+          - { name: ui, context: apps/ui }
+          - { name: mock-model, context: tools/e2e/mock-model }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check for Containerfile
+        run: |
+          if [ ! -f "${{ matrix.context }}/Containerfile" ]; then
+            echo "::error::No Containerfile in ${{ matrix.context }}: image-digests would lack ${{ matrix.name }}."
+            exit 1
+          fi
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ${{ vars.IMAGE_REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.context }}/Containerfile
+          push: true
+          secrets: |
+            gh_token=${{ github.token }}
+          # The commit tag is for people; deploys pin the digest (tools/promote.sh).
+          tags: |
+            ${{ vars.IMAGE_REGISTRY }}/${{ vars.IMAGE_NAMESPACE }}/${{ matrix.name }}:${{ github.sha }}
+      - name: Image reference by digest
+        run: |
+          ref="${{ vars.IMAGE_REGISTRY }}/${{ vars.IMAGE_NAMESPACE }}/${{ matrix.name }}@${{ steps.build.outputs.digest }}"
+          echo "$ref"
+          mkdir -p digest && printf '%s\n' "$ref" > "digest/${{ matrix.name }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.name }}
+          path: digest/${{ matrix.name }}
+          retention-days: 90
+
+  image-digests:
+    # One artifact `image-digests` (JSON: image name -> repo@sha256:...) for promotion: tools/promote.sh.
+    name: image-digests
+    needs: [changes, image]
+    if: github.event_name == 'push' && needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: digest
+      - run: |
+          jq -Rn '[inputs | capture("^(?<ref>.*/(?<name>[^/@]+)@sha256:[0-9a-f]{64})$")] | map({(.name): .ref}) | add' \
+            digest/* > image-digests.json
+          cat image-digests.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: image-digests
+          path: image-digests.json
+          retention-days: 90

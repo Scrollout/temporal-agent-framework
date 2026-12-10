@@ -1,0 +1,15 @@
+# prod network policies: base plus the Kubernetes API server address of the prod cluster.
+# Change the address: edit the value below (check: kubectl get endpoints kubernetes -n default).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base/network
+  - access.yaml
+# The patch selects the egress rule by index (3 = API server rule of the base).
+# A new egress rule in the base shifts it: `task network-api-address` then fails.
+patches:
+  - target: {kind: NetworkPolicy, name: agent-runtime, namespace: agents}
+    patch: |-
+      - op: replace
+        path: /spec/egress/3/to/0/ipBlock/cidr
+        value: 192.168.1.51/32

@@ -1,0 +1,37 @@
+# Build, check and test agent-runtime. CI runs `task ci` in this directory (.github/workflows/ci.yml).
+version: "3"
+
+includes:
+  runner:
+    taskfile: ./runner
+    dir: ./runner
+
+# Workflow tests need the Temporal CLI dev server: a path to the CLI, or `download` (the SDK fetches
+# the CLI version that the pinned SDK selects). Default: download.
+env:
+  AGENT_RUNTIME_TEST_TEMPORAL: '{{.AGENT_RUNTIME_TEST_TEMPORAL | default "download"}}'
+
+tasks:
+  build:
+    desc: Build
+    cmd: cargo build
+
+  fmt:
+    desc: Format the code
+    cmd: cargo fmt
+
+  lint:
+    desc: Check formatting and clippy lints (warnings fail)
+    cmds:
+      - cargo fmt --check
+      - cargo clippy --all-targets -- -D warnings
+
+  test:
+    desc: Run all tests (workflow tests use the Temporal CLI dev server)
+    cmd: cargo test
+
+  ci:
+    desc: Everything CI runs for this component
+    cmds:
+      - task: lint
+      - task: test

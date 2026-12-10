@@ -1,0 +1,91 @@
+{
+  "meta": {
+    "environment": "test",
+    "context": "k3s-ci",
+    "date": "2026-12-10",
+    "commit": "5de7bfb",
+    "duration_s": 166,
+    "nodes": [
+      {
+        "name": "k3s-ci",
+        "cpu": "8",
+        "memory": "15962176Ki",
+        "kubelet": "v1.36.5+k3s1"
+      }
+    ],
+    "model": "mock-model",
+    "note": "k3s-ci, images of CI run 48578016966 (overlays at commit 1fabedf), gate run 48588893018 at commit 5de7bfb. No --node-exec: per-run memory is the node delta only."
+  },
+  "idle": {
+    "control-api": {
+      "memory_mib_max": 18.7,
+      "memory_mib_mean": 17.6,
+      "cpu_millicores_max": 0.3,
+      "cpu_millicores_mean": 0.2,
+      "samples": 4
+    },
+    "agent-runtime": {
+      "memory_mib_max": 8.5,
+      "memory_mib_mean": 8.2,
+      "cpu_millicores_max": 0.6,
+      "cpu_millicores_mean": 0.3,
+      "samples": 4
+    },
+    "credential-broker": {
+      "memory_mib_max": 4.7,
+      "memory_mib_mean": 4.5,
+      "cpu_millicores_max": 0.2,
+      "cpu_millicores_mean": 0.2,
+      "samples": 4
+    }
+  },
+  "time_to_first_output_ms": {
+    "n": 5,
+    "samples": [
+      4852.8,
+      4929.9,
+      5421.0,
+      5752.4,
+      5022.5
+    ],
+    "p50": 5022.5,
+    "p90": 5752.4,
+    "max": 5752.4,
+    "mean": 5195.8
+  },
+  "stop_latency_ms": {
+    "n": 5,
+    "samples": [
+      18.2,
+      17.9,
+      18.8,
+      19.5,
+      25.7
+    ],
+    "p50": 18.8,
+    "p90": 25.7,
+    "max": 25.7,
+    "mean": 20.0,
+    "no_text_after_stopped": "5/5",
+    "sandbox_pod_gone_ms": {
+      "n": 5,
+      "samples": [
+        2168.2,
+        2161.9,
+        2158.3,
+        2162.5,
+        1146.3
+      ],
+      "p50": 2161.9,
+      "p90": 2168.2,
+      "max": 2168.2,
+      "mean": 1959.4
+    }
+  },
+  "run_memory": {
+    "runs": 3,
+    "node_idle_mib": 2738.6,
+    "node_busy_mib": 3652.6,
+    "per_run_mib": 304.6
+  }
+}

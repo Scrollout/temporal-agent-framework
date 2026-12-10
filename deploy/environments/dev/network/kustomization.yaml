@@ -1,0 +1,19 @@
+# dev network policies on k3s-apps: base, the test-only mock model policy, the LAN edges (edge.yaml),
+# and the Kubernetes API server address of k3s-apps.
+# Change the address: edit the value below (check: kubectl get endpoints kubernetes -n default).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base/network
+  - ../../../../tools/e2e/mock-model/deploy/network   # test-only: broker -> mock-model 8089
+  - edge.yaml
+# The API server patch selects the egress rule by index (3 = API server rule of the base).
+# A new egress rule in the base shifts it: `task network-api-address` then fails.
+patches:
+  - path: access.yaml
+    target: {kind: NetworkPolicy, name: edge-ingress, namespace: agents}
+  - target: {kind: NetworkPolicy, name: agent-runtime, namespace: agents}
+    patch: |-
+      - op: replace
+        path: /spec/egress/3/to/0/ipBlock/cidr
+        value: 192.168.1.51/32

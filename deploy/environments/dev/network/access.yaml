@@ -1,0 +1,10 @@
+# dev access rules for control-api and ui (T014, FR-017): internal network only.
+#
+# DESIGN
+#   - k3s-apps runs Traefik (prod edge), but dev has no Ingress or IngressRoute. This patch empties
+#     the ingress rules of `edge-ingress` (base): even if someone adds a route, Traefik cannot reach
+#     control-api or ui. The LAN edges are the NodePort Services in edge.yaml.
+#   - `kubectl port-forward` bypasses NetworkPolicy and still works for local access.
+- op: replace
+  path: /spec/ingress
+  value: []

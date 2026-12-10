@@ -1,0 +1,9 @@
+# prod: shared objects of namespaces agents and agents-sandbox. No mock model: it is test-only.
+# ArgoCD Application `agents-prod` (../argocd-services.yaml).
+# Pull access: Secret `ghcr-pull` (created by hand, see ../README.md) on the default ServiceAccounts.
+# Pods without their own ServiceAccount (control-api, credential-broker, ui, sandbox pods) use these.
+# agent-runtime has its own ServiceAccount: its prod overlay adds the same Secret.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - serviceaccounts.yaml

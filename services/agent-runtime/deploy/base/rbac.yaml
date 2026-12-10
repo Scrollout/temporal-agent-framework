@@ -1,0 +1,54 @@
+# agent-runtime RBAC (T040). Least privilege: the worker manages sandbox pods and their
+# per-run Secrets in agents-sandbox only. No ClusterRole. No wildcard, list, watch, patch, update.
+# Namespaces are explicit on every object. The base kustomization sets no `namespace:` field,
+# because that field would move the Role and RoleBinding into `agents`.
+# NOTE for T043: an overlay `namespace:` field rewrites all objects. Keep rbac.yaml out of
+# any kustomization that sets `namespace:` (e.g. a separate rbac kustomization root).
+# The worker keeps the default automountServiceAccountToken (it calls the Kubernetes API).
+# NOTE for T041/T042: sandbox pods use a different ServiceAccount (or the default one in
+# agents-sandbox) with automountServiceAccountToken: false. They never use this one.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: agent-runtime
+  namespace: agents
+  labels: {app.kubernetes.io/name: agent-runtime}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: agent-runtime-sandbox
+  namespace: agents-sandbox
+  labels: {app.kubernetes.io/name: agent-runtime}
+rules:
+  # Sandbox pod run-<runId>: create, reattach on retry (get), delete once the run ends (only
+  # deleteSandboxPod deletes; executeInSandbox never does, T153, T159).
+  # NOTE for T054: waiting for the pod to start MUST poll with `get`. kube-rs `await_condition`
+  # or a watcher needs `list` and `watch`; add them in T054 only if the code uses them.
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "get", "delete"]
+  # Follow the sandbox log stream (T054).
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  # Run token Secret (T039): delete-then-create. No get (T039 never reads it back).
+  # NOTE for T054: add `get` only if the code reads the Secret.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: agent-runtime-sandbox
+  namespace: agents-sandbox
+  labels: {app.kubernetes.io/name: agent-runtime}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: agent-runtime-sandbox
+subjects:
+  - kind: ServiceAccount
+    name: agent-runtime
+    namespace: agents

@@ -1,0 +1,41 @@
+# Eval harness for the budgets (research R13). Results and baselines are per environment:
+# results/<env>-latest.json is checked against results/<env>-baseline.json (RUBRIC.md, Gate).
+# CI runs `task evals:ci` on every push (.github/workflows/ci.yml) and `wait-deployed` + `gate`
+# against test after a promotion (.github/workflows/evals-test.yml).
+# `measure`, `wait-deployed` and `gate` need a deployed stack with the mock model; the other tasks need no cluster.
+# Give the cluster and the environment explicitly, e.g. `-- --context k3s-ci --environment test`.
+version: "3"
+
+vars:
+  REFERENCE_BASELINE: results/dev-baseline.json   # source of the budgets in each service.yaml
+
+tasks:
+  test:
+    desc: Unit tests of the rubric, the gate, the rollout wait and the service.yaml rewrite
+    cmd: python3 -m unittest -v test_evals
+
+  measure:
+    desc: "Measure a stack (mock model); write results/<env>-latest.json. e.g. task evals:measure -- --context <ctx> --environment dev"
+    cmd: python3 evals.py measure {{.CLI_ARGS}}
+
+  budgets:
+    desc: Apply the rubric (RUBRIC.md) to {{.REFERENCE_BASELINE}} and write the budgets into each service.yaml
+    cmd: python3 evals.py budgets --results {{.REFERENCE_BASELINE}}
+
+  check:
+    desc: "Fail if results/<env>-latest.json exceeds the budgets of <env> (each environment, or `-- --environment <env>`)"
+    cmd: python3 evals.py check {{.CLI_ARGS}}
+
+  wait-deployed:
+    desc: "Wait until the Deployments run the overlay digests of <env>. e.g. task evals:wait-deployed -- --context k3s-ci --environment test"
+    cmd: python3 evals.py wait-deployed {{.CLI_ARGS}}
+
+  gate:
+    desc: "Measure a live stack, then check it against the baseline of its environment. e.g. task evals:gate -- --context k3s-ci --environment test"
+    cmd: python3 evals.py gate {{.CLI_ARGS}}
+
+  ci:
+    desc: Everything the hosted CI job runs for the evals (no cluster)
+    cmds:
+      - task: test
+      - task: check

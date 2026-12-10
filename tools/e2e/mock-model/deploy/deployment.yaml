@@ -1,0 +1,48 @@
+# TEST-ONLY. The mock model records request headers, including credentials. Never deploy to prod.
+# No Secret, no service account token, no volume: the Node process needs no writable path.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-model
+  labels:
+    app.kubernetes.io/name: mock-model
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mock-model
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mock-model
+        app.kubernetes.io/component: test-only
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: mock-model
+          image: mock-model
+          ports:
+            - { name: http, containerPort: 8089 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          env:
+            - { name: MOCK_MODEL_ALLOW, value: "1" }
+            - { name: MOCK_MODEL_LISTEN_HOST, value: 0.0.0.0 }
+            - { name: MOCK_MODEL_LISTEN_PORT, value: "8089" }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 128Mi }

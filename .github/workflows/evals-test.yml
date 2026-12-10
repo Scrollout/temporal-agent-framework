@@ -1,0 +1,72 @@
+# Budget gate on test (Constitution VI, research R13, T168): measure the promoted build, fail on a regression.
+# Flow: CI builds the images (ci.yml) → tools/promote.sh test <run-id> → commit and push → ArgoCD syncs
+# k3s-ci → this workflow waits until k3s-ci runs the overlay digests, measures, and checks the result
+# against tools/evals/results/test-baseline.json (tools/evals/RUBRIC.md, Gate).
+# Runs only on the self-hosted runner with the labels `self-hosted` and `k3s-ci`. One-time runner setup:
+# tools/evals/README.md, "CI gate on test". Never measure prod: the harness uses the test-only mock model.
+# No pull_request trigger: code from a pull request never runs on the self-hosted runner.
+name: evals-test
+
+on:
+  push:
+    branches: [main, 001-tracer-bullet]
+    # The promotion commit changes these files (tools/promote.sh).
+    paths:
+      - services/*/deploy/overlays/test/**
+      - apps/ui/deploy/overlays/test/**
+      - deploy/environments/test/agents/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One measurement at a time: two measures on the same cluster disturb each other.
+concurrency:
+  group: evals-test
+  cancel-in-progress: false
+
+env:
+  TASK_VERSION: 3.55.0
+  TASK_SHA256: 82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03
+  # Explicit kube context; the harness never uses the current context.
+  EVAL_KUBE_CONTEXT: k3s-ci
+  EVAL_ENVIRONMENT: test
+
+jobs:
+  gate:
+    name: evals-gate-test
+    # Push: only the branch that the test Applications track (ArgoCD targetRevision; repository
+    # variable TEST_TARGET_REVISION, default main). A push to another branch never reaches k3s-ci.
+    if: github.event_name == 'workflow_dispatch' || github.ref_name == (vars.TEST_TARGET_REVISION || 'main')
+    runs-on: [self-hosted, k3s-ci]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: go-task/setup-task@v2
+        with:
+          version: ${{ env.TASK_VERSION }}
+          checksum: ${{ env.TASK_SHA256 }}
+      # PyYAML reads service.yaml and the overlays. The venv lives outside the checkout, so the
+      # recorded commit is not marked dirty.
+      - name: Python environment
+        run: |
+          python3 -m venv "$RUNNER_TEMP/evals-venv"
+          "$RUNNER_TEMP/evals-venv/bin/pip" install --quiet -r tools/knowledge-requirements.txt
+          echo "$RUNNER_TEMP/evals-venv/bin" >> "$GITHUB_PATH"
+      - name: Check the kube context
+        run: kubectl --context "$EVAL_KUBE_CONTEXT" version
+      # ArgoCD (on k3s-apps) syncs k3s-ci after the push. Wait until each Deployment runs the digest of
+      # the checked-out overlays and its rollout is complete; fail after the timeout.
+      - name: Wait for the promoted digests
+        run: task evals:wait-deployed -- --context "$EVAL_KUBE_CONTEXT" --environment "$EVAL_ENVIRONMENT" --timeout 1200
+      # Measure, then check against the test baseline. Exit 1 on a regression fails the workflow.
+      - name: Measure and gate
+        run: task evals:gate -- --context "$EVAL_KUBE_CONTEXT" --environment "$EVAL_ENVIRONMENT"
+      # The result for review: to make it the new baseline, copy it to results/test-baseline.json and commit.
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: evals-test-${{ github.sha }}
+          path: tools/evals/results/test-latest.json
+          if-no-files-found: ignore
+          retention-days: 90

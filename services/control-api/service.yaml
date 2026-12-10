@@ -1,0 +1,17 @@
+owner: Scrollout
+purpose: Public API, run store, SSE output stream, and ingest of run output.
+task_queues: []   # control-api starts workflows; it runs no worker
+api_versions:
+  - v1   # api/v1/main.tsp
+budgets:
+  # From the evals (tools/evals, rubric tools/evals/RUBRIC.md). Do not set by hand:
+  # run `task evals:budgets`. CI fails if a result exceeds a budget (`task evals:check`).
+  # Baseline: tools/evals/results/dev-baseline.json (dev, 2026-12-10, commit 270c207)
+  idle_memory_mib: 24
+  idle_cpu_millicores: 10
+  time_to_first_output_ms: 10200
+  stop_latency_ms: 500
+dependencies:
+  - temporal
+  - postgresql (database control_api)
+  - agent-runtime (via Temporal)

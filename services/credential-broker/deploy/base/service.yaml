@@ -1,0 +1,18 @@
+# Callers: agent-runtime (port token-api, token API) and sandboxes (port http, model proxy).
+# NetworkPolicy credential-broker admits each caller on its own port only (T188).
+apiVersion: v1
+kind: Service
+metadata:
+  name: credential-broker
+  labels:
+    app.kubernetes.io/name: credential-broker
+spec:
+  selector:
+    app.kubernetes.io/name: credential-broker
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+    - name: token-api
+      port: 8081
+      targetPort: token-api

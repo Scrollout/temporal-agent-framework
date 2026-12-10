@@ -1,0 +1,59 @@
+# dev overlay: environment values only (constitution VIII). Values marked INITIAL come from no spec; tune them here.
+# No `namespace:` field: see ../../base/kustomization.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+configMapGenerator:
+  - name: agent-runtime-config
+    namespace: agents
+    behavior: merge
+    literals:
+      # Temporal frontend (namespace platform) and the Temporal namespace created by the platform install.
+      - AGENT_RUNTIME_TEMPORAL_ADDRESS=temporal-frontend.platform.svc.cluster.local:7233
+      - AGENT_RUNTIME_TEMPORAL_NAMESPACE=default
+      # Queue = <prefix>.runs. control-api MUST start workflows on the same queue.
+      - AGENT_RUNTIME_TASK_QUEUE_PREFIX=agent-runtime
+      # Broker token API (worker, port token-api 8081) and model proxy (sandbox, port http 8080).
+      # Separate ports (T188): the network policy admits sandboxes on the proxy port only.
+      - AGENT_RUNTIME_BROKER_URL=http://credential-broker.agents.svc.cluster.local:8081
+      - AGENT_RUNTIME_SANDBOX_BROKER_URL=http://credential-broker.agents.svc.cluster.local:8080
+      - AGENT_RUNTIME_SANDBOX_NAMESPACE=agents-sandbox
+      # control-api ingest API (chunks and final state): its own port 8081, no edge (T190).
+      - AGENT_RUNTIME_INGEST_URL=http://control-api.agents.svc.cluster.local:8081
+      - AGENT_RUNTIME_SANDBOX_RUNTIME_CLASS=kata-qemu-runtime-rs
+      - AGENT_RUNTIME_SANDBOX_CPU_REQUEST=250m   # INITIAL
+      - AGENT_RUNTIME_SANDBOX_CPU_LIMIT=1   # INITIAL
+      - AGENT_RUNTIME_SANDBOX_MEMORY_REQUEST=256Mi   # INITIAL
+      - AGENT_RUNTIME_SANDBOX_MEMORY_LIMIT=512Mi   # INITIAL
+      # Disk bounds of the sandbox (T182): container ephemeral-storage limit (writable layer, logs
+      # and /state count) and the sizeLimit of the /state emptyDir. Above them the pod is evicted.
+      - AGENT_RUNTIME_SANDBOX_EPHEMERAL_STORAGE_LIMIT=512Mi   # INITIAL
+      - AGENT_RUNTIME_SANDBOX_STATE_SIZE_LIMIT=256Mi   # INITIAL
+      # Pod activeDeadlineSeconds (T181): ends the pod if deleteSandboxPod fails. At least 3600
+      # (executeInSandbox schedule-to-close, 60 min); the worker refuses to start below it.
+      - AGENT_RUNTIME_SANDBOX_ACTIVE_DEADLINE_SECONDS=3900   # INITIAL
+      - AGENT_RUNTIME_RUNNER_MODEL=claude-haiku-5-5
+      - AGENT_RUNTIME_RUNNER_BACKEND=agent_sdk
+      # Answer-token cap of both runner backends; a longer answer ends the run as failed.
+      - AGENT_RUNTIME_RUNNER_MAX_ANSWER_TOKENS=8192   # INITIAL
+      # PLACEHOLDER: runner image digest. CI or promotion replaces it (same digest in every environment, SC-007).
+      - AGENT_RUNTIME_SANDBOX_IMAGE=ghcr.io/scrollout/agent-runner@sha256:f964f6df444ca2af4bd1f142d3808aa34288fcb68ccb93d4c3b4200c176804e5
+      # Longest wait for running activities on SIGTERM. Keep it below terminationGracePeriodSeconds
+      # minus the telemetry flush (base/deployment.yaml).
+      - AGENT_RUNTIME_SHUTDOWN_GRACE_SECONDS=5   # INITIAL
+      - TELEMETRY_OTLP_ENDPOINT=http://otel-collector.platform.svc.cluster.local:4318
+      - TELEMETRY_LOG_LEVEL=debug
+# Worker image pin: CI or promotion replaces newName and digest.
+images:
+  - name: agent-runtime
+    newName: ghcr.io/scrollout/agent-runtime
+    digest: sha256:1756e65a2b25191cf0e28ae3ab22b89808ff5def5853bfef77a96ac87f7f3273
+# Registry pull Secret `ghcr-pull` (created by hand, deploy/environments/dev/README.md). The other
+# pods use the default ServiceAccounts, which get it from deploy/environments/dev/agents.
+patches:
+  - target: {kind: ServiceAccount, name: agent-runtime}
+    patch: |-
+      - op: add
+        path: /imagePullSecrets
+        value: [{name: ghcr-pull}]

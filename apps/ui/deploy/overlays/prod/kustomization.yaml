@@ -1,0 +1,17 @@
+# prod overlay: environment values only (constitution VIII).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: agents
+resources:
+  - ../../base
+configMapGenerator:
+  - name: ui-config
+    literals:
+      # Empty apiBaseUrl: the UI calls its own origin. Traefik routes /v1 on that origin to control-api
+      # (deploy/environments/prod/network/access.yaml), so no CORS. nginx itself does not route /v1.
+      - config.json={"apiBaseUrl":""}
+# Image pin: CI or promotion replaces newName and digest (same digest in every environment, SC-007).
+images:
+  - name: ui
+    newName: registry.invalid/ui # PLACEHOLDER: ${IMAGE_REGISTRY}/ui
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000 # PLACEHOLDER

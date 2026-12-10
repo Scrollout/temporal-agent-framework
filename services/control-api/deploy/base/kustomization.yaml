@@ -1,0 +1,31 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Namespace agents is set here; the NetworkPolicies select pods by app.kubernetes.io/name=control-api.
+namespace: agents
+resources:
+  - migrate-job.yaml
+  - deployment.yaml
+  - service.yaml
+# The generated name ends with a content hash: a changed value rolls the pods (T171).
+# Do not set disableNameSuffixHash; `task config-rollout` checks it.
+configMapGenerator:
+  - name: control-api-config
+    literals:
+      # Public API (/v1): port 8080, the only port with an edge. Ingest API (/internal/v1): its own
+      # port 8081, no edge; only agent-runtime reaches it (NetworkPolicy control-api, T190).
+      # Both ports match the containerPorts in deployment.yaml.
+      - CONTROL_API_LISTEN_ADDR=0.0.0.0:8080
+      - CONTROL_API_INGEST_LISTEN_ADDR=0.0.0.0:8081
+      - CONTROL_API_INGEST_TOKEN_FILE=/var/run/ingest/token
+      # One pool connection is the shared LISTEN connection for all event streams (T180); the rest serve requests.
+      - CONTROL_API_DB_POOL_SIZE=20   # INITIAL
+      # The one fixed owner until sign-in exists (data-model.md Run.owner_id). Row-level security
+      # keys on it: a new value hides every earlier run.
+      - CONTROL_API_OWNER_ID=single-user
+      # Most runs in one page of GET /v1/runs; also the page size if the client sends no limit.
+      - CONTROL_API_MAX_PAGE_SIZE=100   # INITIAL
+      # Run reconciler (T121): starts the workflow of a running run that has none. The minimum age
+      # must exceed CONTROL_API_START_TIMEOUT_SECS (set per overlay).
+      - CONTROL_API_RECONCILE_INTERVAL_SECS=60   # INITIAL
+      - CONTROL_API_RECONCILE_MIN_AGE_SECS=60   # INITIAL
+      - TELEMETRY_SERVICE_NAME=control-api

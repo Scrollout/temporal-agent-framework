@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Wakes the open event streams of one run (research.md R5 \"Live fan-out\"). Run it inside the\n-- transaction that stored chunks or a final state: PostgreSQL delivers the notification only\n-- at commit, so a listener reads the new rows after it wakes.\n-- The notification carries no data; each listener reads through its own RLS-scoped session.\n-- $1 channel (per run, made by the service: \"run_\" + 32 lowercase hex digits of the run id).\nSELECT count(*) AS \"sent!\"\nFROM (SELECT pg_notify($1::text, '')) AS notification\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sent!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "09f4f63c134ed9c7164f68cd752cf63a7985ede9cedfa0b54d7340e0a2a9bb07"
+}

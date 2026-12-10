@@ -4,26 +4,69 @@ Guidance for AI coding agents (Claude Code, Codex, Cursor, etc.) working in this
 
 ## Project overview
 
-_TODO: describe what this project is and its goals._
+Temporal Agent Framework: a framework that runs Claude agents as durable Temporal workflows.
+
+- A user starts a run from the web UI or the CLI. The answer streams back live.
+- Each run executes in its own Kata microVM pod. The sandbox never holds the model credential.
+- A credential broker holds the credential and gives each run a short-lived run token.
+- Runs survive a worker restart. Users can list, follow, and stop runs.
+- Environments: dev, test, prod (k3s). Only dev is deployed (k3s-apps). Design: `knowledge/architecture/` (arc42).
 
 ## Setup
 
-_TODO: how to install dependencies and configure the environment._
+- Install [Task](https://taskfile.dev) at the version pinned in `.github/workflows/ci.yml` (`TASK_VERSION`).
+- If `cargo` is not found: `export PATH=$HOME/.cargo/bin:$PATH`.
+- Install `protoc` (`protobuf-compiler`, `libprotobuf-dev`). The Temporal SDK build needs it.
+- Install Node 24. Each Rust project pins its toolchain in `rust-toolchain.toml`.
+- Install Python 3 and `tools/knowledge-requirements.txt` for `task knowledge`.
+- Dev cluster: k3s-apps (kube context `k3s-apps`), synced by ArgoCD. Setup and Secrets: `deploy/environments/dev/README.md`.
 
 ## Build, test, and run
 
-_TODO: list the commands, e.g._
+Run `task --list` from the repo root. It lists every task with a description, e.g. `task control-api:test`, `task ui:lint`.
 
-```bash
-# install
-# build
-# test
-# run
-```
+- Each component has its own `Taskfile.yml`. In a component directory, `task <name>` works too.
+- `task <component>:ci` runs exactly what CI runs for that component. CI calls the same tasks.
+- To change a build, lint, or test command: edit the Taskfile, not `ci.yml` or this file.
+- `task checks` runs the repository checks: contracts, knowledge, no SQL in Rust code, config rollout, network API address, promote gating, CI change detection, shellcheck.
+- End-to-end tests run against a cluster, e.g. `tools/e2e/us1_start_stream.sh --context <ctx>`. Records: `deploy/environments/dev/README.md`.
+- UI browser tests: Playwright in `apps/ui/tests/e2e/`. Environment variables: `deploy/environments/dev/README.md`.
+- Telemetry check: `tools/e2e/telemetry_check.sh --context <ctx>` (run ID in traces and logs, no secrets).
+- Budgets: `task evals:measure -- --context <ctx> --environment <env>`, then `task evals:check -- --environment <env>`.
+  `prod` is refused. Rubric: `tools/evals/RUBRIC.md`. Steps: `tools/evals/README.md`.
+- Budget gate: `task evals:gate` in `.github/workflows/evals-test.yml` measures test after each promotion.
+  `task evals:check` alone only checks the committed results (`task evals:ci`).
+- CI runs: a new push or pull request run cancels the older run of the same ref. Runs on `main` are never cancelled.
+  If a push changes only overlay image pins (a promotion commit): CI skips the build, test, and image jobs.
+  Any other overlay change runs the component tests, which check every overlay. The cheap checks always run. Rules: `tools/checks/ci-changes.sh`.
+  If the run of the base commit did not pass, e.g. it was cancelled: CI builds and publishes `image-digests` again.
+- Deploy to test: CI publishes the artifact `image-digests`. Run `tools/promote.sh test <ci-run-id>`, then commit and push.
+  ArgoCD syncs the Applications in `deploy/environments/test/argocd-services.yaml`. Steps and records: `deploy/environments/test/README.md`.
+- Deploy to dev: run `tools/promote.sh dev <ci-run-id>` with the same CI run, then commit and push.
+  ArgoCD on k3s-apps syncs the Applications in `deploy/environments/dev/argocd-services.yaml`. Steps: `deploy/environments/dev/README.md`.
+- test and prod are undeployed since 2026-12-10. Redeploy steps: the note at the top of their READMEs.
+- Deploy to prod: wait for a passed `evals-test` gate on the test digests. Run `tools/promote.sh prod`, then commit and push.
+  It copies the test digests only; it refuses without a passed gate. Steps: `deploy/environments/prod/README.md`.
 
 ## Project structure
 
-_TODO: outline key directories and files._
+- `services/control-api/`: Rust. Public API (`api/v1/main.tsp` → OpenAPI), run store, SSE output, ingest API.
+- `services/agent-runtime/`: Rust. Temporal worker of `RunWorkflow`, sandbox pod adapter.
+- `services/agent-runtime/runner/`: TypeScript. Sandbox runner that calls the model.
+- `services/credential-broker/`: Rust. Run tokens, model proxy, credential audit.
+- `libs/telemetry/`: Rust. Tracing, OpenTelemetry, redaction. Services use it by version tag.
+- `apps/ui/`: TypeScript and Vite. Web UI with a generated API client.
+- `apps/cli/`: Rust. CLI with a generated API client.
+- `deploy/environments/`: platform per environment (dev, test, prod), network policies, ArgoCD applications.
+- Each service: `service.yaml` (owner, budgets), `migrations/`, `queries/` (one `.sql` file per query), `deploy/{base,overlays}/`.
+- `tools/e2e/`: end-to-end scripts per user story, mock model server.
+- `tools/promote.sh`: writes image digests into the overlays of an environment (dev, test: one CI run; prod: the test digests).
+- `tools/checks/`: CI checks, e.g. no SQL text in Rust code.
+- `tools/evals/`: budget measurements (idle CPU and memory, memory per run, time to first output, stop latency).
+- `specs/`: feature specs, plans, contracts, tasks (Spec Kit).
+- `knowledge/`: OKF bundle: arc42 architecture and decisions.
+- `docs/knowledge-graph.md`: generated Mermaid graph of `knowledge/` that GitHub renders. Regenerate: `task knowledge-graph`.
+- No root Cargo workspace: each Rust component is its own Cargo project.
 
 ## Conventions
 
@@ -34,22 +77,19 @@ _TODO: outline key directories and files._
 
 ## Voice and style
 
-Applies to chat replies, specs, plans, docs, commit messages, and PR descriptions.
+Scope: chat replies, specs, plans, docs, commit messages, PR descriptions.
 
-- Start each chat reply with "**TL;DR**:" and one line stating the result or answer; details follow
-- Be direct and imperative: "Run the script", "Load the file", "Do not edit core templates"
-- Keep sentences short; one idea per line. 
-- Use ASD-STE100 standard English: simple, clear, unambiguous.
-- Write conditions as "If X: do Y"
-- Give concrete examples inline with "e.g." and arrows (→)
-- Use bold only for key points or lead-ins
-- Do not hedge or add filler: no "perhaps", "might want to", "basically", "just"
-- Do not narrate in first person: write "Branch created", not "I created the branch"
-- Use MUST / SHOULD / MAY only in technical specifications (constitution, specs) as defined in RFC 2119 (updated by RFC 8174); not in chat
+- Start each chat reply with "**TL;DR**:" and one line with the result or answer. Details follow.
+- Write ASD-STE100 Simplified Technical English: active voice, one instruction per sentence, max 20 words per instruction, max 25 per description. One idea per line.
+- Use the imperative: "Run the script", not "You should run the script".
+- Write conditions as "If X: do Y".
+- Give examples inline with "e.g." and arrows (→).
+- Use bold only for key points and lead-ins.
+- No hedging or filler: "perhaps", "might want to", "basically", "just".
+- No first-person narration: "Branch created", not "I created the branch".
+- Use RFC 2119 keywords (MUST, SHOULD, MAY) only in the constitution and specs, as defined there; never in chat.
 
-Example:
-- Avoid: "I think it might be a good idea to maybe split this requirement."
-- Prefer: "If a requirement has two triggers: split it."
+Example: "I think it might be a good idea to maybe split this requirement." → "If a requirement has two triggers: split it."
 
 ## Spec-driven development (GitHub Spec Kit)
 
@@ -62,15 +102,13 @@ This project uses [Spec Kit](https://github.com/github/spec-kit) with the `git` 
 
 ## Knowledge base (Open Knowledge Format, OKF v0.3)
 
-Project knowledge lives in the OKF bundle at `knowledge/`, following the official spec:
-https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md
-(vendored skills pinned to commit `527e81a`; the older `GoogleCloudPlatform/open-knowledge-format` repo is deprecated).
+Project knowledge lives in the OKF bundle `knowledge/`. Its scope: the `description` in `knowledge/index.md`.
 
-- To write, update, migrate, or verify knowledge: use the `okf-generate` skill (`.claude/skills/okf-generate/`). Follow its rules strictly — only sourced facts, `sources` + `[^id]` footnotes, honest `generated.by` (e.g. `claude-code/<model>`), never self-add `verified`, never invent computations.
-- To answer from the bundle: use the `okf-consume` skill and report trust tier, status, and freshness.
-- Every change must update the directory's `index.md` and the bundle `log.md`, then pass:
-  `python3 .claude/skills/okf-generate/scripts/validate.py knowledge`
-- Do not edit the vendored skills; update them by re-copying from the upstream repo.
+- If you write, update, migrate, or verify knowledge: use the `okf-generate` skill and follow all its rules.
+- If you answer from the bundle: use the `okf-consume` skill.
+- Done = `task knowledge` passes. CI runs it; warnings fail.
+- Do not edit `.claude/skills/okf-*`. To update them: re-copy from `open-knowledge-format/open-knowledge-format`. Pinned commit: `527e81a`.
+- Do not use `GoogleCloudPlatform/open-knowledge-format`; it is deprecated.
 
 ## Notes for agents
 

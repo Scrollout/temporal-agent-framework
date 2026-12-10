@@ -1,0 +1,19 @@
+# Dev overlay on base/temporal-values.yaml. Resource values are initial: budgets come from evals (R13).
+server:
+  config:
+    persistence:
+      numHistoryShards: 4   # dev only; cannot change after first install
+  frontend:
+    resources: {requests: {cpu: 50m, memory: 192Mi}, limits: {memory: 512Mi}}
+  history:
+    resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 768Mi}}
+  matching:
+    resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 384Mi}}
+  worker:
+    resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 384Mi}}
+admintools:
+  resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 256Mi}}
+web:
+  resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 256Mi}}
+schema:
+  resources: {requests: {cpu: 20m, memory: 64Mi}}

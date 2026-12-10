@@ -1,0 +1,44 @@
+# Build, check and test credential-broker. CI runs `task ci` in this directory (.github/workflows/ci.yml).
+version: "3"
+
+includes:
+  api:
+    taskfile: ./api/v1
+    dir: ./api/v1
+
+# sqlx macros read the offline data in .sqlx/, also if DATABASE_URL is set in the shell.
+env:
+  SQLX_OFFLINE: "true"
+
+tasks:
+  build:
+    desc: Build
+    cmd: cargo build
+
+  fmt:
+    desc: Format the code
+    cmd: cargo fmt
+
+  lint:
+    desc: Check formatting and clippy lints (warnings fail)
+    cmds:
+      - cargo fmt --check
+      - cargo clippy --all-targets -- -D warnings
+
+  runner-deps:
+    desc: Install the sandbox runner dependencies; the credential probe test runs the runner with Node 24
+    dir: ../agent-runtime/runner
+    cmd: npm ci
+    sources: [package.json, package-lock.json]
+    generates: [node_modules/.package-lock.json]
+
+  test:
+    desc: Run all tests. Starts a throwaway PostgreSQL unless CREDENTIAL_BROKER_TEST_DATABASE_URL is set
+    deps: [runner-deps]
+    cmd: ../../tools/with-postgres.sh CREDENTIAL_BROKER_TEST_DATABASE_URL cargo test
+
+  ci:
+    desc: Everything CI runs for this component
+    cmds:
+      - task: lint
+      - task: test

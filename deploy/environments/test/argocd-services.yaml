@@ -1,0 +1,100 @@
+# ArgoCD Applications for the services on the test cluster (T084): one per deployable, plus
+# `agents-test` (default ServiceAccounts with the pull Secret, and the test-only mock model).
+# Apply to the ArgoCD cluster (k3s-apps), namespace argocd, with test/apply-application.sh.
+# Placeholders (__X__) are filled by that script. No secrets here. Image digests: the overlays
+# (tools/promote.sh). Prerequisites on the test cluster: README.md, "Services".
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: agents-test
+  namespace: argocd
+spec:
+  project: default
+  destination:
+    name: "__DEST_CLUSTER_NAME__"
+    namespace: agents
+  source:
+    repoURL: __REPO_URL__
+    targetRevision: __TARGET_REVISION__
+    path: deploy/environments/test/agents
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=false, ServerSideApply=true]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: credential-broker-test
+  namespace: argocd
+spec:
+  project: default
+  destination:
+    name: "__DEST_CLUSTER_NAME__"
+    namespace: agents
+  source:
+    repoURL: __REPO_URL__
+    targetRevision: __TARGET_REVISION__
+    path: services/credential-broker/deploy/overlays/test
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=false, ServerSideApply=true]
+    retry:   # the PreSync migration Job waits for PostgreSQL
+      limit: 5
+      backoff: {duration: 30s, factor: 2, maxDuration: 5m}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: control-api-test
+  namespace: argocd
+spec:
+  project: default
+  destination:
+    name: "__DEST_CLUSTER_NAME__"
+    namespace: agents
+  source:
+    repoURL: __REPO_URL__
+    targetRevision: __TARGET_REVISION__
+    path: services/control-api/deploy/overlays/test
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=false, ServerSideApply=true]
+    retry:
+      limit: 5
+      backoff: {duration: 30s, factor: 2, maxDuration: 5m}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: agent-runtime-test
+  namespace: argocd
+spec:
+  project: default
+  destination:
+    name: "__DEST_CLUSTER_NAME__"
+    namespace: agents
+  source:
+    repoURL: __REPO_URL__
+    targetRevision: __TARGET_REVISION__
+    path: services/agent-runtime/deploy/overlays/test
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=false, ServerSideApply=true]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ui-test
+  namespace: argocd
+spec:
+  project: default
+  destination:
+    name: "__DEST_CLUSTER_NAME__"
+    namespace: agents
+  source:
+    repoURL: __REPO_URL__
+    targetRevision: __TARGET_REVISION__
+    path: apps/ui/deploy/overlays/test
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=false, ServerSideApply=true]

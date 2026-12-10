@@ -1,0 +1,16 @@
+# test platform: shared PostgreSQL base plus test storage and resources. Initial values: budgets come from evals (R13).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../base
+patches:
+  - target: {kind: StatefulSet, name: postgres}
+    patch: |-
+      - op: replace
+        path: /spec/volumeClaimTemplates/0/spec/resources/requests/storage
+        value: 10Gi
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests: {cpu: 200m, memory: 256Mi}
+          limits: {memory: 1Gi}

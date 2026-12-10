@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Appends a batch of output chunks to a running run in one statement (data-model.md\n-- OutputChunk; FR-003, FR-005).\n-- - Idempotent: a seq stored before is ignored; a seq twice in the batch keeps the first text.\n-- - Locks the run row, so a final state cannot be written between the check and the insert.\n-- - last_seq becomes the highest stored seq and never goes down (Run.last_seq).\n-- - owner_id is copied from the run; RLS limits the run to app.owner_id.\n-- $1 run id (UUID text), $2 seqs (int4[]), $3 texts (text[], same order and length as $2).\n-- The service rejects seq < 1 before the call; the table CHECK also rejects it.\n-- Result: running = false if the run is unknown, foreign, or ended (nothing stored; read\n-- runs/get.sql to tell 404 from 409); inserted = number of new chunks.\nWITH run AS (\n    SELECT id, owner_id\n    FROM runs\n    WHERE id = $1::text::uuid AND state = 'running'\n    FOR UPDATE\n),\nitems AS (\n    SELECT DISTINCT ON (item.seq) item.seq, item.text\n    FROM unnest($2::int4[], $3::text[]) WITH ORDINALITY AS item (seq, text, ord)\n    ORDER BY item.seq, item.ord\n),\ninserted AS (\n    INSERT INTO output_chunks (run_id, owner_id, seq, text, created_at)\n    SELECT run.id, run.owner_id, items.seq, items.text, now()\n    FROM run CROSS JOIN items\n    ON CONFLICT (run_id, seq) DO NOTHING\n    RETURNING seq\n),\nadvanced AS (\n    UPDATE runs\n    SET last_seq = greatest(runs.last_seq, (SELECT max(inserted.seq) FROM inserted))\n    WHERE runs.id = (SELECT run.id FROM run)\n      AND EXISTS (SELECT 1 FROM inserted)\n    RETURNING runs.last_seq\n)\nSELECT\n    EXISTS (SELECT 1 FROM run) AS \"running!\",\n    (SELECT count(*) FROM inserted) AS \"inserted!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "running!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "inserted!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4Array",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "703a04da2f66951ddebfddce65a6182151fecfca72779bedece37178a3931e26"
+}

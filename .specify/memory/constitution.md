@@ -63,7 +63,7 @@ Rationale: autonomy without control is not safe. One API prevents drift between 
 
 ### VI. Efficiency by Budget
 
-- Each component MUST have measurable CPU and memory budgets.
+- Each component (see Governance, Conventions) MUST have measurable CPU and memory budgets.
 - CI MUST measure the budgets. If a regression exceeds the tolerance: the build MUST fail.
 - Idle agents MUST NOT hold compute resources.
 
@@ -75,7 +75,8 @@ testable.
 - Tests MUST be written before the implementation. Tests MUST fail before the implementation
   exists.
 - Tests MUST NOT depend on live model calls by default.
-- Each component MUST emit structured logs, metrics, and traces, correlated across agents.
+- Each component (see Governance, Conventions) MUST emit structured logs, metrics, and traces,
+  correlated across agents.
 - Telemetry MUST NOT contain secrets.
 
 Rationale: multi-agent, durable systems fail in ways that are not obvious. Tests prove
@@ -142,6 +143,9 @@ Rationale: the project can grow into distributed microservices without a rewrite
   applies.
 - **Conventions**: the key words MUST, MUST NOT, SHOULD, SHOULD NOT, and MAY are to be
   interpreted as described in RFC 2119 and RFC 8174, when they appear in all capitals.
+- **Component**: a deployable framework service, or the sandbox runner.
+  The clients of the API (the UI and the CLI) are not components.
+  Principles V and IX still apply to the clients.
 - **Amendments** require:
   - a pull request with the change and its rationale;
   - an updated Sync Impact Report;
@@ -154,4 +158,4 @@ Rationale: the project can grow into distributed microservices without a rewrite
   - PATCH: clarifications and wording.
 - **Compliance review**: maintainers review this constitution once per minor release.
 
-**Version**: 3.0.0 | **Ratified**: 2026-12-08 | **Last Amended**: 2026-12-08
+**Version**: 3.0.1 | **Ratified**: 2026-12-08 | **Last Amended**: 2026-12-09

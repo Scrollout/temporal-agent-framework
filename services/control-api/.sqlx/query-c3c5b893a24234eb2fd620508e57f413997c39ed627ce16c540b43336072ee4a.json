@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the running runs of the owner set in app.owner_id (RLS hides other owners), for the\n-- configured maximum (FR-007b). Uses index runs_owner_running_idx.\nSELECT count(*) AS \"running!\" FROM runs WHERE state = 'running'\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "running!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c3c5b893a24234eb2fd620508e57f413997c39ed627ce16c540b43336072ee4a"
+}

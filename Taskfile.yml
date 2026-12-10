@@ -1,0 +1,87 @@
+# Single entry point for local runs and CI. `task --list` shows every task.
+# Each component has its own Taskfile.yml and runs on its own (ADR-0006); this file includes them.
+# e.g. `task control-api:test`, `task ui:lint`, `task control-api:api:ci`.
+# CI calls the same tasks (.github/workflows/ci.yml); the Task version is pinned there (TASK_VERSION).
+version: "3"
+
+includes:
+  control-api:
+    taskfile: ./services/control-api
+    dir: ./services/control-api
+  agent-runtime:
+    taskfile: ./services/agent-runtime
+    dir: ./services/agent-runtime
+  credential-broker:
+    taskfile: ./services/credential-broker
+    dir: ./services/credential-broker
+  telemetry:
+    taskfile: ./libs/telemetry
+    dir: ./libs/telemetry
+  cli:
+    taskfile: ./apps/cli
+    dir: ./apps/cli
+  ui:
+    taskfile: ./apps/ui
+    dir: ./apps/ui
+  mock-model:
+    taskfile: ./tools/e2e/mock-model
+    dir: ./tools/e2e/mock-model
+  evals:
+    taskfile: ./tools/evals
+    dir: ./tools/evals
+
+tasks:
+  contracts:
+    desc: Check that published internal contracts match the spec
+    cmd: tools/check-contracts.sh
+
+  no-sql-in-code:
+    desc: Test the SQL-in-Rust check, then fail on SQL text in Rust source files
+    cmds:
+      - tools/checks/test-no-sql-in-code.sh
+      - tools/checks/no-sql-in-code.sh
+
+  config-rollout:
+    desc: Test the config-rollout check, then render every overlay offline; each pod must use a hashed ConfigMap (T171)
+    cmds:
+      - tools/checks/test-config-rollout.sh
+      - tools/checks/config-rollout.py
+
+  network-api-address:
+    desc: Render the dev, test and prod network overlays offline; the API server address patch must apply (T189)
+    cmd: tools/checks/network-api-address.py
+
+  promote:
+    desc: Test the prod gating of tools/promote.sh offline (fake gh, temp Git repository; T179)
+    cmd: tools/checks/test-promote.sh
+
+  ci-changes:
+    desc: Test the CI change detection offline (temp Git repository); only overlay pins skip the build (T201)
+    cmd: tools/checks/test-ci-changes.sh
+
+  shellcheck:
+    desc: Lint project shell scripts (not the vendored .specify/)
+    cmd: shellcheck tools/*.sh tools/checks/*.sh tools/e2e/*.sh deploy/environments/*/*.sh services/*/deploy/*.sh
+
+  knowledge:
+    desc: Validate the OKF knowledge bundle in knowledge/ (warnings fail) and check that docs/knowledge-graph.md is current. Needs PyYAML (tools/knowledge-requirements.txt)
+    cmds:
+      - python3 .claude/skills/okf-generate/scripts/validate.py --strict knowledge
+      - python3 tools/test_knowledge_graph.py
+      - python3 tools/knowledge-graph.py --check knowledge
+
+  knowledge-graph:
+    desc: Write docs/knowledge-graph.md, a Mermaid graph of the knowledge bundle that GitHub renders
+    cmd: python3 tools/knowledge-graph.py knowledge
+
+  checks:
+    desc: All repository-level checks
+    cmds:
+      - task: contracts
+      - task: knowledge
+      - task: no-sql-in-code
+      - task: config-rollout
+      - task: network-api-address
+      - task: promote
+      - task: ci-changes
+      - task: shellcheck

@@ -1,0 +1,14 @@
+owner: Scrollout
+purpose: Model proxy, run token issue and check, and audit records. Only holder of the model credential.
+task_queues: []
+api_versions:
+  - v1
+budgets:
+  # From the evals (tools/evals, rubric tools/evals/RUBRIC.md). Do not set by hand:
+  # run `task evals:budgets`. CI fails if a result exceeds a budget (`task evals:check`).
+  # Baseline: tools/evals/results/dev-baseline.json (dev, 2026-12-10, commit 270c207)
+  idle_memory_mib: 16
+  idle_cpu_millicores: 10
+dependencies:
+  - postgresql (database credential_broker)
+  - model provider (upstream, from configuration)

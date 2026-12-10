@@ -4,7 +4,7 @@ title: "1. Introduction and Goals"
 description: "arc42 section 1: the requirements, top quality goals, and stakeholders that drive the architecture."
 tags: [arc42, architecture, arc42-section-01]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-08T16:19:38Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T08:45:00Z" }
 sources:
   - id: arc42-section-1
     resource: https://github.com/arc42/arc42-template/blob/b0620339647143e1f15a689a97e36ab7fd886b74/EN/adoc/01_introduction_and_goals.adoc
@@ -12,17 +12,30 @@ sources:
   - id: owner-requirements
     resource: "requirements stated by the project owner in the Claude Code session of 2026-12-08 (not stored in the repository)"
     title: "Owner requirements (session notes)"
-  - id: constitution
-    resource: "repository file .specify/memory/constitution.md at commit 073a38a (outside the bundle)"
-    title: "Project constitution v3.0.0"
-    last_modified: "2026-12-08T16:17:54Z"
+  - id: constitution-v3-0-1
+    resource: "repository file .specify/memory/constitution.md at commit 1efef05 (outside the bundle)"
+    title: "Project constitution v3.0.1"
+  - id: spec
+    resource: "repository file specs/001-tracer-bullet/spec.md at commit 35623a2 (outside the bundle)"
+    title: "Feature specification: Tracer Bullet (001-tracer-bullet)"
+  - id: service-yaml
+    resource: "repository files services/*/service.yaml at commit 35623a2 (outside the bundle)"
+    title: "Service descriptors (owner, budgets)"
+  - id: agents-md
+    resource: "repository file AGENTS.md at commit 35623a2 (outside the bundle)"
+    title: "Instructions for AI coding agents"
 ---
 
-This section describes the relevant requirements and the driving forces that architects and the development team must consider: the underlying business goals, the essential features and functional requirements, the quality goals for the architecture, and the relevant stakeholders and their expectations.[^arc42-section-1]
+This section states what the Temporal Agent Framework must do, its top quality goals, and who
+needs this documentation.[^arc42-section-1]
+It covers the long-term goals and the scope built so far: the tracer bullet `001-tracer-bullet`.
 
 ## Requirements Overview
 
-The project builds an AI agent framework for Claude.[^owner-requirements] Required capabilities:
+**Business goal.** Build an AI agent framework for Claude on Temporal (temporal.io).
+Agents use a credential that the user delegates. Agents never have access to that credential.[^owner-requirements]
+
+**Long-term capabilities** (owner requirements; not all built):[^owner-requirements]
 
 * Claude agents that use a credential which the user delegates to the framework.
 * Built-in tools for agents.
@@ -31,34 +44,58 @@ The project builds an AI agent framework for Claude.[^owner-requirements] Requir
 * Real-time control of agents by the user through a UI, a CLI, and an API.
 * A stack that is highly optimized for CPU and memory use.
 * Agent sessions that use and share the delegated credential without access to it.
-* Development on Temporal (temporal.io).
 
-The project constitution turns these requirements into nine principles.[^constitution]
+The constitution v3.0.1 turns these requirements into nine principles.[^constitution-v3-0-1]
+
+**Built scope: tracer bullet.** A run is one prompt from the user and one streamed answer from
+the model. It uses no tools, no handoff, no transfer, and no subagents.[^spec]
+
+| Use case | Requirements |
+| --- | --- |
+| Start a run from the UI or the CLI; see the answer live | FR-001 to FR-003 |
+| Stop a running run; the output so far stays | FR-004, FR-005 |
+| List runs (newest first); open a run by list or by ID | FR-007, FR-007a |
+| Limit the number of running runs per environment | FR-007b |
+| Use the same actions from the UI and the CLI; CLI has machine-readable output | FR-008, FR-009 |
+| A run survives a restart of the component that executes it | FR-010 |
+| Each run executes in an isolated sandbox that cannot read the credential | FR-011 to FR-014 |
+
+Full requirements: `specs/001-tracer-bullet/spec.md`, status Draft, created 2026-12-08.[^spec]
+The tracer bullet serves a single user without sign-in.[^spec]
 
 ## Quality Goals
 
-The constitution defines these quality goals.[^constitution] Only the first one is marked
-non-negotiable; the others have no ranking yet.
+| Priority | Quality goal | Concrete scenario |
+| --- | --- | --- |
+| 1 | **Credential confidentiality** | Code inside the sandbox tries to read the credential. It finds nothing. A search of output, logs, traces, and stored history finds 0 occurrences.[^spec] |
+| 2 | **Durability** | The worker that executes a run restarts during the run. The run reaches a final state; no run stays `running`.[^spec] |
+| 3 | **Isolation** | Each run executes in its own sandbox. The sandbox denies network, privileges, and resources, except the path to the model.[^spec] |
+| 4 | **Controllability** | A user stops a streaming run. 0 further output parts appear, within the control-latency budget.[^spec] |
+| 5 | **Efficiency** | No run is running. The system holds no per-run compute; idle CPU and memory stay within budget.[^spec] |
 
-* Credential confidentiality: agents never have access to the delegated credential.
-* Durability: agent work survives failures and resumes from its last durable step.
-* Controllability: users observe and steer each running agent in real time.
-* Isolation: each agent action runs inside an isolation boundary.
-* Efficiency: each component has measurable CPU and memory budgets.
+* Priority 1 is the only principle that the constitution marks NON-NEGOTIABLE.[^constitution-v3-0-1]
+* **Assumption:** priorities 2 to 5 follow the order of the constitution principles (II, IV, V, VI).
+  The owner has not ranked them yet.[^constitution-v3-0-1]
+* A component is a deployable framework service or the sandbox runner, not the UI or the CLI.[^constitution-v3-0-1]
 
-Detailed quality requirements are in [Quality Requirements](10-quality-requirements.md).
+The measures and the other quality requirements are in [Quality Requirements](10-quality-requirements.md).
 
 ## Stakeholders
 
-| Role | Expectation |
-| --- | --- |
-| User | Delegates a Claude credential; observes and steers agents in real time. |
-| Developer | Develops in the dev environment with their own Claude subscription. |
-| Maintainer | Approves constitution amendments and reviews the constitution once per minor release. |
+| Role/Name | Contact | Expectations of the architecture documentation |
+| --- | --- | --- |
+| Project owner and maintainer | Not recorded | Sections 1, 2, 4, 9, 11: goals, constraints, and decisions to approve; risks to accept. Approves constitution amendments.[^constitution-v3-0-1] |
+| Service owner | Scrollout (the `owner` of each `service.yaml`)[^service-yaml] | Sections 5, 7, 10: blocks, deployment, and budgets of each service. |
+| Developer | Not recorded | Sections 5, 6, 8: building blocks, runtime scenarios, and shared concepts to implement correctly. |
+| Operator | Not recorded | Sections 7, 8: environments, network rules, secrets, and telemetry to run the system. |
+| AI coding agent | `AGENTS.md` | Reads and updates this bundle with the OKF skills; needs facts that match the code.[^agents-md] |
+| User | Not recorded | No documentation need. Expects a stable UI, CLI, and API to start, follow, and stop runs. |
 
-The roles come from the constitution.[^constitution] Named people and contact details are not
-recorded yet.
+Named people and contact details are not recorded yet.
 
 [^arc42-section-1]: arc42 template (EN), section 1: Introduction and Goals
 [^owner-requirements]: Owner requirements (session notes)
-[^constitution]: Project constitution v3.0.0
+[^constitution-v3-0-1]: Project constitution v3.0.1
+[^spec]: Feature specification: Tracer Bullet (001-tracer-bullet)
+[^service-yaml]: Service descriptors (owner, budgets)
+[^agents-md]: Instructions for AI coding agents

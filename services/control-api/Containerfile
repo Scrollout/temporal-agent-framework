@@ -1,0 +1,20 @@
+# Image for the control-api service. Build context: services/control-api/.
+# Stage 1 builds with the pinned toolchain; stage 2 runs as non-root on a minimal base.
+FROM docker.io/library/rust:1.100.1-slim-trixie AS build
+WORKDIR /src
+COPY . .
+# The telemetry dependency is a private git tag. The token comes from a BuildKit secret
+# (--secret id=gh_token) and lives only in the environment of this one command.
+ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
+# protobuf-compiler and libprotobuf-dev (protoc and the well-known .proto files) are needed by the Temporal client build; it stays in this stage.
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates protobuf-compiler libprotobuf-dev && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=secret,id=gh_token \
+    GIT_CONFIG_COUNT=1 \
+    GIT_CONFIG_KEY_0="url.https://x-access-token:$(cat /run/secrets/gh_token)@github.com/.insteadOf" \
+    GIT_CONFIG_VALUE_0="https://github.com/" \
+    cargo build --release --locked --bin control-api
+
+FROM gcr.io/distroless/cc-debian13:nonroot
+COPY --from=build /src/target/release/control-api /usr/local/bin/control-api
+USER nonroot:nonroot
+ENTRYPOINT ["/usr/local/bin/control-api"]

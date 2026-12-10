@@ -1,0 +1,133 @@
+# PostgreSQL for all environments (image tag pinned in kustomization.yaml): one server, four databases, one owner login per database,
+# plus a runtime login `<db>_app` for control_api and credential_broker (init script 20-service-logins.sh).
+# Overlays patch storage size and resources.
+# Plain StatefulSet + official image + local-path PVC: no chart needed for one pod.
+# Passwords come from Secret `postgres-credentials` (created by create-postgres-secret.sh, never in git).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+data:
+  10-databases.sh: |
+    #!/bin/bash
+    set -euo pipefail
+    # Runs once, on first start of an empty data directory.
+    create() { # <db> <password>
+      psql -v ON_ERROR_STOP=1 -U postgres \
+        -v db="$1" -v pw="$2" <<'SQL'
+    SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'db', :'pw') \gexec
+    SELECT format('CREATE DATABASE %I OWNER %I', :'db', :'db') \gexec
+    SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', :'db') \gexec
+    SQL
+    }
+    create temporal            "$PW_TEMPORAL"
+    create temporal_visibility "$PW_TEMPORAL_VISIBILITY"
+    create control_api         "$PW_CONTROL_API"
+    create credential_broker   "$PW_CREDENTIAL_BROKER"
+  # Two-login setup per research R10 "Logins". Idempotent: init runs it after 10-databases.sh;
+  # bootstrap-db-logins.sh runs it on existing databases. One file, so both paths stay equal.
+  # Needs env PW_CONTROL_API_APP and PW_CREDENTIAL_BROKER_APP (Secret postgres-credentials).
+  # Passwords go in as psql variables, never into SQL text; this script never prints them.
+  20-service-logins.sh: |
+    #!/bin/bash
+    set -euo pipefail
+    logins() { # <db> <app password>
+      psql -v ON_ERROR_STOP=1 -U postgres -d postgres \
+        -v db="$1" -v pw="$2" <<'SQL'
+    -- Group roles first, so the migrations never need CREATEROLE. Same attributes as the migrations.
+    SELECT format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS', :'db' || '_migrator')
+      WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'db' || '_migrator') \gexec
+    SELECT format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS', :'db' || '_runtime')
+      WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'db' || '_runtime') \gexec
+    -- Migration login = the existing database owner.
+    SELECT format('GRANT %I TO %I', :'db' || '_migrator', :'db') \gexec
+    -- Service login. The Secret is the source of truth: a re-run resets the password to it.
+    SELECT format('CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS', :'db' || '_app')
+      WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'db' || '_app') \gexec
+    SELECT format('ALTER ROLE %I LOGIN PASSWORD %L', :'db' || '_app', :'pw') \gexec
+    SELECT format('GRANT %I TO %I', :'db' || '_runtime', :'db' || '_app') \gexec
+    SELECT format('GRANT CONNECT ON DATABASE %I TO %I', :'db', :'db' || '_app') \gexec
+    SQL
+    }
+    : "${PW_CONTROL_API_APP:?missing: add key control_api_app to Secret postgres-credentials}"
+    : "${PW_CREDENTIAL_BROKER_APP:?missing: add key credential_broker_app to Secret postgres-credentials}"
+    logins control_api       "$PW_CONTROL_API_APP"
+    logins credential_broker "$PW_CREDENTIAL_BROKER_APP"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+spec:
+  selector: {app: postgres}
+  ports:
+    - {name: pg, port: 5432, targetPort: pg}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels: {app: postgres}
+  template:
+    metadata:
+      labels: {app: postgres}
+    spec:
+      # Run as the image's postgres user (999). The entrypoint then skips gosu: on node kernel
+      # 7.0.0-42 gosu spun at 100% CPU and PostgreSQL never started (k3s-apps, 2026-12-08).
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: postgres
+          image: postgres
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          ports:
+            - {name: pg, containerPort: 5432}
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: postgres-credentials, key: postgres}}
+            - name: PW_TEMPORAL
+              valueFrom: {secretKeyRef: {name: postgres-credentials, key: temporal}}
+            - name: PW_TEMPORAL_VISIBILITY
+              valueFrom: {secretKeyRef: {name: postgres-credentials, key: temporal_visibility}}
+            - name: PW_CONTROL_API
+              valueFrom: {secretKeyRef: {name: postgres-credentials, key: control_api}}
+            - name: PW_CREDENTIAL_BROKER
+              valueFrom: {secretKeyRef: {name: postgres-credentials, key: credential_broker}}
+            - name: PW_CONTROL_API_APP
+              valueFrom: {secretKeyRef: {name: postgres-credentials, key: control_api_app}}
+            - name: PW_CREDENTIAL_BROKER_APP
+              valueFrom: {secretKeyRef: {name: postgres-credentials, key: credential_broker_app}}
+          readinessProbe:
+            exec: {command: [pg_isready, -U, postgres]}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: init, mountPath: /docker-entrypoint-initdb.d}
+      volumes:
+        - name: init
+          configMap: {name: postgres-init, defaultMode: 0555}
+  volumeClaimTemplates:
+    # apiVersion, kind, and volumeMode are API defaults. Write them out, so ArgoCD shows no drift.
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        volumeMode: Filesystem
+        storageClassName: local-path
+        resources: {requests: {storage: 5Gi}}

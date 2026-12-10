@@ -1,0 +1,18 @@
+owner: Scrollout
+purpose: Temporal worker for the run workflow, sandbox adapter, and agent runner image.
+task_queues:
+  - "<prefix>.runs"   # prefix from configuration
+api_versions:
+  - v1   # workflow contract and runner process contract
+budgets:
+  # From the evals (tools/evals, rubric tools/evals/RUBRIC.md). Do not set by hand:
+  # run `task evals:budgets`. CI fails if a result exceeds a budget (`task evals:check`).
+  # Baseline: tools/evals/results/dev-baseline.json (dev, 2026-12-10, commit 270c207)
+  idle_memory_mib: 16
+  idle_cpu_millicores: 10
+  run_memory_mib: 880
+dependencies:
+  - temporal
+  - kubernetes API (sandbox pods)
+  - control-api (output ingest)
+  - credential-broker (run tokens)

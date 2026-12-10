@@ -1,0 +1,1 @@
+INSERT INTO runs (id, owner_id, prompt, state, failure_reason, created_at, ended_at, last_seq) VALUES ($1::uuid, $2, $3, $4, NULLIF($5, ''), now(), CASE WHEN $4 = 'running' THEN NULL ELSE now() END, $6::int)

@@ -1,0 +1,31 @@
+# Build and check the public API contract. main.tsp is the source; openapi.yaml is generated and committed.
+# CI runs `task ci` in this directory (.github/workflows/ci.yml).
+version: "3"
+
+tasks:
+  install:
+    desc: Install the TypeSpec compiler from package-lock.json (skipped if the lock file did not change)
+    cmd: npm ci
+    sources: [package.json, package-lock.json]
+    generates: [node_modules/.package-lock.json]
+
+  build:
+    desc: Compile main.tsp to openapi.yaml
+    deps: [install]
+    cmd: npm run build
+
+  check-generated:
+    desc: Fail if the committed openapi.yaml is not up to date with main.tsp
+    cmds:
+      - task: build
+      - git diff --exit-code -- openapi.yaml
+
+  lint:
+    desc: Lint openapi.yaml with Redocly
+    cmd: npx --yes @redocly/cli@2.34.0 lint openapi.yaml
+
+  ci:
+    desc: Everything CI runs for this contract
+    cmds:
+      - task: check-generated
+      - task: lint

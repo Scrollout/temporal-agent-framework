@@ -1,0 +1,71 @@
+# Values for the official OpenTelemetry Collector Helm chart (open-telemetry/opentelemetry-collector), all environments (research R15).
+# Chart version: dev/versions.env (OTEL_COLLECTOR_CHART_VERSION). Image tag and digest: below, checked by check-pins.sh.
+# One replica, OTLP/HTTP on 4318 only, `debug` exporter, no backend. The collector sees spans already redacted by libs/telemetry.
+# Traces, logs and metrics pipelines: libs/telemetry (telemetry-v0.2.0) exports all three over OTLP/HTTP.
+# Service: otel-collector.platform.svc.cluster.local:4318 (the value in the service overlays).
+mode: deployment
+fullnameOverride: otel-collector
+replicaCount: 1
+image:
+  repository: otel/opentelemetry-collector   # core distribution: has otlp, debug, batch, memory_limiter, health_check
+  tag: "0.166.0"
+  digest: sha256:5dfb40297a8da893e4e9b6b98d3ddbdd9082f73611170d6381e355e08b235334   # multi-arch index digest of the tag above
+  pullPolicy: IfNotPresent
+# Receivers and ports from the chart defaults that are not used are removed (null deletes a default key).
+ports:
+  otlp: {enabled: false}
+  otlp-http: {enabled: true, containerPort: 4318, servicePort: 4318, hostPort: null, protocol: TCP}
+  jaeger-compact: {enabled: false}
+  jaeger-thrift: {enabled: false}
+  jaeger-grpc: {enabled: false}
+  zipkin: {enabled: false}
+  metrics: {enabled: false}
+config:
+  receivers:
+    otlp:
+      protocols:
+        grpc: null
+        http:
+          endpoint: ${env:MY_POD_IP}:4318
+    jaeger: null
+    zipkin: null
+    prometheus: null
+  processors:
+    batch: {}
+    memory_limiter:
+      check_interval: 5s
+      limit_percentage: 80
+      spike_limit_percentage: 25
+  exporters:
+    # detailed prints every attribute of every span, log record and metric to stdout: the T029 canary search reads it.
+    debug:
+      verbosity: detailed
+  service:
+    pipelines:
+      traces:
+        receivers: [otlp]
+        processors: [memory_limiter, batch]
+        exporters: [debug]
+      logs:
+        receivers: [otlp]
+        processors: [memory_limiter, batch]
+        exporters: [debug]
+      metrics:
+        receivers: [otlp]
+        processors: [memory_limiter, batch]
+        exporters: [debug]
+# INITIAL: no spec or budget gives these numbers (R13 evals tune them).
+resources:
+  requests: {cpu: 50m, memory: 128Mi}
+  limits: {memory: 256Mi}
+serviceAccount: {create: true, automountServiceAccountToken: false}   # the collector needs no Kubernetes API access
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile: {type: RuntimeDefault}
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: {drop: [ALL]}

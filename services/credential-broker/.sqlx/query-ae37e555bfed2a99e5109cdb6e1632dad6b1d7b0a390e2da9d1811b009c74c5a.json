@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes a 'pending' audit record before the credential is used (T176); returns its id.\n-- $1 run_id. Function begin_credential_use (migration 0004).\nSELECT begin_credential_use($1) AS \"id!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ae37e555bfed2a99e5109cdb6e1632dad6b1d7b0a390e2da9d1811b009c74c5a"
+}

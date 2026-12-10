@@ -1,0 +1,333 @@
+openapi: 3.0.0
+info:
+  title: Control API
+  version: 0.0.0
+tags: []
+paths:
+  /v1/runs:
+    post:
+      operationId: Runs_start
+      summary: Start a run
+      parameters: []
+      responses:
+        '201':
+          description: The request has succeeded and a new resource has been created as a result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+        '400':
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartRun'
+    get:
+      operationId: Runs_list
+      summary: List runs, newest first
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+          explode: false
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+          explode: false
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunPage'
+        '400':
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /v1/runs/{id}:
+    get:
+      operationId: Runs_get
+      summary: Get a run
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /v1/runs/{id}/events:
+    get:
+      operationId: Runs_events
+      summary: Stream run events (Server-Sent Events)
+      description: |-
+        Live stream of run events, as Server-Sent Events (`text/event-stream`).
+
+        Events:
+        - `chunk`: data `{seq, text}` and field `id: <seq>`. Chunks come in seq order.
+        - `state`: data `{state, failureReason?}` and no `id` field. It comes once, when the run is final. Then the stream ends.
+
+        Resume with `Last-Event-ID`:
+        - The stream can end without a `state` event, e.g. a store error. Reconnect with `Last-Event-ID` set to the last chunk seq.
+        - A whole number `n`: the stream starts with seq `n + 1`, with no duplicate and no gap.
+        - An id at or above the last seq gives only later events.
+        - An id that is not a whole number, or 0, replays from seq 1. Without the header, the stream also starts with seq 1.
+        - Whitespace around the id is ignored.
+        - The `state` event has no `id`, so the last chunk seq stays the resume point.
+
+        404 for an unknown run, so `EventSource` stops instead of reconnecting.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /v1/runs/{id}/output:
+    get:
+      operationId: Runs_output
+      summary: Get run output from a sequence number
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: afterSeq
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+          explode: false
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutputPage'
+        '400':
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /v1/runs/{id}/stop:
+    post:
+      operationId: Runs_stop
+      summary: Stop a run
+      description: |-
+        Stop a running run. A final run does not change: the answer is the run as it is (idempotent).
+
+        Two `500` cases:
+        - The stop did not reach the run's workflow. The run stays running. Try again.
+        - The stop was sent, but the new state was not stored. The run ends `stopped`; the state may not show yet. Read the run again later.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+components:
+  schemas:
+    OutputChunk:
+      type: object
+      required:
+        - seq
+        - text
+      properties:
+        seq:
+          type: integer
+          format: int64
+        text:
+          type: string
+    OutputPage:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OutputChunk'
+    Problem:
+      type: object
+      required:
+        - type
+        - title
+        - status
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+          format: int32
+        detail:
+          type: string
+    Run:
+      type: object
+      required:
+        - id
+        - prompt
+        - state
+        - createdAt
+      properties:
+        id:
+          type: string
+          readOnly: true
+        prompt:
+          type: string
+        state:
+          allOf:
+            - $ref: '#/components/schemas/RunState'
+          readOnly: true
+        failureReason:
+          type: string
+          readOnly: true
+        createdAt:
+          type: string
+          format: date-time
+          readOnly: true
+        endedAt:
+          type: string
+          format: date-time
+          readOnly: true
+    RunPage:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RunSummary'
+        nextCursor:
+          type: string
+    RunState:
+      type: string
+      enum:
+        - running
+        - completed
+        - stopped
+        - failed
+    RunSummary:
+      type: object
+      required:
+        - id
+        - state
+        - createdAt
+      properties:
+        id:
+          type: string
+        state:
+          $ref: '#/components/schemas/RunState'
+        createdAt:
+          type: string
+          format: date-time
+    StartRun:
+      type: object
+      required:
+        - prompt
+      properties:
+        prompt:
+          type: string

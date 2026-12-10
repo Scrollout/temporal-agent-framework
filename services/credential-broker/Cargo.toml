@@ -1,0 +1,53 @@
+[package]
+name = "credential-broker"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "credential_broker"
+path = "internal/lib.rs"
+
+[[bin]]
+name = "credential-broker"
+path = "cmd/credential-broker/main.rs"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
+base64 = "0.22"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tracing = "0.1.44"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "macros", "migrate"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
+opentelemetry = { version = "=0.33.1", default-features = false, features = ["metrics"] }
+telemetry = { git = "https://github.com/Scrollout/temporal-agent-framework.git", tag = "telemetry-v0.2.0" }
+
+[dev-dependencies]
+opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["metrics", "testing"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "migrate"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "net", "time", "process"] }
+tokio-stream = "0.1"
+reqwest = { version = "0.13", default-features = false }
+serde_json = "1"
+uuid = { version = "1", default-features = false, features = ["std", "v7"] }
+tracing-core = "0.1"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["std", "fmt", "registry"] }
+jsonschema = { version = "0.61", default-features = false }
+serde_yaml = "0.9"
+
+[[test]]
+name = "access_control"
+path = "tests/integration/access_control.rs"
+
+[[test]]
+name = "broker_api"
+path = "tests/contract/broker_api.rs"
+
+[[test]]
+name = "credential_probe"
+path = "tests/security/credential_probe.rs"

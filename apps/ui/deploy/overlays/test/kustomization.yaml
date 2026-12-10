@@ -1,0 +1,17 @@
+# test overlay: environment values only (constitution VIII).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: agents
+resources:
+  - ../../base
+configMapGenerator:
+  - name: ui-config
+    literals:
+      # The control-api edge (NodePort 30880, deploy/environments/test/network/access.yaml). The UI
+      # edge (30881) serves only the UI: nginx does not route /v1. control-api allows this origin (CORS).
+      - config.json={"apiBaseUrl":"http://192.168.1.50:30880"}
+# Image pin: CI or promotion replaces newName and digest (same digest in every environment, SC-007).
+images:
+  - name: ui
+    newName: ghcr.io/scrollout/ui
+    digest: sha256:9fedfa0cbf02e70cd723249bbb2485b9b11841cc78572a1a9676d92d4e7461d0

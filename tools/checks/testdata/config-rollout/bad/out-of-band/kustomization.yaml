@@ -1,0 +1,4 @@
+# The Deployment uses a ConfigMap that the overlay does not render: the check fails.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [deployment.yaml]

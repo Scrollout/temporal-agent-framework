@@ -1,0 +1,10 @@
+emit:
+  - "@typespec/openapi3"
+options:
+  "@typespec/openapi3":
+    # Write exactly ./openapi.yaml (committed; CI checks drift).
+    emitter-output-dir: "{project-root}"
+    output-file: "openapi.yaml"
+    # progenitor 0.17 reads OpenAPI 3.0.x best.
+    openapi-versions:
+      - 3.0.0

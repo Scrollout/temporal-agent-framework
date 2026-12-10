@@ -1,0 +1,1 @@
+SET ROLE credential_broker_runtime

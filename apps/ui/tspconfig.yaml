@@ -1,0 +1,6 @@
+# Used by scripts/gen-api.mjs only. The control-api keeps its own tspconfig.yaml.
+emit:
+  - "@typespec/http-client-js"
+options:
+  "@typespec/http-client-js":
+    emitter-output-dir: "{project-root}/.tsp-out/client"
