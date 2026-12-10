@@ -13,14 +13,58 @@ on:
 permissions:
   contents: read
 
+# Superseded runs (T200): a new run on a branch or pull request cancels the older run of the same ref.
+# main is never cancelled: each main run gets its own group, so each main commit keeps its image-digests.
+# On other branches a cancelled run leaves no digests; the `changes` job then builds in the next run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 env:
   # Task (taskfile.dev) pin. The checksum is the SHA256 of task_linux_amd64.tar.gz of that release.
   TASK_VERSION: 3.55.0
   TASK_SHA256: 82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03
 
 jobs:
+  changes:
+    # Change detection (T201): `code` is false only if the push or pull request changes nothing but
+    # overlay image pins (a promotion commit of tools/promote.sh). Then the build, test and image jobs
+    # skip; the cheap checks (contracts, config-rollout, network-api-address, ...) always run.
+    # A push also needs a successful ci.yml run of its base commit; else that code has no image-digests yet.
+    # Rules and tests: tools/checks/ci-changes.sh, tools/checks/test-ci-changes.sh.
+    name: changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read   # gh run list: the conclusion of the base run
+    outputs:
+      code: ${{ steps.detect.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # the base commit of a push or pull request can be far back
+      - id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ "$EVENT" = push ]; then
+            conclusion="$(gh run list --workflow ci.yml --event push --branch "$GITHUB_REF_NAME" --commit "$BEFORE" \
+              --json conclusion --jq '.[0].conclusion // "none"')" || conclusion=unknown
+            echo "base run conclusion: ${conclusion:-in progress}"
+            tools/checks/ci-changes.sh "$BEFORE" "$HEAD" "$conclusion" | tee -a "$GITHUB_OUTPUT"
+          else
+            tools/checks/ci-changes.sh "$PR_BASE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
+          fi
+
   rust:
     name: rust-${{ matrix.component }}
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -53,6 +97,8 @@ jobs:
 
   node:
     name: node-${{ matrix.component }}
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -134,6 +180,8 @@ jobs:
       - run: shellcheck --version && task shellcheck
       # Prod promotion gating (T179): temp Git repository and a fake gh; no network.
       - run: task promote
+      # CI change detection (T201): temp Git repository; no network.
+      - run: task ci-changes
 
   config-rollout:
     name: config-rollout
@@ -154,6 +202,8 @@ jobs:
   typespec:
     # One job per API directory. The control-api name `typespec` becomes `typespec (<dir>)`.
     name: typespec (${{ matrix.api }})
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -182,8 +232,8 @@ jobs:
     # Each matrix entry needs its Containerfile: a missing one fails the job (T093, T197).
     # mock-model is test-only: deploy it in dev and test, never in prod.
     name: image-${{ matrix.name }}
-    needs: [rust, node]
-    if: github.event_name == 'push'
+    needs: [changes, rust, node]
+    if: github.event_name == 'push' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -237,8 +287,8 @@ jobs:
   image-digests:
     # One artifact `image-digests` (JSON: image name -> repo@sha256:...) for promotion: tools/promote.sh.
     name: image-digests
-    needs: [image]
-    if: github.event_name == 'push'
+    needs: [changes, image]
+    if: github.event_name == 'push' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
