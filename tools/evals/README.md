@@ -105,8 +105,9 @@ Do this once. Nothing in the repository registers the runner or creates its cred
 
    The runner adds the labels `self-hosted`, `Linux`, `X64` itself. The job needs `self-hosted` and `k3s-ci`.
 5. **Tracked branch**: if the test Applications track a branch other than `main` (`TARGET_REVISION`
-   of `deploy/environments/test/apply-application.sh`): set the repository variable `TEST_TARGET_REVISION`
-   to that branch, e.g. `001-tracer-bullet`. A push to another branch skips the job.
+   of `deploy/environments/test/apply-application.sh`): add that branch to `on.push.branches` of
+   `.github/workflows/evals-test.yml` and set the repository variable `TEST_TARGET_REVISION` to it.
+   A push to another branch skips the job.
 6. **Check**: Actions → evals-test → Run workflow on the tracked branch. The job must pass.
 
 To revoke access: delete the Secret `agents/evals-gate-token` on k3s-ci, and remove the runner in GitHub.

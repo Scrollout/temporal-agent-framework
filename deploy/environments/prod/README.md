@@ -72,7 +72,7 @@ Rollback: delete the Application (`kubectl -n argocd delete application network-
 
 - Live deploy on k3s-apps: `postgres-prod` and `temporal-prod` are Synced and Healthy;
   `temporal operator cluster health` → SERVING; Temporal namespace `default` (168h).
-- `TARGET_REVISION` is `001-tracer-bullet` until the branch is merged; then set it to `main`.
+- `TARGET_REVISION` is `main`.
 - Node kernel: boot 7.0.0-38-generic; kernel packages on hold. Kernel 7.0.0-42 broke signals inside
   containers (AppArmor). See ADR-0012.
 

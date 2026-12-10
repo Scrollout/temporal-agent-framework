@@ -93,13 +93,13 @@ Rollback: delete the Application (`kubectl -n argocd delete application network-
 
 - Live deploy on k3s-ci: `postgres-test` and `temporal-test` are Synced and Healthy;
   `temporal operator cluster health` → SERVING; Temporal namespace `default` (72h); about 306 MiB.
-- `TARGET_REVISION` is `001-tracer-bullet` until the branch is merged; then set it to `main`.
+- `TARGET_REVISION` is `main`.
 
 ## Services **[verified 2026-12-10]** (T084)
 
 ArgoCD deploys the services from the branch with the CI image digests (SC-007).
 
-1. CI (push to `001-tracer-bullet` or `main`) builds each image once, pushes it to `ghcr.io/scrollout/<name>`
+1. CI (push to `main`) builds each image once, pushes it to `ghcr.io/scrollout/<name>`
    (private), and publishes the artifact `image-digests`.
 2. Promote: `tools/promote.sh test <ci-run-id>` writes the digests into the test overlays. Commit and push.
 3. Applications (`argocd-services.yaml`, applied by `apply-application.sh`): `agents-test` (default

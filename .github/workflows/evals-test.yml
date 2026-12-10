@@ -9,7 +9,7 @@ name: evals-test
 
 on:
   push:
-    branches: [main, 001-tracer-bullet]
+    branches: [main]
     # The promotion commit changes these files (tools/promote.sh).
     paths:
       - services/*/deploy/overlays/test/**

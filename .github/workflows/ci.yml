@@ -6,8 +6,7 @@ name: ci
 
 on:
   push:
-    # 001-tracer-bullet: images for the test deploy before the merge (T084). Remove after the merge.
-    branches: [main, 001-tracer-bullet]
+    branches: [main]
   pull_request:
 
 permissions:

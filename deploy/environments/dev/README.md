@@ -54,7 +54,7 @@ Status legend: **[verified]** = run end to end on k3s-apps (2026-12-10).
 
    ```bash
    export REPO_URL=git@github.com:Scrollout/temporal-agent-framework.git   # SSH: ArgoCD reads it with the deploy key
-   export TARGET_REVISION=001-tracer-bullet   # set it to main after the merge
+   export TARGET_REVISION=main
    KUBE_CONTEXT=k3s-apps deploy/environments/dev/apply-application.sh
    ```
 
@@ -73,7 +73,7 @@ Status legend: **[verified]** = run end to end on k3s-apps (2026-12-10).
 
 ## Deploy
 
-1. CI (push to `001-tracer-bullet` or `main`) publishes the artifact `image-digests`.
+1. CI (push to `main`) publishes the artifact `image-digests`.
 2. Run `tools/promote.sh dev <ci-run-id>`. Use the CI run of test: dev and test then name the same digests (SC-007).
    The runner digest goes into `AGENT_RUNTIME_SANDBOX_IMAGE` of the agent-runtime overlay.
 3. Commit and push to the branch that the dev Applications track. ArgoCD syncs.
