@@ -1,0 +1,205 @@
+# Feature Specification: Formal Verification of Framework Correctness
+
+**Feature Branch**: `002-formal-verification`
+
+**Created**: 2026-12-11
+
+**Status**: Draft
+
+**Input**: User description: "Add formal methods to the project to verify that the code is correct."
+
+## Purpose
+
+Tests prove that the framework works for the cases that a person wrote.
+Formal verification proves that a property holds for **all** cases inside a stated bound.
+
+This feature adds formal verification to the framework.
+It covers the properties whose failure is most expensive:
+
+- the credential never reaches an agent (constitution I);
+- a run survives failures and always cleans up (constitution II);
+- the run lifecycle, the run limit, the run token, and the credential audit keep their rules.
+
+A **property** is one rule that the system must keep, e.g. "a final run state never changes".
+A **model** is a precise, executable description of one part of the system.
+A **check** is one automatic run that proves a property, or shows a counterexample.
+A **counterexample** is a step-by-step sequence of events that breaks a property.
+
+## User Scenarios & Testing *(mandatory)*
+
+### User Story 1 - Prove the run lifecycle and run token protocol (Priority: P1)
+
+A maintainer changes how runs start, stop, end, or recover.
+One command checks the run lifecycle protocol against its properties.
+The protocol includes control-api, the run workflow, the reconciler, the credential broker, and a worker restart.
+If a property breaks: the maintainer sees a counterexample before the change merges.
+
+Properties in scope (each one is from `specs/001-tracer-bullet/data-model.md` or the runtime view):
+
+- A final state (`completed`, `stopped`, `failed`) never changes.
+- `ended_at` is set once, on the first transition to a final state.
+- A stop on a final run changes nothing.
+- The number of `running` runs never exceeds the configured maximum.
+- No output chunk is stored after its run is final; chunk sequence numbers strictly increase per run.
+- A replayed chunk or a replayed workflow step changes nothing (idempotency).
+- One run has at most one active run token.
+- A run token never allows more requests than its limit; a revoked or expired token allows none.
+- Each run that ends (any final state, any failure path, after any worker restart) eventually has its sandbox deleted and its token revoked.
+- Each run that control-api stores eventually gets a workflow or a final state (reconciler), with no duplicate workflow.
+- Each forwarded model request has an audit record that was written before the forward; a final audit outcome never changes.
+
+**Why this priority**: these rules protect durable execution and the credential.
+Concurrency and restarts break them in ways that tests rarely reach.
+
+**Independent Test**: run the lifecycle check on `main`.
+All properties pass.
+Then add a known defect to a copy of the model (e.g. allow a stop to change a `completed` run).
+The check fails and prints a counterexample that leads to the defect.
+
+**Acceptance Scenarios**:
+
+1. **Given** the protocol model and its properties, **When** a maintainer runs the check, **Then** the check reports each property as proved, within the stated bounds, or prints a counterexample.
+2. **Given** a model with a seeded defect, **When** the check runs, **Then** the check fails and the counterexample shows each step, from the start state to the state that breaks the property.
+3. **Given** a pull request that changes the model or the code that the model describes, **When** CI runs, **Then** CI runs the lifecycle check and a failed property blocks the merge.
+
+---
+
+### User Story 2 - Keep the model and the code in agreement (Priority: P1)
+
+A model that does not match the code proves nothing about the code.
+The maintainer needs evidence that the implementation behaves as its model says.
+
+The implementation of each modelled part is checked against the model:
+sequences of events that the model generates are applied to the real component.
+The observed states must be states that the model allows.
+
+**Why this priority**: without this link, the proofs of Story 1 do not validate the code.
+This is the core of the user request.
+
+**Independent Test**: run the conformance check for the run store state rules.
+It passes on `main`.
+Change one transition rule in the code (e.g. let a stop overwrite `failed`).
+The conformance check fails and names the event sequence and the state that the model forbids.
+
+**Acceptance Scenarios**:
+
+1. **Given** a modelled component, **When** the conformance check runs, **Then** it applies event sequences from the model to the real component and compares each observed state with the model.
+2. **Given** a code change that breaks a modelled rule, **When** the conformance check runs, **Then** the check fails and shows the shortest event sequence that it found.
+3. **Given** a code change that adds a new state or event to a modelled component, **When** the model does not have it, **Then** the conformance check fails and names the unknown state or event.
+
+---
+
+### User Story 3 - Prove critical functions for all inputs (Priority: P2)
+
+Some functions handle input that an attacker or a model controls.
+Examples: telemetry redaction, the run token check, request parsing in the broker, CLI argument and output parsing.
+For these functions, the maintainer gets a proof for all inputs up to a stated size, not samples.
+
+Properties in scope:
+
+- Redaction: no output of the redaction function contains a value that it must remove, for any input up to the bound.
+- Token handling: the token check returns `ok` only for a known, active, non-expired token under its limit.
+- The checked functions never crash, overflow, or read out of bounds for any input up to the bound.
+
+**Why this priority**: these functions are small and high-risk.
+A proof covers the edge cases that fuzzing may miss.
+It depends less on Story 1 and Story 2, so it can ship on its own.
+
+**Independent Test**: run the function-level check on the redaction function.
+It proves the properties.
+Remove one redaction rule.
+The check fails and gives the input that leaks the value.
+
+**Acceptance Scenarios**:
+
+1. **Given** a function with stated properties, **When** the function-level check runs, **Then** each property is proved for all inputs up to its bound, or the check gives a failing input.
+2. **Given** a function that can crash on one input, **When** the check runs, **Then** the check gives that input.
+
+---
+
+### User Story 4 - Prove the credential cannot reach the sandbox (Priority: P3)
+
+A security reviewer needs evidence for constitution I that does not depend on test cases.
+A model of the deployed system shows each place that holds the credential and each flow between components.
+The check proves that no sequence of allowed flows moves the credential, or a value derived from it, into a sandbox, a prompt, a tool result, a log, a trace, or the workflow history.
+
+**Why this priority**: constitution I already requires a test.
+This story makes the argument complete, but Story 1 to Story 3 give more value per effort.
+
+**Independent Test**: add a flow to the model that copies the credential into a log.
+The check fails and shows the path from the credential to the log.
+
+**Acceptance Scenarios**:
+
+1. **Given** the information-flow model, **When** the check runs, **Then** it proves that the credential reaches only the credential broker and the model provider.
+2. **Given** a new flow that reaches a forbidden place, **When** the check runs, **Then** it fails and prints the path.
+3. **Given** a change to the network policies or service configuration, **When** the change adds a flow that the model does not have, **Then** a check fails and names the flow.
+
+---
+
+### Edge Cases
+
+- **Bound too small**: a property passes only because the bound hides the defect.
+  Each check states its bounds in its result. Each bound has a documented reason.
+- **Check too slow**: a check that exceeds its time budget fails. It does not pass silently.
+- **State explosion**: a model grows past its budget. The maintainer splits the model or reduces its bounds, and records the decision.
+- **Model drift**: the code changes and the model does not. The conformance check (Story 2) fails.
+- **Properties that are not in a model**: the coverage list (FR-010) shows each listed property without a check as "not covered".
+- **Non-deterministic infrastructure**: Temporal, the database, and Kubernetes are modelled by their documented guarantees, e.g. at-least-once activity execution. The assumptions are listed next to the model.
+- **Liveness under failure**: "eventually cleans up" assumes that a worker eventually runs again. The fairness assumptions are stated for each liveness property.
+- **Counterexample in a dependency**: a counterexample shows a defect outside the project, e.g. in a library. The maintainer records it as a risk.
+
+## Requirements *(mandatory)*
+
+### Functional Requirements
+
+- **FR-001**: The project MUST have a formal model of the run lifecycle protocol across control-api, the run workflow, the reconciler, the credential broker, and the sandbox. The model MUST include worker restarts, retried steps, stop requests at any point, and an unknown start outcome.
+- **FR-002**: Each property listed in User Story 1 MUST be stated in the model as a safety property or a liveness property, with a link to its source requirement.
+- **FR-003**: One command MUST run all model checks. It MUST report each property as proved (with its bounds) or failed (with a counterexample).
+- **FR-004**: A counterexample MUST list each step, with the event and the resulting state of each modelled component.
+- **FR-005**: Each modelled component MUST have a conformance check. The check MUST drive the real component with event sequences from the model and compare each observed state with the model.
+- **FR-006**: The run store state rules and the run token rules MUST have a conformance check in the first release. The run workflow MUST have a conformance check that includes a worker restart.
+- **FR-007**: The project MUST have function-level proofs for the functions in User Story 3: telemetry redaction, the run token check, and broker request handling. Each proof MUST state its input bound.
+- **FR-008**: The project MUST have an information-flow model of the credential (User Story 4). It MUST cover each component, data store, log, trace, and network path in the dev environment configuration.
+- **FR-009**: Each model MUST list its assumptions about the platform (Temporal, the database, Kubernetes) and its fairness assumptions, each with a link to the documented guarantee.
+- **FR-010**: The project MUST keep a coverage list of properties. For each property, it MUST give its source, its check, its bounds, and its status: proved, conformance-checked, or not covered.
+- **FR-011**: CI MUST run the model checks, the conformance checks, and the function-level proofs on each pull request that changes a model or the code that a model describes. A failed check MUST block the merge.
+- **FR-012**: CI MUST run each check with its full bounds at least once a week, and on demand.
+- **FR-013**: Each check MUST have a time budget. A check that exceeds its budget MUST fail.
+- **FR-014**: Each check MUST be reproducible: the same inputs and versions MUST give the same result.
+- **FR-015**: Each model and each property MUST have a seeded-defect test that proves the check can fail (mutation check). A property that no seeded defect can break MUST be reported as suspect.
+- **FR-016**: The models and checks MUST NOT need a live model call, a cluster, or a credential (constitution VII).
+- **FR-017**: Each component MUST stay buildable, testable, and deployable on its own (constitution IX). A model of a cross-slice protocol MUST use only the published contracts of the slices.
+- **FR-018**: The architecture documentation MUST record the decision to add formal verification, the chosen methods, and the place of the models, as an architecture decision.
+- **FR-019**: Each spec from now on MUST say which of its properties need a formal check. A plan that changes a modelled protocol MUST update the model first (test-first, constitution VII).
+
+### Key Entities
+
+- **Property**: one rule the system must keep. Attributes: ID, statement, kind (safety or liveness), source requirement, status.
+- **Model**: a precise description of one part of the system. Attributes: scope, components, events, assumptions, bounds, owner.
+- **Check**: one automatic proof run. Attributes: kind (model check, conformance check, function-level proof, information-flow check), properties, bounds, time budget, result.
+- **Counterexample**: the sequence of events and states that breaks a property. Attached to a failed check.
+- **Coverage list**: one entry per property, with its check and status.
+
+## Success Criteria *(mandatory)*
+
+### Measurable Outcomes
+
+- **SC-001**: 100% of the properties listed in User Story 1 have a check with status "proved" on `main`.
+- **SC-002**: 100% of the seeded defects (at least one per property) make their check fail.
+- **SC-003**: Each conformance check runs at least 1,000 event sequences per run, and finds each seeded defect in the code that its model describes.
+- **SC-004**: The pull request checks finish in under 10 minutes. The weekly full checks finish in under 2 hours.
+- **SC-005**: A maintainer who did not write a model can read a counterexample and find the defect in under 15 minutes.
+- **SC-006**: A maintainer can run all checks on a developer machine with one command, without a cluster or a credential.
+- **SC-007**: Each defect in the run lifecycle, the token rules, or the credential flow that reaches `main` after this feature gets a new property or a new seeded defect within one release.
+
+## Assumptions
+
+- **Scope**: the first release covers the existing tracer-bullet behaviour (`specs/001-tracer-bullet`). Multi-agent primitives (handoff, transfer, subagent) get models when their features exist.
+- **Bounded proofs are acceptable**: properties are proved for a stated number of runs, events, and restarts. Unbounded proofs are not required.
+- **Platform guarantees are trusted**: Temporal, the database, and Kubernetes behave as their documentation says. The project does not verify them.
+- **The UI is out of scope** for proofs. Its behaviour is covered by its existing browser tests.
+- **Methods are chosen in the plan**: this spec does not select a language or a tool. The plan selects the methods per story and records them as an architecture decision (FR-018).
+- **Users of this feature** are the maintainers and security reviewers of the framework.
+- **No change to runtime behaviour**: this feature adds checks only. If a check finds a defect: the fix is a separate change with its own test.
+- **Existing checks stay**: unit tests, fuzzing, and coverage stay. Formal checks add to them; they do not replace them.
