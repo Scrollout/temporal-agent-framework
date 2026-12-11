@@ -302,6 +302,24 @@ mod tests {
     }
 
     #[test]
+    fn zero_is_not_a_positive_integer() {
+        // Boundaries from mutation testing (cargo-mutants): 0 is invalid, 1 is the smallest value.
+        for name in [ENV_TOKEN_TTL_SECONDS, ENV_REQUEST_LIMIT, ENV_DB_POOL_SIZE] {
+            let e = load(&env(&[(name, "0")]), SECRET).err().unwrap();
+            assert!(e.missing.is_empty(), "{name}");
+            assert!(
+                e.invalid.iter().any(|m| m.starts_with(name)),
+                "{name}: {:?}",
+                e.invalid
+            );
+            let text = e.to_string();
+            assert!(text.contains(name), "{name}: {text}");
+            assert!(!text.contains("missing"), "{name}: {text}");
+            assert!(load(&env(&[(name, "1")]), SECRET).is_ok(), "{name}");
+        }
+    }
+
+    #[test]
     fn missing_variables_are_all_listed() {
         let e = ServeConfig::load(|_| None, |_| Ok(SECRET.to_owned()))
             .err()
