@@ -1,6 +1,7 @@
 # Directory Update Log
 
 ## 2026-12-11
+* **Update**: [8](architecture/08-crosscutting-concepts.md): cargo-deny in "Static Analysis and Supply Chain"; GitHub secret scanning and push protection on; line coverage minimums; weekly cargo-fuzz (redact, SSE parser) and the three redaction gaps it found.
 * **Update**: The project owner accepted [ADR-0020](architecture/decisions/adr-0020-osv-scanner-vulnerability-checks.md) (OKF status `draft` removed). Dependabot alerts stay on as a second signal; Dependabot security-update pull requests stay off. [9](architecture/09-architecture-decisions.md) updated.
 * **Update**: [8](architecture/08-crosscutting-concepts.md): new section "Static Analysis and Supply Chain" (OSV-Scanner, gitleaks, kubeconform, kube-linter, hadolint, zizmor, Semgrep; pinned tools and actions). Testing: property tests, Schemathesis contract fuzzing (two bugs fixed), and the first mutation testing run. Observability: telemetry v0.2.1 redacts a sensitive JSON value with no closing quote. [10](architecture/10-quality-requirements.md): the testability row links to these checks.
 * **Update**: [7](architecture/07-deployment-view.md): a newer CI run now cancels the older run of the same ref on `main` too (project owner request); the next run builds the images again.

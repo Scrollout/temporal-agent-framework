@@ -4,7 +4,7 @@ title: "8. Cross-cutting Concepts"
 description: "arc42 section 8: practices, patterns, regulations, and solution ideas that apply across multiple building blocks."
 tags: [arc42, architecture, arc42-section-08]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T02:22:54Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T10:35:00Z" }
 sources:
   - id: constitution-v3-0-1
     resource: https://github.com/Scrollout/temporal-agent-framework/blob/1efef05c48e0b73284ecb5a3b0fb65e0b790ddf5/.specify/memory/constitution.md
@@ -86,6 +86,26 @@ sources:
     resource: "https://github.com/Scrollout/temporal-agent-framework/commit/9ca56042103a4b22dd0eaba7ed15eecc0ff3a1f1"
     title: "cargo-mutants on credential-broker, 2026-12-11: 129 mutants, 99 caught, 21 missed; config boundary test added"
     last_modified: "2026-12-11T04:35:57+02:00"
+  - id: fuzzing
+    resource: "https://github.com/Scrollout/temporal-agent-framework/commit/64eee888b6b6bafd7bd730090a01c1f3c0112683"
+    title: "cargo-fuzz targets redact (telemetry) and sse_parser (cli), tasks fuzz, workflow fuzz.yml weekly"
+    last_modified: "2026-12-11T12:28:21+02:00"
+  - id: redact-fuzz-fix
+    resource: "https://github.com/Scrollout/temporal-agent-framework/commit/05acfb30e6919460638f68089bfd504ad70e72f5"
+    title: "telemetry redact: three gaps found by fuzzing fixed, with regression tests"
+    last_modified: "2026-12-11T12:28:18+02:00"
+  - id: coverage
+    resource: "https://github.com/Scrollout/temporal-agent-framework/commit/fabf2835f5d9abe416d6dbfb1589179190a377f9"
+    title: "Coverage minimums: cargo-llvm-cov coverage tasks and vitest v8 thresholds, measured values"
+    last_modified: "2026-12-11T11:59:07+02:00"
+  - id: deps-policy
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/bdc51c3571f5924caa42f488978652db1ba64d93/deny.toml"
+    title: "deny.toml: allowed licences, no wildcards, crates.io and this repository as the only sources"
+    last_modified: "2026-12-11T11:37:27+02:00"
+  - id: secret-scanning
+    resource: "https://github.com/Scrollout/temporal-agent-framework/settings/security_analysis"
+    title: "GitHub repository settings: secret scanning and push protection enabled by the project owner request, 2026-12-11"
+    last_modified: "2026-12-11"
   - id: cli-client
     resource: https://github.com/Scrollout/temporal-agent-framework/tree/35623a2f9501dffe1ceb6b001cb367febe6bb894/apps
     title: "apps/cli/src/client.rs and apps/ui/scripts/gen-api.ts: clients generated from OpenAPI, check-gen-api"
@@ -185,11 +205,15 @@ calls by default ([Architecture Constraints](02-architecture-constraints.md)).
 | UI browser tests (Playwright) | `apps/ui/tests/e2e/` | Mock model |
 | Property tests (proptest, fast-check) | `libs/telemetry/tests/redact_props.rs`, control-api `runs_read.rs`, runner and UI `properties.test.ts` | None |
 | Contract fuzzing (Schemathesis) | control-api `tests/contract/api_fuzz.rs`, `task control-api:api-fuzz` | None |
+| Fuzzing (cargo-fuzz) | `libs/telemetry/fuzz/`, `apps/cli/fuzz/`; `task telemetry:fuzz`, `task cli:fuzz` | None |
 
 Sources: the plan[^plan] and the replay tests.[^replay]
 
 * Contract fuzzing runs control-api in process on PostgreSQL with a fake workflow starter. Accepted gaps between contract and API are listed with reasons in `api/v1/schemathesis.toml`.[^api-fuzz]
 * It found two bugs, both fixed: a NUL character in a prompt gave 500, and a `limit` above int32 was accepted.[^validation-spike]
+* Line coverage has a minimum per project: the measured value minus 2 points. `task <component>:ci` fails below it (cargo-llvm-cov, vitest).[^coverage]
+* Fuzzing runs weekly in CI, not on each push. It checks that `redact` leaves no key or run token, and that the CLI SSE parser gives the same events however the bytes are split.[^fuzzing]
+* Fuzzing found three redaction gaps, all fixed: a token after a nested `name=`, a value after a sensitive `name:` at the end of a `name=value` word, and a token inside a sensitive JSON name.[^redact-fuzz-fix]
 * Mutation testing (`cargo-mutants`) is a manual check, not part of CI. A first run on `libs/telemetry` caught 138 of 205 mutants[^mutation-run] and on credential-broker 99 of 129;[^mutation-broker] tests were added for the gaps that matter.
 
 ## Static Analysis and Supply Chain
@@ -204,8 +228,10 @@ Sources: the plan[^plan] and the replay tests.[^replay]
 | Containerfiles | hadolint | `containerfiles` |
 | GitHub Actions workflows | zizmor | `workflows` |
 | Source code security rules (default, Rust, TypeScript) | Semgrep | `sast` |
+| Rust dependencies: licences, wildcard versions, crate sources | cargo-deny[^deps-policy] | `deps-policy` |
 
 * CI installs each tool at a pinned version and checks its SHA-256 checksum. Every action is pinned to a commit SHA, and checkouts do not keep the token.[^ci-pins]
+* GitHub secret scanning and push protection are on: a push that contains a known secret type is blocked.[^secret-scanning]
 * An accepted finding stays in the code with its reason, e.g. a `nosemgrep` comment or a kube-linter `ignore-check` annotation.[^check-tasks]
 
 ## Formal Verification (decided, not built)
@@ -237,4 +263,9 @@ Detail: [ADR-0016](decisions/adr-0016-verus-formal-verification.md).
 [^validation-spike]: Code validation spike: gitleaks, Schemathesis and CodeQL results; NUL prompt and int32 limit fixed
 [^mutation-run]: cargo-mutants on libs/telemetry, 2026-12-11: 205 mutants, 138 caught, 36 missed; tests added for the gaps
 [^mutation-broker]: cargo-mutants on credential-broker, 2026-12-11: 129 mutants, 99 caught, 21 missed; config boundary test added
+[^fuzzing]: cargo-fuzz targets redact (telemetry) and sse_parser (cli), tasks fuzz, workflow fuzz.yml weekly
+[^redact-fuzz-fix]: telemetry redact: three gaps found by fuzzing fixed, with regression tests
+[^coverage]: Coverage minimums: cargo-llvm-cov coverage tasks and vitest v8 thresholds, measured values
+[^deps-policy]: deny.toml: allowed licences, no wildcards, crates.io and this repository as the only sources
+[^secret-scanning]: GitHub repository settings: secret scanning and push protection enabled by the project owner request, 2026-12-11
 [^cli-client]: apps/cli/src/client.rs and apps/ui/scripts/gen-api.ts: clients generated from OpenAPI, check-gen-api
