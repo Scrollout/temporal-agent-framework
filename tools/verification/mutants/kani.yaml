@@ -36,3 +36,10 @@ mutants:
     harness: tokens::validate::proofs::header_token_accepts_only_non_empty_visible_ascii
     file: services/credential-broker/internal/tokens/validate.rs
     defect: an empty x-api-key value is a token.
+
+  - id: token-text-last-byte
+    property: P-FN-04
+    check: kani-header-extraction
+    harness: tokens::validate::proofs::header_token_accepts_only_non_empty_visible_ascii
+    file: services/credential-broker/internal/tokens/validate.rs
+    defect: token_text reads the last byte before the empty check (subtract overflow, out-of-bounds read on an empty value).

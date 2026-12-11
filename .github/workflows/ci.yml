@@ -447,8 +447,8 @@ jobs:
     # One parallel job per part of `task verify:ci` (matrix `part`), so the pull request checks fit SC-004
     # (10 min): tools (Python tool tests, coverage), models (Quint, model mutants), kani (proofs), kani-mutants,
     # exhaustive (bounded exhaustive tests and their mutants), conformance (model traces against the code of each
-    # slice; PostgreSQL in Docker, Temporal CLI download), code-defects (seeded code defects). Local runs keep the
-    # parts in sequence.
+    # slice; PostgreSQL in Docker, Temporal CLI download), code-defects (seeded code defects), release-clean (no
+    # release binary contains a seeded defect, FR-015a). Local runs keep the parts in sequence.
     # Each job always runs, so `image` can need `verify` (all parts). Its steps run only if `verify` of the
     # `changes` job is true: a change to a model, a seeded defect, a conformance test, the tool, its pins, or a
     # code file that tools/verification/properties.yaml names (rules: tools/checks/ci-changes.sh). Else the job
@@ -469,6 +469,7 @@ jobs:
           - { part: exhaustive, tools: python, rust: true }
           - { part: conformance, tools: python quint, rust: true }
           - { part: code-defects, tools: python quint, rust: true }
+          - { part: release-clean, tools: python, rust: true }
     env:
       RUN: ${{ needs.changes.outputs.verify == 'true' }}
       PART: ${{ matrix.part }}

@@ -55,7 +55,13 @@
 //      QUINT_SEED. This is a random search, not a proof.
 //   Reason: 3 runs do not fit an exhaustive search. Measured 2026-12-11: one run has 753 states
 //   even with a reduced step, two runs more than 3.2 million with the full step, three did not
-//   end in 280 s. The proof with one run is sound for these properties: each one is per run, and
+//   end in 280 s. Measured again 2026-12-12 (T076, FR-012a), TLC 8 workers, 3 GiB heap: 1 run 485,395
+//   distinct states, depth 34, 13 s; 2 runs 6.8 million distinct states after 240 s at depth 20 of
+//   about 68, the queue still growing (about 2.1 million new states per minute). The state space
+//   grows about as the power of the run count (485,395^2 for 2 runs), so 3 runs (pr) and 6 runs
+//   (full) do not fit any budget; symmetry over the run ids divides it by 2!, 3!, or 6! only.
+//   The result of the check records the constants of each part (applied_bounds, below_profile).
+//   The proof with one run is sound for these properties: each one is per run, and
 //   runs interact only through the run limit (a refused run is never stored and has no
 //   workflow) and worker restarts (a restart is one worker loss for each run with a live
 //   attempt). P_LIMIT_01 is proved on the run store with 3 runs (quint-safety-run-limit), where

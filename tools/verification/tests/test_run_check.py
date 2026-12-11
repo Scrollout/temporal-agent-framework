@@ -356,3 +356,53 @@ def test_check_does_not_start_without_enough_available_memory(env):
     assert r["status"] == "not_run" and r["category"] == "environment"
     assert "available memory" in r["reason"]
     assert not (env / "results" / "demo-check.log").exists()
+
+
+# T076, FR-012a: a check that applies other constants than the profile (e.g. a proof at 1 run) records them.
+APPLIED = [
+    {"part": "proof", "engine": "tlc", "exhaustive": True,
+     "bounds": {"runs": 1, "run_limit": 2, "worker_restarts": 2, "retries_per_step": 2},
+     "constants": {"RUNS": 1, "RUN_LIMIT": 2}},
+    {"part": "simulation", "engine": "quint run", "exhaustive": False,
+     "bounds": {"runs": 3, "run_limit": 2, "worker_restarts": 2, "retries_per_step": 2},
+     "constants": {"RUNS": 3, "RUN_LIMIT": 2}},
+]
+
+
+def write_applied(data):
+    return py(f"import json, os; open(os.environ['VERIFY_APPLIED'], 'w').write(json.dumps({data!r}))")
+
+
+def test_applied_bounds_are_recorded_and_shown(env):
+    out = run(env, *write_applied(APPLIED))
+    assert out.returncode == 0, out.stdout + out.stderr
+    m = LINE_RE.match(out.stdout.strip().splitlines()[0])
+    assert m, out.stdout
+    assert m["bounds"].startswith("pr:proof{runs=1,run_limit=2,"), m["bounds"]
+    assert "+simulation{runs=3," in m["bounds"]
+    r = result(env)
+    assert r["applied_bounds"] == APPLIED
+    # Only an exhaustive part counts as a proof at its bounds; the random search is no proof.
+    assert r["below_profile"] == ["proof: runs 1 < 3"]
+    assert not (env / "results" / "demo-check.applied.json").exists()
+
+
+def test_without_applied_bounds_the_profile_is_recorded(env):
+    out = run(env, *py("pass"))
+    assert out.returncode == 0
+    r = result(env)
+    assert r["applied_bounds"] is None and r["below_profile"] == []
+
+
+def test_stale_applied_file_is_not_recorded(env):
+    (env / "results").mkdir()
+    (env / "results" / "demo-check.applied.json").write_text(json.dumps(APPLIED), encoding="utf-8")
+    run(env, *py("pass"))
+    assert result(env)["applied_bounds"] is None
+
+
+def test_bad_applied_file_is_a_usage_failure_of_the_check(env):
+    out = run(env, *py("import os; open(os.environ['VERIFY_APPLIED'], 'w').write('[{')"))
+    r = result(env)
+    assert r["applied_bounds"] is None
+    assert r["status"] == "fail" and "applied bounds" in r["reason"], out.stdout

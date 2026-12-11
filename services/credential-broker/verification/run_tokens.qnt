@@ -49,7 +49,9 @@
 //
 // ## Properties (tools/verification/properties.yaml)
 // - P_TOKEN_01, P_TOKEN_02, P_AUDIT_01, P_AUDIT_02 (vals at the end).
-// - P-AUDIT-03 (no record stays pending too long) is runtime-only: the broker invariant probe.
+// - P-AUDIT-03 (no record stays pending too long) has no model check (status not_covered, T074): the
+//   code keeps a record pending by design if the broker stops after the upstream call, and the model
+//   has no clock. The broker invariant probe detects a violation at runtime.
 module run_tokens {
   // Run ids (one run, see the header).
   const RUNS: Set[str]

@@ -62,6 +62,7 @@ tasks:
       - task: ci-exhaustive
       - task: ci-conformance
       - task: ci-code-defects
+      - task: ci-release-clean
       - task: secret-guard
 
   ci-tools:
@@ -106,6 +107,13 @@ tasks:
     desc: "PR part: the seeded code defects (each must fail its conformance test)"
     cmds:
       - task: code-defects
+
+  # FR-015a, T077: no release build contains a seeded defect. Builds the release binaries of the Containerfiles
+  # from source; it does not read the binaries of the built images (the job `image` needs `verify`).
+  ci-release-clean:
+    desc: "PR part: the release binaries contain no seeded defect (release-clean, FR-015a)"
+    cmds:
+      - task: release-clean
 
   # Weekly level (T062, SC-004). Each weekly CI job runs one part: .github/workflows/verify-weekly.yml, matrix
   # `part`; its final job `verify-weekly` passes only if each part passed (tools/promote.sh prod needs it).
@@ -327,7 +335,11 @@ tasks:
 
   release-clean:
     desc: "No release build contains a seeded defect: builds each release binary, then looks for kani_mutant, each mutant id, and each harness name (T042, FR-015a)"
-    cmd: ./release_clean.sh
+    # Through run_check.py: time and memory budget, result file results/release-clean.json (T077).
+    # Given binaries (e.g. copied from an image): task verify:release-clean -- <binary>...
+    cmd: >-
+      {{.PYTHON}} run_check.py --id release-clean --kind mutation --task "task verify:release-clean"
+      --profile {{.PROFILE}} -- ./release_clean.sh {{.CLI_ARGS}}
 
   probe:
     desc: "Read the invariant and health endpoints, e.g. task verify:probe -- --context <ctx> --environment <env> (T056)"

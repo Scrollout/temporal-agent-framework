@@ -323,11 +323,16 @@ properties:
     mutants:
       - services/credential-broker/tests/integration/invariants.rs
     levels: [dev, test, prod]
-    status: conformance_checked
+    status: not_covered
     notes: >-
-      Runtime-only: the broker invariant probe (probe-credential-broker) checks the running code; no model
-      proof. Its seeded defect is a pending record older than the configured age in the probe test
-      old_pending_record_counts (tests/integration/invariants.rs, FR-015).
+      No formal check (deviation from Constitution VII, T074). The code does not ensure the property: a record
+      stays pending by design if the broker stops, or the completion fails, after the upstream call
+      (internal/proxy/mod.rs, "Error paths"). No step ends an old pending record. So a model with these
+      failure steps fails the property, and a model without them proves it only by assumption. The models
+      have no clock, so the configured age is not modelled. The broker invariant probe (probe-credential-broker)
+      detects a violation at runtime; it is no proof. Its seeded defect is a pending record older than the
+      configured age in the probe test old_pending_record_counts (tests/integration/invariants.rs, FR-015).
+      A formal check needs a code change first, e.g. a step that ends each pending record older than the age.
 
   - id: P-WF-01
     statement: >-
@@ -439,8 +444,8 @@ properties:
       Bounded, not proved: the test covers every input up to the bound over its alphabet only. Mutant
       redact-no-sk-ant killed (2026-12-11). Kani found that redact kept a key glued to a preceding word character
       (e.g. `xsk-ant-...`, `krtk_...`). Fixed 2026-12-11: a second pass hides each marker and the rest of its word
-      (test a_marker_glued_to_a_preceding_word_character_is_redacted). The services use telemetry by git tag
-      (telemetry-v0.2.2): they get the fix only with a new tag.
+      (test a_marker_glued_to_a_preceding_word_character_is_redacted). The services use telemetry by git tag:
+      control-api, agent-runtime, and credential-broker pin telemetry-v0.2.3, which has the fix (T073).
 
   - id: P-FN-02
     statement: sanitize_reason output contains no secret marker and is at most 500 characters.
@@ -526,6 +531,39 @@ properties:
     status: bounded
     notes: >-
       Kani checks panics, overflow, and out-of-bounds reads in is_sensitive_field, run_id_is_valid, header_token,
-      and token_text at the bounds (2026-12-11; mutant sensitive-field-case killed). redact, sanitize_reason, and
+      and token_text at the bounds (2026-12-11; mutant sensitive-field-case killed). Seeded panic defect
+      token-text-last-byte (T078): token_text reads the last byte before the empty check; killed by
+      kani-header-extraction with "attempt to subtract with overflow" (2026-12-12, 56 s). redact, sanitize_reason, and
       format_token: the bounded exhaustive tests run them in a debug build, so an overflow or an out-of-bounds
       index panics and fails the test. Bounded, not proved.
+
+  # User Story 4 (deferred, FR-008): the credential information-flow properties. No check until a later feature
+  # adds the information-flow model (edge case "Properties that are not in a model"). Until then, the
+  # constitution I tests are the evidence. coverage.py exempts a P-CRED property with status not_covered.
+  - id: P-CRED-01
+    statement: >-
+      The credential, or a value derived from it, reaches only the credential broker and the model provider:
+      never a sandbox, a prompt, a tool result, a log, a trace, or the workflow history.
+    kind: safety
+    source: specs/002-formal-verification/spec.md (User Story 4, FR-008); .specify/memory/constitution.md (Principle I)
+    checks: []
+    code: []
+    mutants: []
+    levels: []
+    status: not_covered
+    notes: >-
+      Deferred with User Story 4. Evidence until then: the constitution I tests of spec 001 (an agent cannot
+      read the credential). No formal check.
+
+  - id: P-CRED-02
+    statement: >-
+      Each flow of the network policies and the service configuration of the dev environment is a flow of
+      the information-flow model.
+    kind: safety
+    source: specs/002-formal-verification/spec.md (User Story 4, acceptance scenario 3; FR-008)
+    checks: []
+    code: []
+    mutants: []
+    levels: []
+    status: not_covered
+    notes: Deferred with User Story 4. No formal check.

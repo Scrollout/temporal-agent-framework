@@ -117,6 +117,10 @@ python3 run_check.py --id quint-safety-run-store --kind model_safety \
 - Budget: `--budget`, else `bounds.yaml` (`time_budget.<check-id>`, else `time_budget.default`). Profile `runtime` needs `--budget`.
 - Memory: `--memory`, else `bounds.yaml` (`memory_budget.<check-id>`, else `memory_budget.default`). See "Memory budget".
 - The check gets `VERIFY_PROFILE` and `VERIFY_BOUNDS` (JSON of the bound profile).
+- Applied bounds (FR-012a, T076): a check that applies other constants than the profile writes them to `$VERIFY_APPLIED`.
+  `model_check.py` does: one part per TLC proof, legacy variant, or random search.
+  The result records them in `applied_bounds`, and each proof bound below the profile in `below_profile`.
+  The `<bounds>` field of the line then shows each part, e.g. `pr:proof{runs=1,...}+simulation{runs=3,...}`.
 - The check gets `$VERIFY_BIN` (the cache `bin/` of setup) first on its `PATH`. Task ignores `PATH` in `env:`, so the Taskfile sets `VERIFY_BIN`.
 - If the check output has `rtk_` or `sk-ant-`: the result is `fail`, and the log is deleted.
 - If a check exits 3, or its command is missing: the result is `not_run` with a reason, exit 3.
@@ -162,6 +166,8 @@ Rules for the tools:
   - Tokens and audit are separate checks (`stepTokens`, `stepAudit`).
   - Protocol safety: a full search at 1 run, and a random search (`quint run`) at the profile runs.
     The random search is not a proof (2,000 traces of 60 steps at `pr`; 10,000 of 120 at `full`).
+    So the proof is below the FR-012a run bound (3 at `pr`, 6 at `full`). The result records it in `below_profile`.
+    Measured 2026-12-12 (T076): 1 run 485,395 states in 13 s; 2 runs over 6.8 million states, not ended in 240 s.
   - Liveness: 1 run, no output chunks. Weak fairness on the system steps; user stops and worker restarts are not forced.
 - Counterexample: on a violation, the check prints a table of steps (action, component, changed variables).
   It writes the trace as ITF to `results/<check-id>.itf.json`. Run `counterexample.py <file>` to print it again.
@@ -346,8 +352,11 @@ It counts if it reaches `main` or an environment (SC-007).
 
 ## Coverage: current state
 
-User Story 1 set 14 properties to `proved`. User Story 3 set P-FN-01 to P-FN-04 to `bounded`. User Story 2 set P-TOKEN-02 to `conformance_checked` (its rule is SQL). Now: 13 proved, 4 bounded, 2 conformance_checked (2026-12-11).
-P-AUDIT-03 is `conformance_checked`: the broker invariant probe checks it at runtime; no model proves it.
+User Story 1 set 14 properties to `proved`. User Story 3 set P-FN-01 to P-FN-04 to `bounded`. User Story 2 set P-TOKEN-02 to `conformance_checked` (its rule is SQL). Now: 13 proved, 4 bounded, 1 conformance_checked, 3 not_covered (2026-12-12).
+P-AUDIT-03 is `not_covered`: no formal check (T074, a deviation from Constitution VII).
+The code keeps a record `pending` by design if the broker stops after the upstream call; no step ends it.
+So no sound model check exists without a code change. The broker invariant probe detects a violation at runtime only.
+P-CRED-01 and P-CRED-02 are `not_covered`: User Story 4 (information flow) is deferred (FR-008).
 P-TOKEN-02 is `conformance_checked`: the rule is SQL; the conformance check `mbt-run-tokens` links the model to it.
 Each property with level dev, test, or prod has a runtime check (probe or history validation).
 `task verify:coverage` passes. `task verify:ci` (part `ci-tools`) fails on a coverage gap (FR-011).

@@ -157,6 +157,43 @@ class UsageError(Exception):
     pass
 
 
+def _count(value: str) -> int:
+    """The number of elements of a Quint set literal, e.g. Set("r1", "r2") -> 2."""
+    return len(re.findall(r'"[^"]*"', value))
+
+
+def profile_bounds(consts: dict) -> dict:
+    """The constants of a check in the keys of the bound profile (bounds.yaml): runs, run_limit,
+    worker_restarts, retries_per_step. Only the keys that the model has."""
+    out: dict = {}
+    if "RUNS" in consts:
+        out["runs"] = _count(consts["RUNS"])
+    if "RUN_LIMIT" in consts:
+        out["run_limit"] = int(consts["RUN_LIMIT"])
+    for name in ("MAX_RESTARTS", "MAX_WORKER_LOSSES"):
+        if name in consts:
+            out["worker_restarts"] = int(consts[name])
+    for name in ("MAX_ATTEMPTS", "MAX_ISSUES"):
+        if name in consts:
+            out["retries_per_step"] = int(consts[name]) - 1
+    return out
+
+
+def applied_part(part: str, engine: str, exhaustive: bool, consts: dict) -> dict:
+    """One entry of VERIFY_APPLIED (run_check.py): the constants that one part of the check applied."""
+    plain = {k: (_count(v) if v.startswith("Set(") else v) for k, v in consts.items()}
+    plain = {k: (int(v) if isinstance(v, str) and v.isdigit() else v) for k, v in plain.items()}
+    return {"part": part, "engine": engine, "exhaustive": exhaustive, "bounds": profile_bounds(consts),
+            "constants": plain}
+
+
+def write_applied(parts: list[dict]) -> None:
+    """Write the applied constants for run_check.py (FR-012a: the result states the bounds actually checked)."""
+    path = os.environ.get("VERIFY_APPLIED")
+    if path and parts:
+        Path(path).write_text(json.dumps(parts, indent=1), encoding="utf-8")
+
+
 def prop_val(prop: str) -> str:
     """P-RUN-01 -> P_RUN_01; the liveness form is P_RUN_01_LIVE."""
     return prop.replace("-", "_")
@@ -251,6 +288,7 @@ def run_check(check_id: str, mutant: Path | None, step: str | None, prop: str | 
     names = [prop_val(p) + ("_LIVE" if temporal else "") for p in props]
     variants = [variant] if variant else spec.get("variants", [None])
     worst = 0
+    applied: list[dict] = []
     for v in variants:
         consts = spec["consts"](bounds, profile) if v is None else spec["consts"](bounds, profile, v)
         if mutant is not None:
@@ -263,6 +301,7 @@ def run_check(check_id: str, mutant: Path | None, step: str | None, prop: str | 
         target_itf = itf or (RESULTS / f"{name}.itf.json")
         code, out = quint_verify(quint, main, step or spec["step"], names, temporal, target_itf,
                                  spec["module"])
+        applied.append(applied_part(v or ("proof" if spec.get("simulate") else "check"), "tlc", True, consts))
         label = f"{check_id}{' [' + v + ']' if v else ''}"
         consts_text = " ".join(f"{k}={val}" for k, val in consts.items())
         print(f"{label}: {', '.join(props)} at {profile} ({consts_text})")
@@ -287,7 +326,11 @@ def run_check(check_id: str, mutant: Path | None, step: str | None, prop: str | 
         worst = code if worst == 0 or code in (1, 4) and worst == 3 else worst
     sim = spec.get("simulate")
     if sim and mutant is None and prop is None and worst == 0:
+        applied.append(applied_part("simulation", "quint run", False, sim["consts"](bounds, profile)))
         worst = run_simulation(check_id, spec, sim, profile, bounds, quint)
+    if mutant is None and prop is None:
+        # A mutant run (mutants.py) is no check of its own: its result is quint-mutants.
+        write_applied(applied)
     return worst
 
 

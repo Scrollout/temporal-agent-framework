@@ -42,6 +42,7 @@ Each slice also has `task <slice>:conformance` and `task <slice>:kani` in its ow
 ## Output
 
 - One line per check on stdout: `<check-id> <pass|fail|timeout> <duration> <bounds> seed=<seed>`.
+- `<bounds>` states the bounds actually checked (FR-012a). If a check applies other constants than the profile, it shows each part, e.g. `pr:proof{runs=1,...}+simulation{runs=3,...}`. The JSON result records them in `applied_bounds`, and each proof bound below the profile in `below_profile`.
 - On a failure, the readable counterexample follows (FR-004). Format: [../data-model.md](../data-model.md), "Counterexample".
 - One JSON file per check in `tools/verification/results/` (git-ignored). CI uploads the directory as an artifact (30 days).
 - No output contains a credential or a token (FR-016a). Kani failing inputs are printed as escaped hex bytes. The history checker fails on `rtk_` or `sk-ant-` in an input file, as the replay harness does.

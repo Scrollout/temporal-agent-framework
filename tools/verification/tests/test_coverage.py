@@ -241,15 +241,76 @@ def test_cli_explains_not_covered_state(repo):
     assert "not_covered" in out.stdout
 
 
-def test_committed_files_parse():
-    """The committed properties.yaml and README table load; errors are allowed (test-first)."""
+def test_committed_files_pass():
+    """The committed properties.yaml and README table load and pass (User Stories 1 to 3 are done)."""
     table = coverage.load_levels_table(TOOL_DIR / "README.md")
     assert set(table) == set(coverage.LEVELS)
     data = yaml.safe_load((TOOL_DIR / "properties.yaml").read_text(encoding="utf-8"))
     ids = [p["id"] for p in data["properties"]]
-    assert len(ids) == 19 and len(set(ids)) == 19
-    errs = coverage.validate(data, table, TOOL_DIR.parent.parent)
-    # Only the gaps that the stories close may remain: no check, no mutant, and a level without a check of
-    # its kind (the runtime checks of dev, test, and prod: invariant probes and history validation).
-    gaps = ("no check", "no mutant", "but the levels table gives none of its check kinds")
-    assert all(any(g in e for g in gaps) for e in errs), errs
+    assert len(ids) == len(set(ids))
+    assert coverage.validate(data, table, TOOL_DIR.parent.parent) == []
+
+
+def test_committed_cred_properties_are_not_covered():
+    """T087: the deferred User Story 4 properties are listed as not_covered (edge case, FR-010)."""
+    data = yaml.safe_load((TOOL_DIR / "properties.yaml").read_text(encoding="utf-8"))
+    cred = [p for p in data["properties"] if p["id"].startswith("P-CRED-")]
+    assert cred, "no P-CRED property in properties.yaml"
+    for p in cred:
+        assert p["status"] == "not_covered", p["id"]
+        assert p["checks"] == [] and p["mutants"] == [], p["id"]
+
+
+def test_committed_audit_03_status_is_not_a_check_claim():
+    """T074: P-AUDIT-03 has no formal check (the code keeps a record pending by design), so it is not_covered."""
+    data = yaml.safe_load((TOOL_DIR / "properties.yaml").read_text(encoding="utf-8"))
+    prop = next(p for p in data["properties"] if p["id"] == "P-AUDIT-03")
+    formal = {"model_safety", "model_liveness", "function_proof", "bounded_test", "conformance"}
+    kinds = {c["kind"] for c in data["checks"] if c["id"] in prop["checks"]}
+    if not kinds & formal:
+        assert prop["status"] == "not_covered"
+
+
+def test_readme_coverage_state_matches_properties():
+    """The README line "Now: ..." gives the status counts of properties.yaml (Constitution VII)."""
+    import re
+    data = yaml.safe_load((TOOL_DIR / "properties.yaml").read_text(encoding="utf-8"))
+    text = (TOOL_DIR / "README.md").read_text(encoding="utf-8")
+    m = re.search(r"Now: (\d+) proved, (\d+) bounded, (\d+) conformance_checked, (\d+) not_covered", text)
+    assert m, "README.md: no line `Now: <n> proved, <n> bounded, <n> conformance_checked, <n> not_covered`"
+    counts = [sum(1 for p in data["properties"] if p["status"] == s) for s in coverage.STATUSES]
+    assert [int(g) for g in m.groups()] == counts
+
+
+# T078, FR-015: a mutant registry (mutants/kani.yaml, mutants/exhaustive.yaml) counts for a property only if one of
+# its entries names the property and a check of the property.
+def registry_property(repo, entries):
+    reg = repo / "tools/verification/mutants/kani.yaml"
+    reg.parent.mkdir(parents=True, exist_ok=True)
+    reg.write_text(yaml.safe_dump({"mutants": entries}), encoding="utf-8")
+    data = with_property(mutants=["tools/verification/mutants/kani.yaml"])
+    return data
+
+
+def test_registry_with_a_mutant_of_the_property_passes(repo):
+    data = registry_property(repo, [{"id": "m1", "property": "P-RUN-01", "check": "quint-safety-run-store"}])
+    assert errors_of(data, repo) == []
+
+
+def test_registry_without_a_mutant_of_the_property_fails(repo):
+    data = registry_property(repo, [{"id": "m1", "property": "P-RUN-02", "check": "quint-safety-run-store"}])
+    errs = errors_of(data, repo)
+    assert any("P-RUN-01" in e and "registers no mutant" in e for e in errs), errs
+
+
+def test_registry_mutant_of_another_check_fails(repo):
+    data = registry_property(repo, [{"id": "m1", "property": "P-RUN-01", "check": "kani-other"}])
+    errs = errors_of(data, repo)
+    assert any("P-RUN-01" in e and "kani-other" in e for e in errs), errs
+
+
+def test_registry_that_does_not_parse_fails(repo):
+    data = registry_property(repo, [])
+    (repo / "tools/verification/mutants/kani.yaml").write_text("mutants: [", encoding="utf-8")
+    errs = errors_of(data, repo)
+    assert any("P-RUN-01" in e and "kani.yaml" in e for e in errs), errs

@@ -79,6 +79,8 @@ profiles:
       mbt-run-tokens: 8m
       mbt-run-workflow: 8m
       code-defects: 15m
+      # T077 (FR-015a): four release builds (control-api, worker, credential-broker, cli), then a byte search.
+      release-clean: 15m
     memory_budget:
       default: 4GiB
       # cargo builds with CARGO_BUILD_JOBS=4 plus the Temporal dev server.

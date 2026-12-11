@@ -15,6 +15,8 @@ The check fails (exit 1) if:
   - a check names an unknown property, or a property names an unknown check;
   - a check and a property do not name each other;
   - a property names a level that the levels table does not give to one of its checks;
+  - a mutant registry of a property (a .yaml file in `mutants`, e.g. mutants/kani.yaml) registers no
+    mutant of the property, or a mutant of it names a check that the property does not name (FR-015);
   - a field breaks its rule (id format, enum value, missing file).
 
 Exit codes: 0 pass, 1 coverage gaps, 3 usage error (missing file, no levels table, bad YAML).
@@ -126,6 +128,23 @@ def _validate_checks(checks, property_ids: set[str]) -> tuple[list[str], dict[st
     return errors, by_id
 
 
+def _registry_errors(pid: str, path: str, checks: list, root: Path) -> list[str]:
+    """A mutant registry (e.g. mutants/kani.yaml) counts for a property only if one of its entries names the
+    property, and each such entry names a check of the property (T078, FR-015)."""
+    try:
+        data = yaml.safe_load((root / path).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as e:
+        return [f"{pid}: mutant registry {path} does not parse: {e}"]
+    entries = [m for m in _list(data.get("mutants") if isinstance(data, dict) else None) if isinstance(m, dict)]
+    mine = [m for m in entries if m.get("property") == pid]
+    if not mine:
+        return [f"{pid}: mutant registry {path} registers no mutant of {pid} (FR-015)"]
+    return [
+        f"{pid}: mutant {m.get('id')} of {path} names check {m.get('check')!r}, not a check of {pid}"
+        for m in mine if m.get("check") not in checks
+    ]
+
+
 def _validate_property(prop: dict, checks: dict[str, dict], table, root: Path) -> list[str]:
     pid = prop["id"]
     errors = [f"{pid}: unknown field {f!r}" for f in sorted(set(prop) - PROPERTY_FIELDS)]
@@ -159,6 +178,8 @@ def _validate_property(prop: dict, checks: dict[str, dict], table, root: Path) -
     for path in _list(prop.get("code")) + _list(prop.get("mutants")):
         if not (root / path).exists():
             errors.append(f"{pid}: path {path} not found")
+        elif path in _list(prop.get("mutants")) and str(path).endswith((".yaml", ".yml")):
+            errors += _registry_errors(pid, path, names, root)
 
     known = [checks[c] for c in names if c in checks]
     for c in names:
