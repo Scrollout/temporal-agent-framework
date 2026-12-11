@@ -1,0 +1,112 @@
+# Weekly formal verification (spec 002, T063; FR-012, SC-003, SC-004): each part of `task verify:full` on main,
+# each Monday and on demand. All checks at the full bounds, plus the code mutants (cargo-mutants).
+# All parts in sequence take an estimated 150 to 170 min, above the 2 h limit of SC-004. So each part
+# (task verify:full-<part>) runs as its own parallel job, at most 2 h each (bounds.yaml full.part_budget).
+# Commands: tools/verification/Taskfile.yml. Pins: the env block of ci.yml (tools/verification/setup.sh reads it).
+# tools/promote.sh prod needs a passed job `verify-weekly` on main, on the gate commit or an ancestor, at most
+# 7 days old (FR-023). That final job passes only if each part passed. Keep its name.
+# If it failed or is too old: `gh workflow run verify-weekly.yml --ref main`.
+# The workflow token (read-only) fetches the private telemetry git dependency. Only the result files (*.json)
+# leave the runner, after the secret guard (FR-016a).
+name: verify-weekly
+
+on:
+  schedule:
+    - cron: "41 1 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A second start waits for the running one: a cancelled run gives no weekly result.
+concurrency:
+  group: verify-weekly
+  cancel-in-progress: false
+
+env:
+  # Task pin: the same as ci.yml (TASK_VERSION, TASK_SHA256).
+  TASK_VERSION: 3.55.0
+  TASK_SHA256: 82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03
+
+jobs:
+  part:
+    # One job per weekly part (Taskfile.yml FULL_PARTS; tools/verification/tests/test_weekly_parts.py checks the
+    # list). timeout: the part budget (bounds.yaml full.part_budget) plus about 15 min for the setup and the cold
+    # build; at most 120 (SC-004: each weekly job 2 h or less). A part exits 2 above its part budget.
+    name: verify-weekly-${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: models, tools: python jdk quint apalache, rust: false, timeout: 75 }
+          - { part: kani, tools: python kani, rust: true, timeout: 105 }
+          - { part: exhaustive, tools: python, rust: true, timeout: 75 }
+          - { part: conformance-control-api, tools: python quint, rust: true, timeout: 65 }
+          - { part: conformance-credential-broker, tools: python quint, rust: true, timeout: 55 }
+          - { part: conformance-agent-runtime, tools: python quint, rust: true, timeout: 55 }
+          - { part: code-defects, tools: python quint, rust: true, timeout: 60 }
+          - { part: code-mutants-control-api, tools: python quint cargo-mutants, rust: true, timeout: 120 }
+          - { part: code-mutants-agent-runtime, tools: python quint cargo-mutants, rust: true, timeout: 60 }
+    env:
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The Rust parts build credential-broker and agent-runtime, which use the private telemetry git tag.
+      - name: Allow cargo to fetch the private telemetry tag
+        if: matrix.rust
+        run: |
+          git config --global url."https://x-access-token:${{ github.token }}@github.com/".insteadOf "https://github.com/"
+          echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
+      - name: Install protoc (the Temporal SDK build needs it)
+        if: matrix.rust
+        run: for _ in 1 2 3; do sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev && break; sleep 10; done; command -v protoc
+      # A Rust part builds a slice, the Kani targets, the seeded defects, or the cargo-mutants copies.
+      - name: Free disk space (preinstalled SDKs the checks do not use)
+        if: matrix.rust
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h /
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: ${{ env.TASK_VERSION }}
+          checksum: ${{ env.TASK_SHA256 }}
+      # Fetches the pinned tools of this part (ci.yml env block) and checks each SHA-256 (exit 3 on a mismatch).
+      - env:
+          VERIFY_TOOLS: ${{ matrix.tools }}
+        run: task verify:setup
+      - run: task -x "verify:full-$PART"
+      # FR-016a: no result leaves the runner with a secret marker. Runs also if a check failed.
+      - name: Secret guard on the results
+        id: guard
+        if: ${{ !cancelled() }}
+        run: task verify:secret-guard
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.guard.outcome == 'success' }}
+        with:
+          name: verification-weekly-${{ matrix.part }}
+          path: tools/verification/results/*.json
+          retention-days: 30
+
+  verify-weekly:
+    # tools/promote.sh looks for this job name (WEEKLY_JOB). It runs after all parts, also if one failed, and
+    # passes only if each part passed (a failed, cancelled, or skipped part fails it).
+    name: verify-weekly
+    needs: [part]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Each weekly part passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "verify-weekly: part results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != success ]; then echo "verify-weekly: a part did not pass ($r)" >&2; exit 1; fi
+          done
+          [ -n "$RESULTS" ] || { echo "verify-weekly: no part result" >&2; exit 1; }

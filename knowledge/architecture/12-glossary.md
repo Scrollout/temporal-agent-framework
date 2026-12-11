@@ -4,7 +4,7 @@ title: "12. Glossary"
 description: "arc42 section 12: the most important domain and technical terms that stakeholders use when discussing the system."
 tags: [arc42, architecture, arc42-section-12]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T08:45:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T19:25:43Z" }
 sources:
   - id: constitution-v3-0-1
     resource: "https://github.com/Scrollout/temporal-agent-framework/blob/1efef05c48e0b73284ecb5a3b0fb65e0b790ddf5/.specify/memory/constitution.md"
@@ -56,20 +56,24 @@ Use these terms, not synonyms.
 | Final state | `completed`, `stopped`, or `failed`. A final state never changes.[^data-model] |
 | Handoff | Control of a conversation moves from one agent to a different agent.[^constitution-extract] |
 | Ingest API | The internal API of control-api that receives output chunks and the final state from agent-runtime.[^internal-contracts] |
+| Invariant probe | A read-only SQL function of a service that counts the violations of each formal property in its database; it returns counts only ([ADR-0021](decisions/adr-0021-formal-verification.md)). |
 | Isolation boundary | A container or a microVM in which agent actions run.[^constitution-v3-0-1] |
+| Kani | A bounded model checker for Rust; it proves a property of a function for all inputs up to a stated size ([ADR-0021](decisions/adr-0021-formal-verification.md)). |
 | Mock model | A test-only mock of the Anthropic Messages API behind credential-broker. It records request headers, so it never runs in prod.[^e2e] |
 | Output chunk | One part of the answer of a run, with a sequence number `seq` that starts at 1 and increases per run.[^data-model] |
+| Quint | A typed specification language with TLA semantics; the project writes its protocol models in it and checks them with TLC ([ADR-0021](decisions/adr-0021-formal-verification.md)). |
 | Row-level security (RLS) | A PostgreSQL policy that limits the rows a role can read or write; here by `owner_id`.[^adr-0017] |
 | Run | One request from a user to the model, executed by the framework. In the tracer bullet: one prompt and one streamed answer.[^spec] |
 | Run token | A short-lived token (`rtk_…`) that a sandbox sends to credential-broker instead of the credential. The broker stores only its hash.[^internal-contracts] |
 | `RunWorkflow` | The Temporal workflow `agent-runtime.RunWorkflow` that executes one run, with workflow ID `run-<runId>`.[^internal-contracts] |
 | Sandbox pod | The Kata pod `run-<runId>` in which the sandbox runner executes one run.[^internal-contracts] |
 | Sandbox runner | The TypeScript process in the sandbox pod that calls the model through credential-broker and writes JSON lines to stdout.[^internal-contracts] |
+| Seeded defect | A deliberate bug in a model, a harness, or a test variant that the check of its property must find; also called a mutant ([ADR-0021](decisions/adr-0021-formal-verification.md)). |
 | Subagent | A child agent that a parent agent starts, with a narrower tool set, budget, and context.[^constitution-extract] |
 | Temporal | The durable-execution platform of the project ([ADR-0001](decisions/adr-0001-temporal-durable-execution.md)). |
 | Tracer bullet | The first feature: the thinnest path through every layer of the framework, kept as the skeleton of the product.[^spec] |
 | Transfer | One or more agents receive a task and report their results back.[^constitution-extract] |
-| Verus | A static verifier for Rust that proves code meets its specification, with no run-time checks ([ADR-0016](decisions/adr-0016-verus-formal-verification.md)). |
+| Verus | A static verifier for Rust that proves code meets its specification, with no run-time checks. Proposed in [ADR-0016](decisions/adr-0016-verus-formal-verification.md), superseded by Kani in [ADR-0021](decisions/adr-0021-formal-verification.md). |
 | Vertical slice | One bounded context that is buildable, testable, and deployable on its own.[^constitution-v3-0-1] |
 
 [^constitution-v3-0-1]: constitution v3.0.1: principles I, II, IV, IX; three environments; Constitution Check; component

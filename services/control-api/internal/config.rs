@@ -8,6 +8,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use crate::ControlApiConfig;
+use crate::invariants::InvariantConfig;
 use crate::reconcile::ReconcileConfig;
 use crate::temporal::TemporalTimeouts;
 
@@ -44,6 +45,21 @@ pub const ENV_CONNECT_DELAY_SECS: &str = "CONTROL_API_CONNECT_DELAY_SECS";
 pub const ENV_DB_ACQUIRE_TIMEOUT_SECS: &str = "CONTROL_API_DB_ACQUIRE_TIMEOUT_SECS";
 /// Longest wait for one Temporal connection attempt, whole seconds.
 pub const ENV_TEMPORAL_CONNECT_TIMEOUT_SECS: &str = "CONTROL_API_TEMPORAL_CONNECT_TIMEOUT_SECS";
+
+/// Time between two invariant probes (spec 002, data-model.md `InvariantProbe.interval_seconds`).
+/// Optional: default [`DEFAULT_PROBE_INTERVAL_SECS`]. The same default in each environment.
+pub const ENV_PROBE_INTERVAL_SECONDS: &str = "INVARIANT_PROBE_INTERVAL_SECONDS";
+/// A `running` run older than this is a `P-REC-01` violation (data-model.md
+/// `InvariantProbe.max_run_age_seconds`). Optional: default [`DEFAULT_MAX_RUN_AGE_SECS`].
+pub const ENV_MAX_RUN_AGE_SECONDS: &str = "INVARIANT_MAX_RUN_AGE_SECONDS";
+/// Default probe interval: 5 min.
+pub const DEFAULT_PROBE_INTERVAL_SECS: u64 = 300;
+/// Default maximum run age: the 60 min bound of `executeInSandbox` plus 30 min margin.
+pub const DEFAULT_MAX_RUN_AGE_SECS: u64 = 5400;
+/// Bounds of the probe interval: at least 60 s (contracts/invariant-probe.md), at most 1 day.
+const PROBE_INTERVAL_SECS: (u64, u64) = (60, 86_400);
+/// Bounds of the maximum run age: 1 min to 7 days (the SQL argument is an `integer`).
+const MAX_RUN_AGE_SECS: (u64, u64) = (60, 604_800);
 
 /// Bounds of the Temporal call timeouts (start, stop, describe), in seconds.
 const TEMPORAL_CALL_SECS: (u64, u64) = (1, 60);
@@ -148,6 +164,8 @@ pub struct ServeConfig {
     pub startup: StartupConfig,
     /// Time open requests get after a stop signal (at most [`MAX_DRAIN_TIMEOUT_SECS`]).
     pub drain_timeout: Duration,
+    /// Invariant probe and dependency health checks (spec 002, FR-022).
+    pub invariants: InvariantConfig,
 }
 
 impl MigrateConfig {
@@ -242,6 +260,29 @@ fn count_in(
 ) -> Option<u32> {
     // The bounds fit u32.
     bounded(value, name, bounds, "", invalid).map(|n| n as u32)
+}
+
+/// Reads the optional probe settings. Unset or blank gives the default.
+fn invariant_config(
+    lookup: &impl Fn(&str) -> Option<String>,
+    invalid: &mut Vec<String>,
+) -> InvariantConfig {
+    let mut optional = |name: &str, default: u64, bounds: (u64, u64)| {
+        let value = non_blank(lookup, name).or_else(|| Some(default.to_string()));
+        secs_in(value, name, bounds, invalid).unwrap_or(Duration::from_secs(default))
+    };
+    InvariantConfig {
+        interval: optional(
+            ENV_PROBE_INTERVAL_SECONDS,
+            DEFAULT_PROBE_INTERVAL_SECS,
+            PROBE_INTERVAL_SECS,
+        ),
+        max_run_age: optional(
+            ENV_MAX_RUN_AGE_SECONDS,
+            DEFAULT_MAX_RUN_AGE_SECS,
+            MAX_RUN_AGE_SECS,
+        ),
+    }
 }
 
 fn non_blank(lookup: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
@@ -506,6 +547,7 @@ impl ServeConfig {
         });
         let cors_allowed_origins =
             parse_origins(non_blank(&lookup, ENV_CORS_ALLOWED_ORIGINS), &mut invalid);
+        let invariants = invariant_config(&lookup, &mut invalid);
         err.invalid = invalid;
 
         match (
@@ -585,6 +627,7 @@ impl ServeConfig {
                     temporal_connect_timeout,
                 },
                 drain_timeout,
+                invariants,
             }),
             _ => Err(err),
         }
@@ -684,6 +727,46 @@ mod tests {
                 temporal_connect_timeout: secs(6),
             }
         );
+    }
+
+    /// Spec 002 (data-model.md "InvariantProbe"): optional probe settings with defaults and
+    /// checked bounds. Errors name the variable, never the value.
+    #[test]
+    fn invariant_probe_settings_default_and_have_checked_bounds() {
+        let c = load(&env(&[]), TOKEN).expect("valid");
+        let secs = std::time::Duration::from_secs;
+        assert_eq!(
+            c.invariants,
+            InvariantConfig {
+                interval: secs(DEFAULT_PROBE_INTERVAL_SECS),
+                max_run_age: secs(DEFAULT_MAX_RUN_AGE_SECS),
+            }
+        );
+        assert_eq!(c.invariants.interval, secs(300));
+        assert_eq!(c.invariants.max_run_age, secs(5400));
+        let c = load(
+            &env(&[
+                (ENV_PROBE_INTERVAL_SECONDS, "60"),
+                (ENV_MAX_RUN_AGE_SECONDS, " "),
+            ]),
+            TOKEN,
+        )
+        .expect("valid");
+        assert_eq!(c.invariants.interval, secs(60));
+        assert_eq!(c.invariants.max_run_age, secs(5400));
+        for (name, bad) in [
+            (ENV_PROBE_INTERVAL_SECONDS, "59"),
+            (ENV_PROBE_INTERVAL_SECONDS, "86401"),
+            (ENV_PROBE_INTERVAL_SECONDS, "5m"),
+            (ENV_MAX_RUN_AGE_SECONDS, "59"),
+            (ENV_MAX_RUN_AGE_SECONDS, "604801"),
+        ] {
+            let e = failed(load(&env(&[(name, bad)]), TOKEN));
+            assert_eq!(e.invalid.len(), 1, "{name}={bad}: {e}");
+            let text = e.to_string();
+            assert!(text.contains(name), "{text}");
+            assert!(!text.contains(&format!("={bad}")), "{text}");
+        }
     }
 
     #[test]

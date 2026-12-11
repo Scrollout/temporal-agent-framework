@@ -10,6 +10,8 @@
 //! `DATABASE_URL`, and run `cargo sqlx prepare` in this directory; commit `.sqlx/`.
 
 pub mod config;
+pub mod health;
+pub mod invariants;
 mod proxy;
 mod tokens;
 
@@ -49,6 +51,18 @@ pub struct BrokerApps {
     pub token_api: Router,
     /// Model proxy: every method and path. It never serves the token API.
     pub proxy: Router,
+}
+
+impl BrokerApps {
+    /// Adds `GET /internal/v1/invariants` and `GET /internal/v1/health` (spec 002, FR-022) to the
+    /// token API router only. The model proxy router, the one port sandboxes reach, never serves
+    /// them.
+    pub fn with_probes(self, probes: std::sync::Arc<invariants::Probes>) -> Self {
+        Self {
+            token_api: self.token_api.merge(invariants::router(probes)),
+            proxy: self.proxy,
+        }
+    }
 }
 
 /// Builds the broker routers. `pool` connects as `credential_broker_runtime`.

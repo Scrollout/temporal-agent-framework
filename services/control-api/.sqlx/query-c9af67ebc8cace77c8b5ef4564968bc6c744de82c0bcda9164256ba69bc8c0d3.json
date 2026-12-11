@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Dependency health check of the database (spec 002, data-model.md DependencyHealth): SELECT 1.\nSELECT 1 AS \"ok!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ok!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c9af67ebc8cace77c8b5ef4564968bc6c744de82c0bcda9164256ba69bc8c0d3"
+}

@@ -1,14 +1,18 @@
 //! credential-broker entry point.
 //!
 //! Modes (first argument): `serve` (default) and `migrate` (admin process, factor XII).
+//! `serve` also runs the invariant probe timer (spec 002, FR-022): it fills
+//! `GET /internal/v1/invariants` and `GET /internal/v1/health` on the token API port.
 //! Exit codes: 0 ok, 1 runtime or configuration failure, 2 usage error.
 //! Messages never hold secret values.
 
 use std::future::IntoFuture;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
 use credential_broker::config::{self, ConfigError, ServeConfig};
+use credential_broker::invariants::{Prober, Probes};
 use credential_broker::{CredentialKind, app};
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::watch;
@@ -122,7 +126,20 @@ async fn serve() -> Result<(), String> {
         token_api_addr = %cfg.token_api_listen_addr,
         "credential-broker listening"
     );
-    let apps = app(cfg.broker, pool);
+    // Invariant probe and database health (spec 002, FR-022): at startup, then at an interval.
+    // Readiness and liveness stay on the TCP port: the result is a signal, not an outage.
+    let probes = Arc::new(Probes::new(cfg.invariants.interval));
+    let (probe_stop, probe_rx) = watch::channel(false);
+    let prober = tokio::spawn(
+        Prober::new(
+            pool.clone(),
+            probes.clone(),
+            cfg.invariants,
+            &telemetry::meter("credential-broker"),
+        )
+        .run(probe_rx),
+    );
+    let apps = app(cfg.broker, pool).with_probes(probes);
     let (stop_tx, stop_rx) = watch::channel(());
     tokio::spawn(async move {
         shutdown_signal().await;
@@ -137,7 +154,10 @@ async fn serve() -> Result<(), String> {
     let tokens = axum::serve(token_listener, apps.token_api)
         .with_graceful_shutdown(stopped(stop_rx))
         .into_future();
-    tokio::try_join!(proxy, tokens).map_err(|e| format!("server error: {e}"))?;
+    let served = tokio::try_join!(proxy, tokens).map_err(|e| format!("server error: {e}"));
+    let _ = probe_stop.send(true);
+    prober.abort();
+    served?;
     tracing::info!("credential-broker stopped");
     Ok(())
 }

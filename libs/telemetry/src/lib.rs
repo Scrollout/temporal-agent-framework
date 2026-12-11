@@ -7,6 +7,8 @@
 //! - [`meter`] returns a [`RedactingMeter`] that keeps secrets out of metric attributes.
 //! - [`run_span`] correlates every log line and span with a run ID.
 //! - [`init`] installs traces, logs and metrics export and returns a [`Guard`].
+// The Kani proofs (src/kani.rs) compare a stub with `core::slice::memchr`. Kani builds with nightly.
+#![cfg_attr(kani, feature(slice_internals))]
 
 use std::borrow::Cow;
 use std::time::Duration;
@@ -132,12 +134,31 @@ pub fn is_sensitive_field(name: &str) -> bool {
     })
 }
 
+#[cfg(not(kani_mutant = "sensitive-field-case"))]
 fn norm(b: u8) -> u8 {
     if b == b'-' {
         b'_'
     } else {
         b.to_ascii_lowercase()
     }
+}
+
+/// Kani mutant (spec 002, T035): the name match is case-sensitive.
+#[cfg(kani_mutant = "sensitive-field-case")]
+fn norm(b: u8) -> u8 {
+    if b == b'-' { b'_' } else { b }
+}
+
+/// True if `w` starts with the API key prefix `sk-ant-`.
+#[cfg(not(kani_mutant = "redact-no-sk-ant"))]
+fn is_api_key(w: &str) -> bool {
+    w.starts_with("sk-ant-")
+}
+
+/// Kani mutant (spec 002, T035): the `sk-ant-` rule is dropped.
+#[cfg(kani_mutant = "redact-no-sk-ant")]
+fn is_api_key(_: &str) -> bool {
+    false
 }
 
 /// Characters that can occur inside a credential-shaped word.
@@ -273,9 +294,7 @@ impl<'a> Scanner<'a> {
     /// Scan one word (`start..end`). Return the index to continue from.
     fn word(&mut self, start: usize, end: usize) -> usize {
         let w = &self.src[start..end];
-        if w.starts_with("sk-ant-")
-            || (w.starts_with(RUN_TOKEN_PREFIX) && w.len() > RUN_TOKEN_PREFIX.len())
-        {
+        if is_api_key(w) || (w.starts_with(RUN_TOKEN_PREFIX) && w.len() > RUN_TOKEN_PREFIX.len()) {
             self.replace(start, end);
             return end;
         }
@@ -312,7 +331,7 @@ impl<'a> Scanner<'a> {
             let mut v = s;
             loop {
                 let seg = &self.src[v..e];
-                if seg.starts_with("sk-ant-")
+                if is_api_key(seg)
                     || (seg.starts_with(RUN_TOKEN_PREFIX) && seg.len() > RUN_TOKEN_PREFIX.len())
                     || is_generic_secret(seg)
                 {
@@ -334,7 +353,8 @@ impl<'a> Scanner<'a> {
 /// Return the input unchanged (borrowed) when nothing matches.
 ///
 /// Matches:
-/// - `sk-ant-…` API keys and run tokens `rtk_<base64url>`
+/// - `sk-ant-…` API keys and run tokens `rtk_<base64url>`, also glued to a word character before
+///   them (e.g. `xsk-ant-…`): the marker and the rest of its word
 /// - values of `Authorization:` / `x-api-key:` headers (any casing) and `Bearer <value>`
 /// - `name=value`, `name: value`, and JSON `"name":"value"` where the name is sensitive
 /// - generic tokens: 32+ characters of `[A-Za-z0-9_\-+/=]` with a digit and a letter
@@ -361,13 +381,62 @@ pub fn redact(input: &str) -> Cow<'_, str> {
             i += 1;
         }
     }
-    match sc.out {
+    let out = match sc.out {
         None => Cow::Borrowed(input),
         Some(mut out) => {
             out.push_str(&input[sc.copied..]);
             Cow::Owned(out)
         }
+    };
+    match hide_glued_markers(&out) {
+        Some(hidden) => Cow::Owned(hidden),
+        None => out,
     }
+}
+
+/// True if a key or a run token starts at byte `i` of the word `w`: `sk-ant-`, or `rtk_` and
+/// one more word byte. A bare `rtk_` at the end of a word is no token. A word is ASCII, so each
+/// byte index is a `char` boundary.
+fn marker_at(w: &str, i: usize) -> bool {
+    let rest = &w[i..];
+    is_api_key(rest)
+        || (rest.starts_with(RUN_TOKEN_PREFIX)
+            && rest
+                .as_bytes()
+                .get(RUN_TOKEN_PREFIX.len())
+                .is_some_and(|b| is_word(*b)))
+}
+
+/// Second pass of [`redact`]: hide each key or run token that is still in `text`, also one
+/// glued to a word character before it (e.g. `xsk-ant-…`, `krtk_…`; found by Kani, spec 002,
+/// P-FN-01). The marker and the rest of its word become [`REDACTED`]. Return `None` if
+/// nothing matches.
+fn hide_glued_markers(text: &str) -> Option<String> {
+    let b = text.as_bytes();
+    let mut out: Option<String> = None;
+    let mut copied = 0;
+    let mut i = 0;
+    while i < b.len() {
+        if !is_word(b[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < b.len() && is_word(b[i]) {
+            i += 1;
+        }
+        let word = &text[start..i];
+        if let Some(m) = (0..word.len()).find(|&k| marker_at(word, k)) {
+            let o = out.get_or_insert_with(|| String::with_capacity(text.len()));
+            o.push_str(&text[copied..start + m]);
+            o.push_str(REDACTED);
+            copied = i;
+        }
+    }
+    out.map(|mut o| {
+        o.push_str(&text[copied..]);
+        o
+    })
 }
 
 // --------------------------------------------------------------- logging
@@ -832,6 +901,16 @@ pub fn init(config: &Config) -> Result<Guard, InitError> {
         meter: meter_provider,
     })
 }
+
+// Kani proofs of `redact` and `is_sensitive_field` (spec 002, P-FN-01, P-FN-04). Only `cargo kani` builds them.
+#[cfg(kani)]
+#[path = "kani.rs"]
+mod proofs;
+
+// Bounded exhaustive test of `redact` (spec 002, P-FN-01, P-FN-04): Kani does not fit its budget.
+#[cfg(test)]
+#[path = "exhaustive.rs"]
+mod exhaustive;
 
 #[cfg(test)]
 mod tests {

@@ -1,0 +1,32 @@
+# Mutants of the bounded exhaustive tests (spec 002, FR-015, research.md R5): seeded defects of the functions
+# that Kani cannot check (kani.yaml `blocked`). Each mutant is code behind `#[cfg(kani_mutant = "<id>")]` in
+# `file`; the cfg name is shared with mutants/kani.yaml. Only `exhaustive_check.py mutant` builds it
+# (`cargo rustc --lib --profile test -- --cfg kani_mutant="<id>"`); normal and release builds never do
+# (FR-015a, `task verify:release-clean`). `task verify:mutants` runs the test of `check` (exhaustive.yaml)
+# with each mutant: the test must fail (mutant killed). A surviving mutant fails the task (exit 1).
+#
+# Fields: id, property, check, file, defect.
+mutants:
+  - id: redact-no-sk-ant
+    property: P-FN-01
+    check: exhaustive-redact
+    file: libs/telemetry/src/lib.rs
+    defect: redact drops the `sk-ant-` rule (quickstart.md Scenario 4).
+
+  - id: sanitize-reason-no-sk-ant
+    property: P-FN-02
+    check: exhaustive-sanitize-reason
+    file: services/agent-runtime/internal/workflows/run.rs
+    defect: sanitize_reason drops the `sk-ant-` marker.
+
+  - id: sanitize-reason-no-truncate
+    property: P-FN-02
+    check: exhaustive-sanitize-reason
+    file: services/agent-runtime/internal/workflows/run.rs
+    defect: sanitize_reason cuts the reason 10 characters over the limit.
+
+  - id: token-standard-alphabet
+    property: P-FN-03
+    check: exhaustive-token-format
+    file: services/credential-broker/internal/tokens/validate.rs
+    defect: the token uses the standard base64 alphabet (`+`, `/`), not base64url.

@@ -1,0 +1,38 @@
+# Kani mutants: seeded defects of the function proofs (spec 002, FR-015, research.md R5; T035, T036).
+# Each mutant is code behind `#[cfg(kani_mutant = "<id>")]` in `file`. Only `kani_check.py mutant`
+# builds it (`--cfg kani_mutant="<id>"`); normal and release builds never do (FR-015a,
+# `task verify:release-clean`). `task verify:mutants` runs `harness` of `check` (kani.yaml) with each
+# mutant: the harness must fail (mutant killed). A surviving mutant fails the task (exit 1).
+#
+# Fields: id, property, check, harness, file, defect.
+# The mutants of the blocked checks (kani.yaml `blocked`) are in mutants/exhaustive.yaml: the bounded exhaustive
+# test that replaces the check must fail with them. `kani_check.py mutants` still reports a mutant of a blocked
+# check as blocked (not run).
+mutants:
+  - id: sensitive-field-case
+    property: P-FN-04
+    check: kani-is-sensitive-field
+    harness: proofs::casing_token
+    file: libs/telemetry/src/lib.rs
+    defect: is_sensitive_field matches only lowercase names.
+
+  - id: run-id-no-trim
+    property: P-FN-03
+    check: kani-token-validation
+    harness: tokens::validate::proofs::run_id_accepts_only_non_blank_values
+    file: services/credential-broker/internal/tokens/validate.rs
+    defect: a whitespace-only runId is valid.
+
+  - id: run-id-length
+    property: P-FN-03
+    check: kani-token-validation
+    harness: tokens::validate::proofs::run_id_length_limit
+    file: services/credential-broker/internal/tokens/validate.rs
+    defect: a runId of MAX_RUN_ID_LEN + 1 bytes is valid.
+
+  - id: header-empty-token
+    property: P-FN-03
+    check: kani-header-extraction
+    harness: tokens::validate::proofs::header_token_accepts_only_non_empty_visible_ascii
+    file: services/credential-broker/internal/tokens/validate.rs
+    defect: an empty x-api-key value is a token.

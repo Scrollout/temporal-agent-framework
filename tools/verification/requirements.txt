@@ -1,0 +1,4 @@
+# Python packages for the verification tools (tools/verification/*.py) and their tests.
+# task verify:setup installs them into the cache venv; the verify CI job does the same.
+pyyaml==6.0.3
+pytest==9.2.0

@@ -3,8 +3,9 @@ type: Architecture Decision
 title: "ADR-0016: Verus for formal verification of security-critical Rust logic"
 description: "Pure, synchronous, security-critical Rust functions are formally verified with Verus at a pinned release; async, I/O, and framework code stay covered by tests only."
 tags: [adr, verification, verus, rust, security, testing]
-status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T22:38:57Z" }
+status: deprecated
+superseded_by: /architecture/decisions/adr-0021-formal-verification.md
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T19:25:43Z" }
 sources:
   - id: verus-readme
     resource: https://github.com/verus-lang/verus/blob/d8ac11accc6e2977d3f2b528d81cca437b47f18f/README.md
@@ -64,7 +65,10 @@ sources:
     last_modified: "2026-12-08T18:17:54+02:00"
   - id: adr-log
     resource: /log.md
-    title: "Bundle log 2026-12-09: ADR-0016 added as draft (proposed)"
+    title: "Bundle log 2026-12-09: ADR-0016 added as draft (proposed); 2026-12-11: superseded by ADR-0021"
+  - id: adr-0021
+    resource: /architecture/decisions/adr-0021-formal-verification.md
+    title: "ADR-0021: Kani for function proofs, Quint models for the protocol; supersedes ADR-0016"
 ---
 
 # Verus for formal verification of security-critical Rust logic
@@ -73,7 +77,7 @@ Pure, synchronous, security-critical Rust functions are formally verified with V
 release. Async, I/O, and framework code stay covered by tests only. Verification adds to the
 test-first rule; it does not replace it.
 
-**Status:** proposed · **Date:** 2026-12-09 · **Decision-makers:** project owner[^adr-log]
+**Status:** superseded by [ADR-0021](adr-0021-formal-verification.md) (2026-12-11) · **Date:** 2026-12-09 (proposed, never accepted) · **Decision-makers:** project owner[^adr-log]
 
 ## Context and Problem Statement
 
@@ -171,6 +175,12 @@ Not researched in this decision.
 
 ## More Information
 
+**Superseded (2026-12-11).** [ADR-0021](adr-0021-formal-verification.md) supersedes this decision.
+Kani proves the functions on unchanged Rust code, bounded by input size; Verus would need a rewrite
+inside `verus!` and has weak `str` support. Quint models prove the run lifecycle protocol, which
+Verus cannot check. No crate ever had Verus configuration. The text below is the original
+decision.[^adr-0021]
+
 ### Open questions
 
 * Which functions to verify first, and which spec each must meet.
@@ -192,4 +202,5 @@ Not researched in this decision.
 [^verus-guide-tcb]: Verus guide, trusted computing base: --no-cheating and verus::trusted
 [^repo-code]: Repo at e9c45ff, credential-broker tokens/mod.rs and Cargo.toml, telemetry lib.rs: token, run_id, redaction; async axum/tokio/sqlx
 [^constitution]: Constitution v3.0.0, principles I and VII: credential test, tests before implementation
-[^adr-log]: Bundle log 2026-12-09: ADR-0016 added as draft (proposed)
+[^adr-log]: Bundle log 2026-12-09: ADR-0016 added as draft (proposed); 2026-12-11: superseded by ADR-0021
+[^adr-0021]: ADR-0021: Kani for function proofs, Quint models for the protocol; supersedes ADR-0016

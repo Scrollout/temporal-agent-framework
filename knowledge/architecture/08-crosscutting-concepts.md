@@ -4,7 +4,7 @@ title: "8. Cross-cutting Concepts"
 description: "arc42 section 8: practices, patterns, regulations, and solution ideas that apply across multiple building blocks."
 tags: [arc42, architecture, arc42-section-08]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T12:20:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T19:25:43Z" }
 sources:
   - id: constitution-v3-0-1
     resource: https://github.com/Scrollout/temporal-agent-framework/blob/1efef05c48e0b73284ecb5a3b0fb65e0b790ddf5/.specify/memory/constitution.md
@@ -13,9 +13,16 @@ sources:
   - id: adr-0013
     resource: /architecture/decisions/adr-0013-telemetry-export-and-collector.md
     title: "ADR-0013: one Collector with debug exporter, no backend; bounded metric attributes"
-  - id: adr-0016
-    resource: /architecture/decisions/adr-0016-verus-formal-verification.md
-    title: "ADR-0016 (draft): Verus for pure security-boundary Rust functions only"
+  - id: adr-0021
+    resource: /architecture/decisions/adr-0021-formal-verification.md
+    title: "ADR-0021 (draft): Quint models with TLC, model-based conformance, Kani, bounded exhaustive tests, environment levels"
+  - id: verify-readme
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/37a281cecb2510d06bdfa912119a68084fcf92e4/tools/verification/README.md"
+    title: "tools/verification README at 37a281c: tasks, levels table, memory budget, blocked Kani checks, reductions"
+    last_modified: "2026-12-11T20:53:06+02:00"
+  - id: verify-wip
+    resource: "working tree of branch 002-formal-verification on 2026-12-11, not committed: tools/verification/exhaustive.yaml and the split of the CI job verify into parallel parts"
+    title: "Working tree 2026-12-11 (uncommitted, in progress): bounded exhaustive tests; verify job split into parallel parts"
   - id: adr-0017
     resource: /architecture/decisions/adr-0017-data-ownership-rls-cls.md
     title: "ADR-0017: database per service, migrator and runtime roles, RLS on owner_id, column grants"
@@ -259,17 +266,50 @@ Sources: the plan[^plan] and the replay tests.[^replay]
 * GitHub secret scanning and push protection are on: a push that contains a known secret type is blocked.[^secret-scanning]
 * An accepted finding stays in the code with its reason, e.g. a `nosemgrep` comment or a kube-linter `ignore-check` annotation.[^check-tasks]
 
-## Formal Verification (decided, not built)
+## Formal Verification
 
-* Draft decision: verify pure, synchronous Rust functions on a security boundary with Verus, e.g. run-token format, `run_id` validation, and log redaction.[^adr-0016]
-* Async, I/O, and framework code is not verified; tests cover it.[^adr-0016]
-* No crate has Verus configuration yet, and CI runs no Verus step (commit 35623a2).
+Formal checks prove the properties of the run lifecycle, the run token, and the credential audit
+within stated bounds ([ADR-0021](decisions/adr-0021-formal-verification.md)). They add to the
+tests; they do not replace them.[^adr-0021]
 
-Detail: [ADR-0016](decisions/adr-0016-verus-formal-verification.md).
+| Check kind | Tool | Scope | Task |
+| --- | --- | --- | --- |
+| Model check (safety, liveness) | Quint models, TLC | Run store, run tokens and audit, run workflow, the protocol model | `verify:model` |
+| Function proof | Kani | `is_sensitive_field`, run id rule, `x-api-key` header extraction | `verify:kani` |
+| Bounded exhaustive test | Rust unit test | `redact`, `sanitize_reason`, `format_token` (Kani does not fit) | `verify:exhaustive` |
+| Mutation check | Seeded defects (model, Kani, test) | Each property; a surviving defect fails | `verify:mutants` |
+| Conformance (planned) | `quint-connect` | Model traces replayed against the real component | `verify:conformance` |
+| Invariant probe | SQL function per service, `GET /internal/v1/invariants` | Counts per property, read-only (control-api, credential-broker) | `verify:probe` (planned) |
+
+Sources: ADR-0021 and the tool README.[^adr-0021][^verify-readme][^verify-wip]
+
+* Each slice owns its model in `services/<slice>/verification/`. The root tool `tools/verification/` imports the slice models; no slice depends on it.[^adr-0021]
+* Each property in `tools/verification/properties.yaml` has a check, a seeded defect, its bounds with a reason, and its levels. `task verify:coverage` fails on a gap.[^verify-readme]
+* Each check has a time budget and a memory budget. The runner kills a check above its memory budget (exit 2).[^verify-readme]
+* Check output never holds `rtk_` or `sk-ant-`; a failing byte input is printed as escaped hex.[^verify-readme]
+
+### Verification levels
+
+Proofs are properties of a commit. An environment inherits them through its image digest → CI run → commit.[^adr-0021]
+The single source of the levels is the levels table in `tools/verification/README.md`.[^verify-readme]
+
+| Level | Runs |
+| --- | --- |
+| local, PR | All checks at the PR bounds. The CI job `image` needs the job `verify`. |
+| weekly | All checks at the full bounds and code mutation. A failure blocks prod promotion. |
+| dev, test | Invariant probes, dependency health, synthetic runs, exported histories checked on the runner of the environment. |
+| prod | Light only: read-only invariant probes and dependency health. No synthetic run, no history export, no model check. |
+
+Source: ADR-0021.[^adr-0021]
+
+* The probes return counts only, never a record value. A violation is a signal; it does not make a service unready.[^adr-0021]
+* The probe functions are an exception to the data ownership rules above: they read across owners, as `SECURITY DEFINER` ([ADR-0021](decisions/adr-0021-formal-verification.md)).[^adr-0021]
 
 [^constitution-v3-0-1]: constitution v3.0.1 I, VII, VIII, Governance: audited credential use, test-first, no secrets in telemetry, one artifact
 [^adr-0013]: ADR-0013: one Collector with debug exporter, no backend; bounded metric attributes
-[^adr-0016]: ADR-0016 (draft): Verus for pure security-boundary Rust functions only
+[^adr-0021]: ADR-0021 (draft): Quint models with TLC, model-based conformance, Kani, bounded exhaustive tests, environment levels
+[^verify-readme]: tools/verification README at 37a281c: tasks, levels table, memory budget, blocked Kani checks, reductions
+[^verify-wip]: Working tree 2026-12-11 (uncommitted, in progress): bounded exhaustive tests; verify job split into parallel parts
 [^adr-0017]: ADR-0017: database per service, migrator and runtime roles, RLS on owner_id, column grants
 [^adr-0018]: ADR-0018: the sandbox runner exports no telemetry; agent-runtime emits its events
 [^broker-code]: credential-broker tokens/mod.rs and proxy/mod.rs headers: rtk_ tokens, hash only, atomic check, fixed errors, audit

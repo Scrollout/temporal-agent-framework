@@ -1,0 +1,102 @@
+# Kani function proofs (spec 002, User Story 3; research.md R4). kani_check.py reads this file.
+#
+# checks:   one entry per check of properties.yaml (kind function_proof).
+#   slice:      the Cargo project of the harnesses.
+#   bound:      the key in bounds.yaml `kani_input_bytes`. The input bound n of the profile (bytes).
+#   harnesses:  name: the harness path in the crate. unwind: the loop unwind limit of Kani, an
+#               integer or a formula of n (`n+2`, `n*3+4`). Too low a limit fails the harness
+#               (unwinding assertion); it never gives a false proof.
+#   blocked:    optional. The reason the check cannot run. `kani_check.py check` exits 3 (not_run);
+#               Taskfile.yml KANI_CHECKS leaves it out.
+#   replaced_by: with blocked. The bounded exhaustive test (exhaustive.yaml) that checks the same property
+#               instead (spec FR-007). Its seeded defects: mutants/exhaustive.yaml.
+# Seeded defects of the other harnesses: mutants/kani.yaml.
+#
+# Measured 2026-12-11, Kani 0.68.0, one harness at a time, run_check.py with --rlimit-as 4 GiB
+# (seconds / peak MiB): see bounds.yaml (time_budget comment) and properties.yaml (P-FN-* bounds).
+checks:
+  - id: kani-redact
+    slice: libs/telemetry
+    bound: redact
+    replaced_by: exhaustive-redact
+    blocked: >-
+      redact needs more than 4 GiB or 8 min at a 1-byte input (Kani 0.68.0, 2026-12-11), also with memchr
+      stubbed and is_sensitive_field and is_generic_secret over-approximated. Each symbolic index makes each
+      scanner loop unwind to the limit, and the loops nest. No bound of at least 1 byte fits the pr budget.
+    harnesses:
+      - name: proofs::utf8_rule_matches_core
+        unwind: 6
+      - name: proofs::memchr_stub_matches_core
+        unwind: 10
+      - name: proofs::redact_keeps_no_secret_word
+        unwind: n+2
+
+  - id: kani-is-sensitive-field
+    slice: libs/telemetry
+    bound: is_sensitive_field
+    harnesses:
+      - name: proofs::casing_harnesses_cover_each_name
+        unwind: 16
+      - name: proofs::casing_password
+        unwind: 16
+      - name: proofs::casing_secret
+        unwind: 16
+      - name: proofs::casing_token
+        unwind: 16
+      - name: proofs::casing_api_key
+        unwind: 16
+      - name: proofs::casing_apikey
+        unwind: 16
+      - name: proofs::casing_authorization
+        unwind: 16
+      - name: proofs::casing_credential
+        unwind: 16
+
+  - id: kani-sanitize-reason
+    slice: services/agent-runtime
+    bound: sanitize_reason
+    replaced_by: exhaustive-sanitize-reason
+    blocked: >-
+      sanitize_reason needs more than 5 min at a 1-byte raw message (Kani 0.68.0, 2026-12-11; peak 2.5 GiB),
+      and also with 2 or 1 symbolic ASCII bytes around a fixed marker or after a fixed 496-character label.
+      split_whitespace, join, format!, and chars over symbolic data are too costly. No bound of at least
+      1 byte fits the pr budget.
+    harnesses:
+      - name: workflows::run::proofs::utf8_rule_matches_core
+        unwind: 6
+      - name: workflows::run::proofs::sanitize_reason_hides_secret_markers
+        unwind: n*6+12
+      - name: workflows::run::proofs::sanitize_reason_hides_a_marker_in_any_word
+        unwind: 30
+      - name: workflows::run::proofs::sanitize_reason_cuts_long_reasons
+        unwind: 520
+
+  - id: kani-token-validation
+    slice: services/credential-broker
+    bound: token_validation
+    harnesses:
+      - name: tokens::validate::proofs::utf8_rule_matches_core
+        unwind: 6
+      - name: tokens::validate::proofs::run_id_accepts_only_non_blank_values
+        unwind: n+2
+      - name: tokens::validate::proofs::run_id_length_limit
+        unwind: n+2
+
+  - id: kani-header-extraction
+    slice: services/credential-broker
+    bound: header_extraction
+    harnesses:
+      - name: tokens::validate::proofs::header_token_accepts_only_non_empty_visible_ascii
+        unwind: n+2
+
+  - id: kani-token-format
+    slice: services/credential-broker
+    bound: token_format
+    replaced_by: exhaustive-token-format
+    blocked: >-
+      format_token needs more than 5 min (Kani 0.68.0, 2026-12-11; peak 2.8 GiB) with all 32 bytes any value,
+      and also with only 3 bytes any value and the rest fixed: the base64 engine is too costly for Kani.
+      The unit test token_format_is_prefix_and_43_base64url_characters and tokens::tests check the format.
+    harnesses:
+      - name: tokens::validate::proofs::token_format_is_well_formed
+        unwind: 50

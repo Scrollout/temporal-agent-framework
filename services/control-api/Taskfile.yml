@@ -36,6 +36,15 @@ tasks:
     desc: Fuzz the public API against openapi.yaml with Schemathesis (accepted gaps in api/v1/schemathesis.toml). Needs schemathesis 4.35.3
     cmd: ../../tools/with-postgres.sh CONTROL_API_TEST_DATABASE_URL cargo test --test api_fuzz -- --ignored --nocapture
 
+  conformance:
+    desc: "Model-based conformance test of the run store (spec 002, T027): replays CONFORMANCE_TRACES (default 1000) traces of verification/run_store_mbt.qnt against internal/store on a throwaway PostgreSQL. Needs quint (task verify:setup); QUINT_SEED repeats a run"
+    # Quint: VERIFY_BIN (the cache of task verify:setup), else quint on PATH. Task ignores PATH in `env:`.
+    cmd: >-
+      PATH="${VERIFY_BIN:-${VERIFY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/temporal-verify}/bin}:$PATH"
+      QUINT_HOME="${QUINT_HOME:-${VERIFY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/temporal-verify}/quint-home}"
+      ../../tools/with-postgres.sh CONTROL_API_TEST_DATABASE_URL
+      cargo test --test conformance_run_store -- --ignored --nocapture
+
   coverage:
     desc: Run all tests with line coverage (cargo-llvm-cov); fail below 83% lines or 79% regions (measured 2026-12-11, minus 2 points). Needs cargo-llvm-cov 0.9.4
     cmds:

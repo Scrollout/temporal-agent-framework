@@ -1,0 +1,15 @@
+# Seeded code defect (spec 002, T026, SC-003). Header lines start with `#`; git apply skips them.
+# property: P-TOKEN-02
+# driver: task conformance (services/credential-broker, tests/conformance/run_tokens.rs)
+# test: conformance_run_tokens
+# defect: consume_run_token counts a token at its limit (no `request_count < request_limit`).
+--- a/services/credential-broker/migrations/0002_run_tokens.sql
++++ b/services/credential-broker/migrations/0002_run_tokens.sql
+@@ -57,7 +57,6 @@
+     WHERE t.token_hash = consume_run_token.token_hash
+       AND t.revoked_at IS NULL
+       AND t.expires_at > pg_catalog.now()
+-      AND t.request_count < t.request_limit
+     RETURNING t.run_id INTO found_run_id;
+     IF FOUND THEN
+         RETURN QUERY SELECT 'ok'::text, found_run_id;

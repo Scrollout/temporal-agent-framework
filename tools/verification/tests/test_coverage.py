@@ -1,0 +1,255 @@
+"""Tests of the coverage check (T006; data-model.md "Property", FR-010, FR-021)."""
+
+import copy
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+import coverage
+
+TOOL_DIR = Path(__file__).resolve().parent.parent
+
+README = """# Verification
+
+<!-- levels-table:start -->
+| Level | Proofs (`model_safety`, `model_liveness`, `function_proof`, `bounded_test`) | Mutants (`mutation`) | Conformance (`conformance`) | History validation (`history_trace`) | Invariant probes (`invariant_probe`) | Dependency health (`dependency_health`) | Synthetic runs |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `local` | PR bounds | model + Kani | yes | committed histories | — | — | — |
+| `pr` | PR bounds | model + Kani | yes | committed histories | — | — | — |
+| `weekly` | full bounds | model + Kani + code | yes | committed histories | — | — | — |
+| `dev` | inherited (digest → commit) | — | — | exported e2e histories | yes | yes | yes |
+| `test` | inherited | — | — | exported eval histories | yes | yes | yes |
+| `prod` | inherited + weekly gate | — | — | — | **yes, light only** | yes | **no** |
+<!-- levels-table:end -->
+"""
+
+VALID = {
+    "checks": [
+        {
+            "id": "quint-safety-run-store",
+            "kind": "model_safety",
+            "task": "task verify:model",
+            "properties": ["P-RUN-01"],
+        },
+        {
+            "id": "probe-control-api",
+            "kind": "invariant_probe",
+            "task": "task verify:probe",
+            "properties": ["P-RUN-01"],
+        },
+    ],
+    "properties": [
+        {
+            "id": "P-RUN-01",
+            "statement": "A final state never changes.",
+            "kind": "safety",
+            "source": "specs/001-tracer-bullet/data-model.md#state-transitions",
+            "checks": ["quint-safety-run-store", "probe-control-api"],
+            "code": ["services/control-api/queries/runs/set_final_state.sql"],
+            "mutants": ["tools/verification/mutants/P-RUN-01/stop-overwrites-final.qnt"],
+            "bounds": {"quint-safety-run-store": "3 runs, limit 2"},
+            "levels": ["pr", "weekly", "prod"],
+            "status": "proved",
+        }
+    ],
+}
+
+
+@pytest.fixture
+def repo(tmp_path):
+    """A temp repository root with the README table and the files that VALID names."""
+    (tmp_path / "README.md").write_text(README, encoding="utf-8")
+    for rel in VALID["properties"][0]["code"] + VALID["properties"][0]["mutants"]:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("x\n", encoding="utf-8")
+    return tmp_path
+
+
+def errors_of(data, root):
+    table = coverage.load_levels_table(root / "README.md")
+    return coverage.validate(data, table, root)
+
+
+def with_property(**changes):
+    data = copy.deepcopy(VALID)
+    data["properties"][0].update(changes)
+    return data
+
+
+def test_valid_coverage_passes(repo):
+    assert errors_of(VALID, repo) == []
+
+
+def test_levels_table_is_parsed(repo):
+    table = coverage.load_levels_table(repo / "README.md")
+    assert table["pr"] >= {"model_safety", "model_liveness", "function_proof", "mutation", "conformance"}
+    assert "invariant_probe" not in table["pr"]
+    assert table["prod"] == {"invariant_probe", "dependency_health"}
+    assert "model_safety" not in table["dev"]  # "inherited" runs no proof at the level
+    assert "bounded_test" in table["pr"] and "bounded_test" not in table["prod"]
+
+
+def test_bounded_status_with_a_bounded_test_passes(repo):
+    """FR-007: a bounded exhaustive test where Kani does not fit; the status is `bounded`, not `proved`."""
+    data = with_property(status="bounded", checks=["exhaustive-redact"], levels=["pr", "weekly"])
+    data["checks"] = [{"id": "exhaustive-redact", "kind": "bounded_test", "task": "task verify:exhaustive",
+                       "properties": ["P-RUN-01"]}]
+    assert errors_of(data, repo) == []
+
+
+def test_missing_levels_table_is_a_usage_error(tmp_path):
+    (tmp_path / "README.md").write_text("# no table\n", encoding="utf-8")
+    with pytest.raises(coverage.CoverageError):
+        coverage.load_levels_table(tmp_path / "README.md")
+
+
+@pytest.mark.parametrize(
+    "field, message",
+    [("checks", "no check"), ("mutants", "no mutant"), ("levels", "no level"), ("code", "no code")],
+)
+def test_property_without_required_field_fails(repo, field, message):
+    data = with_property(**{field: []})
+    if field == "checks":
+        for check in data["checks"]:
+            check["properties"] = []
+            check["kind"] = "dependency_health"  # the only kind that may name no property
+    errs = errors_of(data, repo)
+    assert any("P-RUN-01" in e and message in e for e in errs), errs
+
+
+def test_unknown_property_in_check_fails(repo):
+    data = copy.deepcopy(VALID)
+    data["checks"][0]["properties"].append("P-NOPE-99")
+    errs = errors_of(data, repo)
+    assert any("quint-safety-run-store" in e and "unknown property P-NOPE-99" in e for e in errs), errs
+
+
+def test_unknown_check_in_property_fails(repo):
+    errs = errors_of(with_property(checks=["quint-safety-run-store", "probe-control-api", "no-such-check"]), repo)
+    assert any("unknown check no-such-check" in e for e in errs), errs
+
+
+def test_level_not_given_to_any_check_fails(repo):
+    # dev gives no model_safety (inherited) and P-RUN-01 has no probe at dev in this case.
+    data = with_property(checks=["quint-safety-run-store"], levels=["pr", "dev"])
+    data["checks"] = data["checks"][:1]
+    errs = errors_of(data, repo)
+    assert any("P-RUN-01" in e and "level dev" in e for e in errs), errs
+
+
+def test_level_not_in_table_fails(repo):
+    errs = errors_of(with_property(levels=["pr", "staging"]), repo)
+    assert any("staging" in e for e in errs), errs
+
+
+def test_cred_property_not_covered_passes(repo):
+    data = copy.deepcopy(VALID)
+    data["properties"].append(
+        {
+            "id": "P-CRED-01",
+            "statement": "An agent cannot read the credential.",
+            "kind": "safety",
+            "source": "specs/002-formal-verification/spec.md",
+            "checks": [],
+            "code": [],
+            "mutants": [],
+            "levels": [],
+            "status": "not_covered",
+        }
+    )
+    assert errors_of(data, repo) == []
+
+
+def test_non_cred_property_not_covered_without_checks_fails(repo):
+    data = with_property(status="not_covered", checks=[])
+    data["checks"] = []
+    errs = errors_of(data, repo)
+    assert any("P-RUN-01" in e and "no check" in e for e in errs), errs
+
+
+def test_check_and_property_must_name_each_other(repo):
+    data = copy.deepcopy(VALID)
+    data["checks"][1]["properties"] = []
+    data["checks"][1]["kind"] = "dependency_health"
+    errs = errors_of(data, repo)
+    assert any("probe-control-api" in e and "P-RUN-01" in e for e in errs), errs
+
+
+@pytest.mark.parametrize(
+    "changes, message",
+    [
+        ({"id": "RUN-01"}, "id"),
+        ({"kind": "progress"}, "kind"),
+        ({"status": "done"}, "status"),
+        ({"statement": ""}, "statement"),
+        ({"source": ""}, "source"),
+        ({"bounds": "12 bytes"}, "bounds"),
+        ({"extra": 1}, "unknown field"),
+    ],
+)
+def test_property_field_rules(repo, changes, message):
+    errs = errors_of(with_property(**changes), repo)
+    assert any(message in e for e in errs), errs
+
+
+def test_duplicate_property_id_fails(repo):
+    data = copy.deepcopy(VALID)
+    data["properties"].append(copy.deepcopy(data["properties"][0]))
+    errs = errors_of(data, repo)
+    assert any("duplicate" in e for e in errs), errs
+
+
+def test_missing_code_or_mutant_path_fails(repo):
+    errs = errors_of(with_property(code=["services/none/missing.rs"]), repo)
+    assert any("services/none/missing.rs" in e and "not found" in e for e in errs), errs
+
+
+def test_unknown_check_kind_fails(repo):
+    data = copy.deepcopy(VALID)
+    data["checks"][0]["kind"] = "smoke"
+    errs = errors_of(data, repo)
+    assert any("smoke" in e for e in errs), errs
+
+
+def run_cli(root, data):
+    props = root / "properties.yaml"
+    props.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return subprocess.run(
+        [sys.executable, str(TOOL_DIR / "coverage.py"), "--properties", str(props),
+         "--readme", str(root / "README.md"), "--root", str(root)],
+        capture_output=True, text=True, check=False,
+    )
+
+
+def test_cli_exit_codes(repo):
+    assert run_cli(repo, VALID).returncode == 0
+    failed = run_cli(repo, with_property(mutants=[]))
+    assert failed.returncode == 1
+    assert "no mutant" in failed.stdout
+    (repo / "README.md").write_text("# none\n", encoding="utf-8")
+    assert run_cli(repo, VALID).returncode == 3
+
+
+def test_cli_explains_not_covered_state(repo):
+    data = with_property(status="not_covered", checks=[], mutants=[])
+    data["checks"] = []
+    out = run_cli(repo, data)
+    assert out.returncode == 1
+    assert "not_covered" in out.stdout
+
+
+def test_committed_files_parse():
+    """The committed properties.yaml and README table load; errors are allowed (test-first)."""
+    table = coverage.load_levels_table(TOOL_DIR / "README.md")
+    assert set(table) == set(coverage.LEVELS)
+    data = yaml.safe_load((TOOL_DIR / "properties.yaml").read_text(encoding="utf-8"))
+    ids = [p["id"] for p in data["properties"]]
+    assert len(ids) == 19 and len(set(ids)) == 19
+    errs = coverage.validate(data, table, TOOL_DIR.parent.parent)
+    # Only the gaps that the stories close may remain: no check, no mutant, and a level without a check of
+    # its kind (the runtime checks of dev, test, and prod: invariant probes and history validation).
+    gaps = ("no check", "no mutant", "but the levels table gives none of its check kinds")
+    assert all(any(g in e for g in gaps) for e in errs), errs

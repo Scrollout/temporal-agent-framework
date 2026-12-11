@@ -1,0 +1,353 @@
+# Formal verification tools
+
+Root tool of spec 002 (`specs/002-formal-verification/`).
+It checks the formal properties of the framework: Quint models, model-based conformance, and Kani proofs.
+It depends on the slices. No slice depends on it (constitution IX).
+
+Commands: `task --list | grep verify:`. Contract: `specs/002-formal-verification/contracts/check-cli.md`.
+
+## Setup
+
+1. Run `task verify:setup`. It needs the network once.
+2. The script reads each pin from the `env` block of `.github/workflows/ci.yml`.
+3. It checks the SHA-256 of each download.
+   On a mismatch it exits 3 and installs nothing.
+4. It installs into `${VERIFY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/temporal-verify}`, outside the checkout.
+5. After setup, the checks run offline (FR-016).
+
+| Tool | Pin in `ci.yml` | Use |
+| --- | --- | --- |
+| Quint (standalone binary) | `QUINT_VERSION`, `QUINT_SHA256` | models, simulation, `quint verify` |
+| Quint Rust evaluator | `QUINT_EVALUATOR_VERSION`, `QUINT_EVALUATOR_SHA256` | `quint run`, `quint test` |
+| Apalache | `APALACHE_VERSION`, `APALACHE_SHA256` | safety properties; its `apalache.jar` also runs TLC for liveness |
+| Eclipse Temurin JDK | `JDK_VERSION`, `JDK_SHA256` | runs Apalache and TLC |
+| Kani | `KANI_VERSION`, `KANI_SHA256` | function proofs (`cargo kani`) |
+| cargo-mutants | `CARGO_MUTANTS_VERSION`, `CARGO_MUTANTS_SHA256` | weekly code mutation |
+| `quint-connect`, `itf` crates | `QUINT_CONNECT_VERSION`, `ITF_VERSION` | conformance drivers; each slice's `Cargo.lock` pins the checksum |
+| PyYAML, pytest | `requirements.txt` | the Python tools and their tests |
+
+Notes:
+
+- Quint uses `QUINT_HOME` (set by the Taskfile) for Apalache and its evaluator. Setup puts the pinned copies there, so Quint downloads nothing.
+- Kani setup installs its pinned Rust nightly with rustup, in `~/.rustup`. All other files stay in the cache.
+- `setup.sh check` exits 3 if an installed tool differs from its pin. It needs no network.
+- `eval "$(tools/verification/setup.sh env)"` puts the tools on `PATH` in a shell.
+- `VERIFY_TOOLS="python quint"` installs a subset.
+
+## Files
+
+| Path | Content |
+| --- | --- |
+| `properties.yaml` | The coverage list (FR-010): the checks and the properties of data-model.md. |
+| `bounds.yaml` | Bound profiles `pr` and `full`, and the time and memory budget of each check (FR-012a, FR-013). |
+| `coverage.py` | `task verify:coverage`. |
+| `run_check.py` | Runs one check: time and memory budget, seed, result file, exit code. |
+| `model_check.py` | Runs one Quint model check (`task verify:model`); `model_check.py list` prints the checks (User Story 1). |
+| `counterexample.py` | Prints a counterexample as a table of steps: action, component, changed variables (FR-004). |
+| `mutants.py` | Runs the model mutants of `mutants/P-*/` (`task verify:mutants`). |
+| `mutants/P-<property>/*.qnt` | One model mutant per file: a seeded defect that the check of its property must find (FR-015). |
+| `protocol/run_lifecycle.qnt` | The protocol model: the three component models together (User Story 1). |
+| `secret_guard.py` | Fails on `rtk_` or `sk-ant-` in a result, trace, or input file (`task verify:secret-guard`). Prints bytes as escaped hex (FR-016a). |
+| `setup.sh` | `task verify:setup`. |
+| `kani.yaml` | The Kani checks: slice, input bound key, harnesses, unwind limits (User Story 3). |
+| `kani_check.py` | Runs the harnesses of one Kani check, or the Kani mutants (`task verify:kani`, `task verify:mutants`). |
+| `mutants/kani.yaml` | The Kani mutants: `#[cfg(kani_mutant = "<id>")]` variants and the harness each must fail (FR-015). |
+| `release_clean.sh` | `task verify:release-clean`: no release binary holds a mutant name or a harness name (FR-015a). |
+| `tests/` | pytest tests of the Python tools: `task verify:test`. |
+| `exhaustive.yaml` | The bounded exhaustive tests: slice, test, bound key, alphabet (spec FR-007). |
+| `exhaustive_check.py` | Runs one bounded exhaustive test, or their mutants (`task verify:exhaustive`, `task verify:mutants`). |
+| `mutants/exhaustive.yaml` | The mutants of the bounded exhaustive tests: `#[cfg(kani_mutant = "<id>")]` variants (FR-015). |
+| `history_trace.py` | `task verify:history DIR=<path>`: each Temporal history must be a path of `run_workflow.qnt` (User Story 2). |
+| `code_defects.py` | `task verify:code-defects`: applies each seeded code defect, then runs the conformance test of its slice. |
+| `code-mutants/<slice>/*.patch` | One seeded code defect per file; its conformance driver must fail (SC-003). |
+| `code_mutants.py` | `task verify:code-mutants` (weekly): cargo-mutants on the Rust code files, with the conformance tests. |
+| `mutants/code.yaml` | The code mutant scope per slice, the excluded files, and the allowed survivors, each with a reason. |
+| `runtime.py` | `task verify:probe` and `task verify:runtime`: the runtime checks of dev, test, and prod (FR-022, FR-022a). |
+| `results/` | One JSON file and one log per check. Git ignores it. CI uploads it as `verification-results-<part>` (30 days), one per job of `verify`. |
+
+## Verification levels
+
+This table is the single source of the levels (FR-021).
+`coverage.py` reads it.
+The check kinds of each column are in backticks in its header.
+
+- A cell with `—`, `no`, or `inherited` gives no check of that kind to the level.
+- Each other cell gives the check kinds of its column to the level.
+- `inherited`: the level runs no proof. It trusts the proofs of the commit of its image digest (FR-023).
+- A property may name a level only if the table gives the kind of one of its checks to that level.
+
+<!-- levels-table:start -->
+| Level | Proofs (`model_safety`, `model_liveness`, `function_proof`, `bounded_test`) | Mutants (`mutation`) | Conformance (`conformance`) | History validation (`history_trace`) | Invariant probes (`invariant_probe`) | Dependency health (`dependency_health`) | Synthetic runs |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `local` | PR bounds | model + Kani | yes | committed histories | — | — | — |
+| `pr` | PR bounds | model + Kani | yes (≥ 1,000 traces) | committed histories | — | — | — |
+| `weekly` | full bounds | model + Kani + code (cargo-mutants) | yes (≥ 10,000 traces) | committed histories | — | — | — |
+| `dev` | inherited (digest → commit) | — | — | exported e2e histories | yes | yes | yes (e2e, mock model) |
+| `test` | inherited | — | — | exported eval histories | yes | yes | yes (existing evals gate) |
+| `prod` | inherited + weekly gate on promotion | — | — | — | **yes, light only** | yes | **no** |
+<!-- levels-table:end -->
+
+Rationale: `specs/002-formal-verification/research.md`, R7.
+prod runs light, read-only checks only: invariant probes (counts per property) and dependency health.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | All checks passed within their bounds and budgets. |
+| 1 | A property failed, a mutant survived, a conformance step differed, or a probe count is above 0. |
+| 2 | A check exceeded its time budget or its memory budget. This is an environment result, apart from property results. |
+| 3 | Usage or environment error, e.g. a missing tool or a wrong version. |
+
+Task reports each failed command as exit 201. Run `task -x verify:<name>` to get the exit code of the check.
+
+## Run one check
+
+Each check task calls `run_check.py`, e.g.:
+
+```sh
+python3 run_check.py --id quint-safety-run-store --kind model_safety \
+  --task "task verify:model" --profile pr -- quint verify --invariant inv model.qnt
+```
+
+- Output: one line `<check-id> <status> <duration> <bounds> seed=<seed>`.
+  On a failure, the check output follows.
+- Result: `results/<check-id>.json` and `results/<check-id>.log`.
+- Seed: `--seed`, else `QUINT_SEED`, else random. The check gets it as `QUINT_SEED`. The result records it.
+- Budget: `--budget`, else `bounds.yaml` (`time_budget.<check-id>`, else `time_budget.default`). Profile `runtime` needs `--budget`.
+- Memory: `--memory`, else `bounds.yaml` (`memory_budget.<check-id>`, else `memory_budget.default`). See "Memory budget".
+- The check gets `VERIFY_PROFILE` and `VERIFY_BOUNDS` (JSON of the bound profile).
+- The check gets `$VERIFY_BIN` (the cache `bin/` of setup) first on its `PATH`. Task ignores `PATH` in `env:`, so the Taskfile sets `VERIFY_BIN`.
+- If the check output has `rtk_` or `sk-ant-`: the result is `fail`, and the log is deleted.
+- If a check exits 3, or its command is missing: the result is `not_run` with a reason, exit 3.
+- `--not-run "<reason>"` writes a `not_run` result without a command, e.g. for an undeployed environment.
+
+## Memory budget
+
+Each check has a memory budget: `pr` 4 GiB, `full` 6 GiB, unless `memory_budget.<check-id>` gives another value.
+
+- `run_check.py` sums the resident memory (RSS) of all processes of the check session every 0.1 s.
+- If the sum exceeds the budget: it kills the session. The result is `timeout` with `limit: memory`, exit 2.
+- A time budget result has `limit: time`. The result records `peak_memory_bytes` and `memory_budget_bytes`.
+- If the available memory is below the budget: the check does not start (`not_run`, exit 3).
+- If the output ends with an allocation failure (e.g. `OutOfMemoryError`, `std::bad_alloc`): the result is a memory result.
+- The watchdog needs no cgroup. Subprocesses (Quint, the JVM, CBMC) count too.
+
+Rules for the tools:
+
+- Do not use `RLIMIT_AS` for Quint or the JVM. Node and the JVM reserve far more address space than they use.
+  Measured 2026-12-11: Quint does not start below 64 GiB of address space.
+- `--rlimit-as` sets `RLIMIT_AS` to the budget. Use it only for native tools, e.g. CBMC.
+- The Taskfile sets `_JAVA_OPTIONS` to `-Xmx3g -Xss16m -XX:MaxMetaspaceSize=512m -XX:ReservedCodeCacheSize=128m`.
+  Quint starts TLC with `-Xmx8G` and Apalache with `-Xmx4096m` on the command line.
+  The command line overrides `JAVA_TOOL_OPTIONS`; `_JAVA_OPTIONS` overrides the command line.
+  Effect, `quint-safety-run-lifecycle`: peak 4.2 GiB without the cap, 2.7 GiB with it.
+- The Taskfile sets `CARGO_BUILD_JOBS=4`. Each rustc job can use more than 1 GiB.
+- Run one heavy check at a time. Each task runs its checks one after the other.
+
+## Model checks (User Story 1)
+
+`task verify:model PROFILE=pr` runs each Quint model check through `run_check.py`. `model_check.py list` prints them.
+
+- Models: `services/control-api/verification/run_store.qnt`, `services/credential-broker/verification/run_tokens.qnt`,
+  `services/agent-runtime/verification/run_workflow.qnt`, and the protocol model `protocol/run_lifecycle.qnt`.
+- Each model header states the platform assumptions, the fairness, and the scaled constants (FR-009).
+- Engine: TLC through `quint verify --backend tlc`. TLC searches all states of the bounded model.
+  Apalache (the Quint default) is bounded by a step count, and was too slow:
+  run_store, 3 runs, 8 steps took 164 s (2026-12-11).
+- `model_check.py` writes a wrapper module with the constants to `results/gen/`, then runs TLC on it.
+- Reductions (each reason is in the model header):
+  - Per-run properties are checked with 1 run. Runs share no row, token, or workflow.
+  - P-LIMIT-01 has its own step (`stepLimit`) at the profile runs and run limit, with 2 owners.
+  - Tokens and audit are separate checks (`stepTokens`, `stepAudit`).
+  - Protocol safety: a full search at 1 run, and a random search (`quint run`) at the profile runs.
+    The random search is not a proof (2,000 traces of 60 steps at `pr`; 10,000 of 120 at `full`).
+  - Liveness: 1 run, no output chunks. Weak fairness on the system steps; user stops and worker restarts are not forced.
+- Counterexample: on a violation, the check prints a table of steps (action, component, changed variables).
+  It writes the trace as ITF to `results/<check-id>.itf.json`. Run `counterexample.py <file>` to print it again.
+- Mutants: each file in `mutants/P-<property>/` has a header with `property`, `check`, `model`, `overrides`, `step`.
+  It imports the model, replaces one action, and re-exports the property.
+  `task verify:mutants` runs each one through its check. The check must fail. If a mutant no longer
+  type-checks, or its action is gone: it no longer applies, and the task fails (exit 1).
+
+## Kani proofs (User Story 3)
+
+- `task verify:kani PROFILE=pr` runs each check of `kani.yaml` through `run_check.py`.
+- The input bound comes from `bounds.yaml` (`kani_input_bytes`). Each harness gets it at build time as `KANI_INPUT_BYTES_<KEY>`.
+- Each slice also has `task <slice>:kani`. It runs its harnesses at the `pr` bounds, with no verification tool (constitution IX).
+- A failing input is printed as escaped hex bytes (`\xNN`), never as raw text (FR-016a). The concrete playback test is not printed.
+- `task verify:mutants` builds each Kani mutant with `--cfg kani_mutant="<id>"` in `<slice>/target/kani-mutants/<id>`. Its harness must fail.
+- If a mutant no longer compiles: it no longer applies, and the task fails (exit 1).
+- Each check runs one harness at a time, with `--rlimit-as` at the memory budget (CBMC is native).
+- Stubs: the harnesses may replace `core::slice::memchr::memchr` with a plain loop (`-Z stubbing`). A harness proves that both agree.
+
+Blocked checks (`kani.yaml` `blocked`, measured 2026-12-11 with Kani 0.68.0):
+
+| Check | Property | Result |
+| --- | --- | --- |
+| `kani-redact` | P-FN-01 | Over 4 GiB or 8 min at a 1-byte input. The scanner loops nest, and each unwinds to the limit. |
+| `kani-sanitize-reason` | P-FN-02 | Over 5 min at a 1-byte input (`split_whitespace`, `join`, `format!`). |
+| `kani-token-format` | P-FN-03 (token format) | Over 5 min with 3 symbolic bytes (base64 engine). |
+
+- A blocked check does not run. `task verify:kani` leaves it out.
+- A bounded exhaustive test replaces it (`kani.yaml` `replaced_by`; see "Bounded exhaustive tests").
+- `proptest` and the fuzz target of `redact` (`libs/telemetry/fuzz/`) still sample these functions. Sampling is not a proof.
+
+## Bounded exhaustive tests (spec FR-007)
+
+Kani does not fit the budget of `redact`, `sanitize_reason`, and `format_token`, even at a 1-byte input.
+A plain Rust unit test in each slice checks the property of the Kani harness instead.
+
+- The test enumerates every input up to a length over a small alphabet (`exhaustive.yaml`).
+- The alphabet: the characters of the markers, one other letter, a digit, a space, a non-ASCII character, and each marker as one symbol.
+- Bound: `bounds.yaml` `exhaustive_length` (symbols; `token_format`: random bytes that take every value). `full` is larger than `pr`.
+- `task verify:exhaustive PROFILE=pr` runs each test through `run_check.py` (kind `bounded_test`). The test reads its bound as `EXHAUSTIVE_LENGTH_<KEY>`.
+- Without the variable, `cargo test` in the slice runs the test at the `pr` bound (constitution IX).
+- The property status is `bounded`, not `proved`: the test covers only the inputs over its alphabet.
+- A failing input is printed as escaped hex bytes, never as raw text (FR-016a).
+- Mutants: `mutants/exhaustive.yaml`. `exhaustive_check.py` builds the unit test binary with
+  `cargo rustc --lib --profile test -- --cfg kani_mutant="<id>"`. Only the slice crate gets the cfg; the dependencies stay cached.
+  The test must fail with a failed assertion (mutant killed). A mutant that no longer compiles fails the task.
+
+## Runtime checks (dev, test, prod)
+
+`runtime.py` runs `task verify:probe` and `task verify:runtime`. Contract: `contracts/invariant-probe.md`, `contracts/check-cli.md`.
+
+- Both need `--context <ctx>` and `--environment <env>`. The current kube context is never used.
+- The Service must belong to the ArgoCD Application `<service>-<env>` (label or tracking annotation). Else: `not_run`, exit 3.
+  dev and prod share the namespaces on k3s-apps: this stops a prod probe from reading dev.
+- `verify:probe`: `kubectl port-forward` to port 8081 of control-api and credential-broker. It reads `/internal/v1/invariants` and `/internal/v1/health`.
+  Checks `probe-<service>` (`invariant_probe`) and `health-<service>` (`dependency_health`). Under 1 minute (SC-008).
+  A `503` with `no_probe_yet` gives `not_run`; `database_unavailable`, `permission_denied`, or `stale` gives `fail`.
+- `verify:runtime`: dev and test only; it refuses prod before any `kubectl` call. Under 15 minutes.
+  - dev: runs `tools/e2e/us1_start_stream.sh` (it writes its run ids to `E2E_RUN_IDS_FILE`).
+  - test: `--run-ids-file` is required: the runs of the evals gate (`evals.py measure --run-ids-out`). No runs of its own.
+  - Exports each history with `temporal workflow show` in `deploy/temporal-admintools` to a temporary directory.
+    It waits up to 120 s for each run to end. A history with `rtk_` or `sk-ant-` is not kept (`fail`).
+  - Checks `history-export`, `history-trace-runtime` (`task verify:history DIR=<dir>`), and `token-revoked`
+    (each ended run that scheduled `issueRunToken` has a completed `revokeRunToken`, P-WF-01). All of kind `history_trace`.
+  - Deletes the directory at the end. Only the result files leave the runner (FR-022a). CI uploads only `results/*.json`.
+
+## Conformance (User Story 2)
+
+`task verify:conformance PROFILE=pr` runs `task conformance` of each slice through `run_check.py`.
+
+- Each slice test (`tests/conformance/`) replays `conformance_traces` Quint traces (`quint run --mbt`) against the code.
+  The wrapper module `verification/<model>_mbt.qnt` sets the constants.
+- control-api and credential-broker: the real SQL on a throwaway PostgreSQL (`tools/with-postgres.sh`, Docker).
+- agent-runtime: the real `RunWorkflow` on the Temporal CLI dev server, with scripted fake activities,
+  `stop` signals, and one worker restart per batch. No cluster and no model call.
+- On a difference: the test prints `FAIL seed=<seed> trace=<n>`, the steps, and both states.
+  It runs the same trace again before the report. Run it again: `QUINT_SEED=<seed> task conformance` in the slice.
+- `task verify:code-defects`: each patch in `code-mutants/` must make its slice test fail.
+
+## Weekly run (verify:full)
+
+`task verify:full` runs each weekly part at profile `full`, one after the other. The parts include `verify:code-mutants`.
+All parts in sequence take an estimated 150 to 170 min: above the 2 h limit of SC-004.
+So the 2 h limit applies to each part (one CI job), not to a local run of all parts.
+
+| Part (`task verify:full-<part>`) | Tasks | `part_budget` | Job timeout |
+| --- | --- | --- | --- |
+| `models` | `ci-tools`, `model`, `history`, `model-mutants` | 60 min | 75 min |
+| `kani` | `kani`, `kani-mutants` | 90 min | 105 min |
+| `exhaustive` | `exhaustive`, `exhaustive-mutants` | 60 min | 75 min |
+| `conformance-control-api` | `conformance SLICE=control-api` | 50 min | 65 min |
+| `conformance-credential-broker` | `conformance SLICE=credential-broker` | 40 min | 55 min |
+| `conformance-agent-runtime` | `conformance SLICE=agent-runtime` | 40 min | 55 min |
+| `code-defects` | `code-defects` | 45 min | 60 min |
+| `code-mutants-control-api` | `code-mutants SLICE=control-api` | 105 min | 120 min |
+| `code-mutants-agent-runtime` | `code-mutants SLICE=agent-runtime` | 45 min | 60 min |
+
+- `.github/workflows/verify-weekly.yml` runs each part as a parallel job on `main` each Monday, and on demand.
+  On demand: `gh workflow run verify-weekly.yml --ref main`.
+- The final job `verify-weekly` passes only if each part passed. `tools/promote.sh prod` needs it, at most 7 days old (FR-023).
+- Budgets: `bounds.yaml` `full.part_budget`, each at most `time_budget.total` (2 h). The job timeout adds about 15 min for the setup.
+- `tests/test_weekly_parts.py` checks that the Taskfile parts, the part budgets, and the workflow matrix match.
+- Each task of a part runs on after a failure. The exit code is the worst result (1, else 2, else 3).
+- If all checks of a part pass, but the part is above its `part_budget`: exit 2.
+- `verify:full` runs the parts in sequence with the worst exit code. It has no total limit.
+- Each job uploads only `results/*.json` (artifact `verification-weekly-<part>`), after the secret guard.
+
+Code mutants (`task verify:code-mutants`; one slice: `SLICE=control-api`):
+
+- `code_mutants.py` runs cargo-mutants per slice of `mutants/code.yaml`, one mutant at a time (`--jobs 1`).
+- The test command is the conformance test of the slice, with `code_mutant_traces` traces (bounds.yaml).
+- Each Rust file in a `code` list of `properties.yaml` must be mutated or excluded with a reason. Else: exit 3.
+- If a mutant survives and no `allow` entry with a reason matches it: exit 1.
+- Report: `results/code-mutants-report.json`; one slice: `results/code-mutants-report-<slice>.json`. Logs: `results/code-mutants-<slice>.log`.
+- cargo-mutants copies the slice to `<verify cache>/code-mutants-tmp` (`CODE_MUTANTS_TMPDIR`), not `/tmp`.
+  A tmpfs `/tmp` holds the build in memory. Measured 2026-12-11: the copy filled an 8 GiB tmpfs.
+- Smoke run 2026-12-11 (control-api, 3 mutants, 100 traces): 207 s, peak 3.0 GiB.
+  Cold baseline: 134 s build, 20 s test. Each mutant: 6 s build, then the test.
+
+## Counterexample reading (SC-005, T071)
+
+**Substitute, not a human measure.** No human maintainer was available. A fresh agent stood in for the reader.
+SC-005 (a maintainer reads a counterexample within 15 minutes) is not measured.
+
+- Date: 2026-12-11. One counterexample: `quint-safety-run-limit` (P-LIMIT-01), 9 steps, from one hidden seeded defect.
+- Reader input: the check output, the ITF trace, the checked model (defect name and header removed), this README, the repository.
+- Hidden from the reader: `mutants/`, `results/`, git history.
+- Result: pass in 12 s (limit 15 min). The reader named the property, the first wrong step (step 2), and the defect: the start lock is missing (`lock_starts.sql`, `RunStore::start`).
+- Limit: one model only, and an agent reads faster than a person. Repeat with a human maintainer per model when one is available.
+
+## Quickstart results (T070)
+
+Date: 2026-12-11. Scenarios of `specs/002-formal-verification/quickstart.md`, run on a developer machine.
+Machine: WSL2, 8 cores, 15 GiB RAM. Docker local; no cluster, no credential. Cargo target caches warm.
+Peak memory: `peak_memory_bytes` of `results/<check-id>.json` (the highest check of the step).
+
+| Scenario | Command | Result | Time | Peak memory | Notes |
+| --- | --- | --- | --- | --- | --- |
+| 1 (US1, SC-001, SC-004, SC-006) | `task -x verify:ci` | pass, exit 0 | 1,410 s (23.5 min) in sequence | 3.9 GiB (`code-defects`) | All 22 checks `pass`. Coverage: 19 properties (13 `proved`, 4 `bounded`, 2 `conformance_checked`). Parts below. |
+| 2 (US1, SC-002) | `task -x verify:mutants` | pass, exit 0 | 357 s | 3.2 GiB (`kani-mutants`) | Model 19 of 19, Kani 4 of 4, exhaustive 4 of 4 killed. |
+| 2, counterexample | `model_check.py check quint-safety-run-store --mutant mutants/P-RUN-01/stop-overwrites-final.qnt --step step --property P-RUN-01` | pass, exit 1 (violation) | 6 s | — | 6 steps: start, `stopRead`, `setFinal` (`completed`), `stopWrite` (`completed` → `stopped`). |
+| 3 (US2, SC-003) | `code_defects.py --only control-api/final-state-overwritten` | pass, `killed`, exit 0 | 45 s | — | Step `setFinalStep` `st: "stopped"`: model `failed`, observed `stopped`. Edit by hand: build fails (exit 101, no `.sqlx/` entry). |
+| 4 (US3) | `task -x verify:exhaustive`, `sk-ant-` rule removed | pass, exit 1 | 8 s | — | `exhaustive-redact` fails; input `\x73\x6b\x2d\x61\x6e\x74\x2d`. The other two tests pass. Code restored. |
+| 5 (US2) | `task -x verify:history` | pass, exit 0 | 21 s | 0.2 GiB | 16 of 16 committed histories accepted. |
+| 6, dev runtime (SC-008) | `task verify:runtime -- --context k3s-apps --environment dev` | not run locally: needs the dev cluster | — | — | T055. Limit: 15 min. |
+| 6, prod probe (SC-008) | `task verify:probe -- --context <ctx> --environment prod` | not run locally: needs a cluster with prod | — | — | T055. Limit: 1 min. |
+| 6, prod refusal | `task -x verify:runtime -- --context k3s-apps --environment prod` | pass, exit 3 | < 1 s | — | Refused before any `kubectl` call. |
+| 7, digest gate | CI run with a failed `verify` job | not run locally: needs a CI run | — | — | T055. In `ci.yml`, `image` needs `verify`; `image-digests` needs `image`. |
+| 7, prod gate | `task -x promote` | pass, exit 0 | 2 s | — | Fake `gh`: each weekly gate case refused or promoted as expected. |
+| Weekly (SC-004) | `task verify:full-<part>` | not run locally: hours | — | — | T055 (`verify-weekly.yml`). Limit: 2 h per part. |
+
+`verify:ci` parts (SC-004). CI runs each part as a parallel job, so the PR wall time is the slowest part.
+
+| Part | Checks | Time | Peak memory |
+| --- | --- | --- | --- |
+| `ci-tools` | pytest (209 tests), coverage | 64 s | — |
+| `ci-models` | 8 model checks 153 s, history 21 s, model mutants 139 s | 313 s | 2.6 GiB |
+| `ci-kani` | 3 Kani checks | 265 s | 2.2 GiB |
+| `ci-kani-mutants` | Kani mutants | 234 s | 3.3 GiB |
+| `ci-exhaustive` | 3 exhaustive tests, their mutants | 24 s | 1.8 GiB |
+| `ci-conformance` | `mbt-run-store` 184 s, `mbt-run-tokens` 103 s, `mbt-run-workflow` 107 s | 393 s | 2.9 GiB |
+| `ci-code-defects` | 3 seeded code defects | 117 s | 3.9 GiB |
+
+- SC-004, PR level: the slowest part is `ci-conformance`, 393 s (6.6 min). Under 10 min.
+  The local times use warm Cargo caches. A CI job builds cold: T055 records the CI times.
+- SC-004, weekly level: not measured locally. See "Weekly run".
+- SC-006: pass. One command (`task verify`, the same as `verify:ci`) runs all PR checks, without a cluster or a credential.
+- SC-008: not measured locally. It needs a cluster (T055).
+- Quickstart text changed: scenario 1 (status `bounded`; the 10 min limit is per part),
+  scenario 2 (summary lines, the counterexample command), scenario 3 (run the seeded patch), scenario 6 (`--context` on the prod refusal).
+
+## Escapes
+
+An escape is a defect in a property that a check claims to cover.
+It counts if it reaches `main` or an environment (SC-007).
+
+- File one GitHub issue per escape with the label `verification-escape`.
+- Record the property id, e.g. `P-RUN-01`, and the check id, e.g. `quint-safety-run-store`.
+- Record how it escaped, e.g. the model omits a step, the bounds are too small, or the check is wrong.
+- Record the fix: a new property or seeded defect, a model change, larger bounds, or a check fix.
+- Link the commit of the new property or seeded defect. Close the issue within one release.
+
+## Coverage: current state
+
+User Story 1 set 14 properties to `proved`. User Story 3 set P-FN-01 to P-FN-04 to `bounded`. User Story 2 set P-TOKEN-02 to `conformance_checked` (its rule is SQL). Now: 13 proved, 4 bounded, 2 conformance_checked (2026-12-11).
+P-AUDIT-03 is `conformance_checked`: the broker invariant probe checks it at runtime; no model proves it.
+P-TOKEN-02 is `conformance_checked`: the rule is SQL; the conformance check `mbt-run-tokens` links the model to it.
+Each property with level dev, test, or prod has a runtime check (probe or history validation).
+`task verify:coverage` passes. `task verify:ci` (part `ci-tools`) fails on a coverage gap (FR-011).

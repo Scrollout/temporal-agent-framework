@@ -1,0 +1,40 @@
+# Bounded exhaustive tests (spec 002, User Story 3; FR-007, research.md R4). exhaustive_check.py reads this file.
+#
+# Kani cannot check these functions within the pr budget, even at a 1-byte input (kani.yaml, `blocked`).
+# Each test below checks the property of the Kani harness for every input up to a bound over a small alphabet.
+# It is no proof for all inputs: the property status is `bounded`, not `proved` (properties.yaml).
+#
+# checks:   one entry per check of properties.yaml (kind bounded_test).
+#   slice:      the Cargo project of the test.
+#   test:       the unit test path in the library crate (`cargo test --lib -- <test> --exact`).
+#   bound:      the key in bounds.yaml `exhaustive_length`. The test reads it as EXHAUSTIVE_LENGTH_<KEY>.
+#   alphabet:   the inputs of the test, as properties.yaml records them.
+# Seeded defects of these tests: mutants/exhaustive.yaml.
+#
+# Measured 2026-12-11, debug test build, one test at a time (seconds of the test / peak MiB of the run):
+#   redact: 5 symbols 3.5 s, 6 symbols 78 s / 52; sanitize_reason: 4 symbols 1.9 s, 5 symbols 31 s / 99;
+#   format_token: 2 bytes 0.1 s, 3 bytes 30 s / 72. The build of the test binary comes on top (bounds.yaml).
+checks:
+  - id: exhaustive-redact
+    slice: libs/telemetry
+    test: exhaustive::redact_hides_every_marker_up_to_the_bound
+    bound: redact
+    alphabet: >-
+      Every string of up to n symbols of 19: r t k _ s - a n x 7, a space, é, = : " ., and the
+      symbols rtk_, sk-ant-, token.
+
+  - id: exhaustive-sanitize-reason
+    slice: services/agent-runtime
+    test: workflows::run::exhaustive::sanitize_reason_hides_markers_and_cuts_up_to_the_bound
+    bound: sanitize_reason
+    alphabet: >-
+      Every raw message of up to n symbols of 16: r t k _ s - a n x 7, a space, a tab, U+3000, é, and the
+      symbols rtk_, sk-ant-; with each of 3 labels (both workflow labels, and 496 characters).
+
+  - id: exhaustive-token-format
+    slice: services/credential-broker
+    test: tokens::validate::exhaustive::format_token_is_well_formed_up_to_the_bound
+    bound: token_format
+    alphabet: >-
+      Each value of the first n of the 32 random bytes (the rest 0xfb), and each value of each single byte
+      (the rest 0x00, then 0xff).

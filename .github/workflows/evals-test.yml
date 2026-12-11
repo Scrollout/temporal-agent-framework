@@ -2,6 +2,7 @@
 # Flow: CI builds the images (ci.yml) → tools/promote.sh test <run-id> → commit and push → ArgoCD syncs
 # k3s-ci → this workflow waits until k3s-ci runs the overlay digests, measures, and checks the result
 # against tools/evals/results/test-baseline.json (tools/evals/RUBRIC.md, Gate).
+# After the gate: `task verify:runtime` checks the runs that the gate started (spec 002 FR-022a, T058).
 # Runs only on the self-hosted runner with the labels `self-hosted` and `k3s-ci`. One-time runner setup:
 # tools/evals/README.md, "CI gate on test". Never measure prod: the harness uses the test-only mock model.
 # No pull_request trigger: code from a pull request never runs on the self-hosted runner.
@@ -62,8 +63,27 @@ jobs:
       - name: Wait for the promoted digests
         run: task evals:wait-deployed -- --context "$EVAL_KUBE_CONTEXT" --environment "$EVAL_ENVIRONMENT" --timeout 1200
       # Measure, then check against the test baseline. Exit 1 on a regression fails the workflow.
+      # The IDs of the runs that the gate starts go to a file outside the checkout, for verify:runtime.
       - name: Measure and gate
-        run: task evals:gate -- --context "$EVAL_KUBE_CONTEXT" --environment "$EVAL_ENVIRONMENT"
+        run: >-
+          task evals:gate -- --context "$EVAL_KUBE_CONTEXT" --environment "$EVAL_ENVIRONMENT"
+          --run-ids-out "$RUNNER_TEMP/gate-run-ids"
+      # Runtime checks of spec 002 (FR-022a): the probes, the history validation, and the token check of
+      # the gate runs only; no synthetic runs of its own. The histories go to a temporary directory on this
+      # runner and are deleted; only the result files leave it. The time stays inside the job timeout.
+      # Tools: pinned with checksums (verify:setup reads the pins of ci.yml); the cache is outside the checkout.
+      - name: Verification tools
+        env:
+          VERIFY_TOOLS: python quint
+          VERIFY_CACHE: ${{ runner.temp }}/verify-cache
+        run: task verify:setup
+      - name: Runtime verification of the gate runs
+        timeout-minutes: 15
+        env:
+          VERIFY_CACHE: ${{ runner.temp }}/verify-cache
+        run: >-
+          task -x verify:runtime -- --context "$EVAL_KUBE_CONTEXT" --environment "$EVAL_ENVIRONMENT"
+          --run-ids-file "$RUNNER_TEMP/gate-run-ids"
       # The result for review: to make it the new baseline, copy it to results/test-baseline.json and commit.
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -72,3 +92,11 @@ jobs:
           path: tools/evals/results/test-latest.json
           if-no-files-found: ignore
           retention-days: 90
+      # Only the result files (*.json): the check logs can quote a history, so they stay on the runner (FR-022a).
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verification-runtime-test-${{ github.sha }}
+          path: tools/verification/results/*.json
+          if-no-files-found: ignore
+          retention-days: 30

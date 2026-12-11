@@ -725,6 +725,12 @@ def target_error(args: argparse.Namespace) -> str | None:
     return None
 
 
+def write_run_ids(path: Path, run_ids: list[str]) -> None:
+    """The IDs of the runs this measure started, one per line: `task verify:runtime --run-ids-file`
+    checks only these runs (spec 002 FR-022a). Run IDs only: no prompt, no output."""
+    path.write_text("".join(f"{r}\n" for r in run_ids), encoding="utf-8")
+
+
 def cmd_measure(args: argparse.Namespace) -> int:
     if error := target_error(args):
         print(error, file=sys.stderr)
@@ -743,6 +749,8 @@ def cmd_measure(args: argparse.Namespace) -> int:
         mem = measure_run_memory(stack, args.concurrent, args.node_exec, args.vm_pattern)
     finally:
         stack.close()
+        if args.run_ids_out:
+            write_run_ids(Path(args.run_ids_out), stack.run_ids)
     nodes = stack.kube.raw("/api/v1/nodes")["items"]
     results = {
         "meta": {
@@ -915,6 +923,8 @@ def measure_args(m: argparse.ArgumentParser) -> None:
     m.add_argument("--vm-pattern", default=os.environ.get("EVAL_VM_PATTERN", r"qemu-system|virtiofsd"),
                    help="regex of the microVM processes on the node")
     m.add_argument("--out", help="default: results/<env>-latest.json; `-` for stdout")
+    m.add_argument("--run-ids-out", default=os.environ.get("EVAL_RUN_IDS_FILE"),
+                   help="write the IDs of the started runs to this file (for task verify:runtime)")
 
 
 def main(argv: list[str] | None = None) -> int:

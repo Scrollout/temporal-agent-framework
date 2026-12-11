@@ -6,6 +6,8 @@
 //!   only the public port has an edge). A reconciler starts the workflow
 //!   of runs that have none (T121). SIGTERM or SIGINT stops it: no new
 //!   connections, open requests get a bounded drain time, then telemetry is flushed.
+//!   An invariant probe timer (spec 002, FR-022) fills `GET /internal/v1/invariants` and
+//!   `GET /internal/v1/health` on the ingest port.
 //! - `migrate` (admin process, factor XII; the T026 Job): applies the embedded `migrations/`
 //!   with the login from `DATABASE_URL` (`control_api`), then exits.
 //!
@@ -18,7 +20,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use control_api::config::{self, MigrateConfig, ServeConfig};
-use control_api::temporal::TemporalStarter;
+use control_api::invariants::{Prober, Probes};
+use control_api::temporal::{TemporalHealthCheck, TemporalStarter};
 use sqlx::postgres::PgPoolOptions;
 use temporalio_client::{Client, ClientOptions, ConnectionOptions, Url};
 use tokio::sync::watch;
@@ -134,6 +137,11 @@ async fn serve() -> Result<(), String> {
         tracing::info!("shutdown requested before the Temporal connection was ready");
         return Ok(());
     };
+    let temporal_health = Arc::new(TemporalHealthCheck::new(
+        client.clone(),
+        &cfg.temporal.namespace,
+        &cfg.temporal.task_queue_prefix,
+    ));
     let starter: Arc<dyn control_api::WorkflowStarter> = Arc::new(TemporalStarter::new(
         client,
         &cfg.temporal.task_queue_prefix,
@@ -163,7 +171,22 @@ async fn serve() -> Result<(), String> {
         shutdown.clone(),
     ));
 
-    let routers = control_api::routers(cfg.api, pool, starter);
+    // Invariant probe and dependency health (spec 002, FR-022): at startup, then at an interval.
+    // Readiness and liveness stay on the TCP port: the result is a signal, not an outage.
+    let probes = Arc::new(Probes::new(cfg.invariants.interval));
+    let prober = tokio::spawn(
+        Prober::new(
+            pool.clone(),
+            probes.clone(),
+            cfg.invariants,
+            cfg.api.max_running_runs,
+            temporal_health,
+            &telemetry::meter(control_api::http::metrics::METER_NAME),
+        )
+        .run(shutdown.clone()),
+    );
+
+    let routers = control_api::routers(cfg.api, pool, starter).with_probes(probes);
     let graceful = |mut stop: watch::Receiver<bool>, api: &'static str| async move {
         let _ = stop.wait_for(|s| *s).await;
         tracing::info!(api, "shutdown signal received: draining open requests");
@@ -189,6 +212,7 @@ async fn serve() -> Result<(), String> {
         ),
     }
     reconciler.abort();
+    prober.abort();
     tracing::info!("control-api stopped");
     Ok(())
 }

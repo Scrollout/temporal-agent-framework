@@ -39,6 +39,10 @@ tracing-core = "0.1"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["std", "fmt", "registry"] }
 jsonschema = { version = "0.61", default-features = false }
 serde_yaml = "0.9"
+# Conformance test (spec 002, T028). Versions: QUINT_CONNECT_VERSION, ITF_VERSION in .github/workflows/ci.yml.
+quint-connect = "=0.1.2"
+itf = "=0.4.0"
+anyhow = "1"
 
 [[test]]
 name = "access_control"
@@ -51,3 +55,20 @@ path = "tests/contract/broker_api.rs"
 [[test]]
 name = "credential_probe"
 path = "tests/security/credential_probe.rs"
+
+[[test]]
+name = "invariants"
+path = "tests/integration/invariants.rs"
+
+[[test]]
+name = "invariants_api"
+path = "tests/contract/invariants_api.rs"
+
+[[test]]
+name = "conformance_run_tokens"
+path = "tests/conformance/run_tokens.rs"
+
+# `kani`: the Kani proofs (internal/tokens/validate.rs). `kani_mutant`: the seeded defects of the
+# proofs (tools/verification/mutants/kani.yaml). Normal and release builds set neither (spec 002, FR-015a).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(kani_mutant, values(any()))'] }

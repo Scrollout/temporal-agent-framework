@@ -5,8 +5,9 @@
 #   The service never uses the migration login (research R10 "Logins").
 # Secret control-api-ingest (key: token) comes from ../create-ingest-secret.sh. Never in git.
 #   agent-runtime mounts the same Secret. It is a mounted file, never an env value.
-# No HTTP health endpoint exists: probes check the TCP port. The port opens only after the
-# database and Temporal connections are ready.
+# Readiness and liveness check the TCP port. The port opens only after the database and Temporal
+# connections are ready. GET /internal/v1/health (port 8081, spec 002) is for operators and
+# `task verify:probe`; the kubelet probes never use it, so a slow dependency is no outage loop.
 # Graceful stop: the process drains open requests for CONTROL_API_DRAIN_TIMEOUT_SECS (at most 10 s;
 # event streams never end by themselves), then flushes telemetry (up to 15 s). The service accepts
 # no larger drain time: 10 s + 15 s + 5 s slack = terminationGracePeriodSeconds (T193; a test in

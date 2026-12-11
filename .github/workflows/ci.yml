@@ -53,6 +53,30 @@ env:
   # gitleaks pin. The checksum is the SHA256 of gitleaks_<version>_linux_x64.tar.gz of that release.
   GITLEAKS_VERSION: 8.30.1
   GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+  # Formal verification pins (spec 002, T001). tools/verification/setup.sh reads them from this block.
+  # Each checksum is the SHA256 of the release asset named in the comment (linux x86_64).
+  # Quint: the standalone binary, not the npm package. Its npm tree has open tar advisories, and
+  # without a lockfile its dependencies float (FR-014).
+  QUINT_VERSION: 0.35.0
+  QUINT_SHA256: 97168714b661bda7383383f1104e1482d2fc5bda245ac8f49d292c17464c0b39 # quint-linux-amd64
+  # The Rust evaluator of `quint run` and `quint test`. Quint 0.35.0 asks for v0.8.0 (QUINT_EVALUATOR_VERSION in its source).
+  QUINT_EVALUATOR_VERSION: 0.8.0
+  QUINT_EVALUATOR_SHA256: 774020b648a887f511d040fd564a8223c62a996b80f8dc50ea24d8630235be51 # quint_evaluator-x86_64-unknown-linux-gnu.tar.gz
+  # Apalache: the default of Quint 0.35.0 (DEFAULT_APALACHE_VERSION_TAG), not the newest 0.63.0.
+  # Quint runs TLC from the same apalache.jar, so TLC needs no own pin.
+  APALACHE_VERSION: 0.62.4
+  APALACHE_SHA256: 8ac8488422c30d552735bae11b92a2d014d8e02e8608702acc08f9a2d8a9abb2 # apalache.tgz
+  # Eclipse Temurin JDK for Apalache and TLC.
+  JDK_VERSION: 21.0.13.1+2
+  JDK_SHA256: bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e # OpenJDK21U-jdk_x64_linux_hotspot_<v with _ for +>.tar.gz
+  # Kani: the bundle for `cargo kani setup --use-local-bundle`; the kani-verifier crate has the same version.
+  KANI_VERSION: 0.68.0
+  KANI_SHA256: 32e2b484d73ede0bbf64a2cf0879c4259422497d8aec4ee67d448de9ae7843d3 # kani-<v>-x86_64-unknown-linux-gnu.tar.gz
+  CARGO_MUTANTS_VERSION: 27.1.0
+  CARGO_MUTANTS_SHA256: dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e # cargo-mutants-x86_64-unknown-linux-gnu.tar.gz
+  # Rust crates of the conformance drivers (dev-dependencies). Each slice's Cargo.lock pins the checksum.
+  QUINT_CONNECT_VERSION: 0.1.2
+  ITF_VERSION: 0.4.0
 
 jobs:
   changes:
@@ -60,6 +84,8 @@ jobs:
     # overlay image pins (a promotion commit of tools/promote.sh). Then the build, test and image jobs
     # skip; the cheap checks (contracts, config-rollout, network-api-address, ...) always run.
     # A push also needs a successful ci.yml run of its base commit; else that code has no image-digests yet.
+    # `verify` (spec 002) is true if a change touches a model, a seeded defect, a conformance test, or a code
+    # file of the coverage list; then the job `verify` runs the formal checks.
     # Rules and tests: tools/checks/ci-changes.sh, tools/checks/test-ci-changes.sh.
     name: changes
     runs-on: ubuntu-latest
@@ -68,6 +94,7 @@ jobs:
       actions: read   # gh run list: the conclusion of the base run
     outputs:
       code: ${{ steps.detect.outputs.code }}
+      verify: ${{ steps.detect.outputs.verify }}   # spec 002: run the formal checks (job verify)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -384,7 +411,7 @@ jobs:
           version: ${{ env.TASK_VERSION }}
           checksum: ${{ env.TASK_SHA256 }}
       # kubectl (with kustomize) is preinstalled on ubuntu-latest. The check renders offline; no cluster.
-      - run: kubectl version --client && task config-rollout && task network-api-address
+      - run: kubectl version --client && task config-rollout && task network-api-address && task probe-network
 
   typespec:
     # One job per API directory. The control-api name `typespec` becomes `typespec (<dir>)`.
@@ -415,13 +442,89 @@ jobs:
       # npm ci, build, check that openapi.yaml is up to date, Redocly lint.
       - run: task ci
 
+  verify:
+    # Formal verification (spec 002; FR-011, FR-023). Commands: tools/verification/Taskfile.yml.
+    # One parallel job per part of `task verify:ci` (matrix `part`), so the pull request checks fit SC-004
+    # (10 min): tools (Python tool tests, coverage), models (Quint, model mutants), kani (proofs), kani-mutants,
+    # exhaustive (bounded exhaustive tests and their mutants), conformance (model traces against the code of each
+    # slice; PostgreSQL in Docker, Temporal CLI download), code-defects (seeded code defects). Local runs keep the
+    # parts in sequence.
+    # Each job always runs, so `image` can need `verify` (all parts). Its steps run only if `verify` of the
+    # `changes` job is true: a change to a model, a seeded defect, a conformance test, the tool, its pins, or a
+    # code file that tools/verification/properties.yaml names (rules: tools/checks/ci-changes.sh). Else the job
+    # passes at once.
+    # Gate: each part fails on its checks. verify:ci-tools also fails on a coverage gap (FR-011).
+    name: verify-${{ matrix.part }}
+    needs: [changes]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: tools, tools: python, rust: false }
+          - { part: models, tools: python jdk quint apalache, rust: false }
+          - { part: kani, tools: python kani, rust: true }
+          - { part: kani-mutants, tools: python kani, rust: true }
+          - { part: exhaustive, tools: python, rust: true }
+          - { part: conformance, tools: python quint, rust: true }
+          - { part: code-defects, tools: python quint, rust: true }
+    env:
+      RUN: ${{ needs.changes.outputs.verify == 'true' }}
+      PART: ${{ matrix.part }}
+    steps:
+      - name: No verification change
+        if: env.RUN != 'true'
+        run: echo "No model, seeded defect, conformance test, or covered code changed. The formal checks do not run."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.RUN == 'true'
+        with:
+          persist-credentials: false
+      # The Rust parts build credential-broker and agent-runtime, which use the private telemetry git tag.
+      - name: Allow cargo to fetch the private telemetry tag
+        if: env.RUN == 'true' && matrix.rust
+        run: |
+          git config --global url."https://x-access-token:${{ github.token }}@github.com/".insteadOf "https://github.com/"
+          echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
+      - name: Install protoc (the Temporal SDK build needs it)
+        if: env.RUN == 'true' && matrix.rust
+        run: for _ in 1 2 3; do sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev && break; sleep 10; done; command -v protoc
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: env.RUN == 'true'
+        with:
+          python-version: "3.14"
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        if: env.RUN == 'true'
+        with:
+          version: ${{ env.TASK_VERSION }}
+          checksum: ${{ env.TASK_SHA256 }}
+      # Fetches the pinned tools of this part (env block above) and checks each SHA-256 (exit 3 on a mismatch).
+      - if: env.RUN == 'true'
+        env:
+          VERIFY_TOOLS: ${{ matrix.tools }}
+        run: task verify:setup
+      - if: env.RUN == 'true'
+        run: task "verify:ci-$PART"
+      # FR-016a: no result leaves the runner with a secret marker. Runs also if the part failed.
+      - name: Secret guard on the results
+        id: guard
+        if: ${{ !cancelled() && env.RUN == 'true' }}
+        run: task verify:secret-guard
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && env.RUN == 'true' && steps.guard.outcome == 'success' }}
+        with:
+          name: verification-results-${{ matrix.part }}
+          path: tools/verification/results/
+          retention-days: 30
+
   image:
     # One image per deployable, built once from its own directory, tagged by digest.
     # The same digest is promoted from test to prod (SC-007).
     # Each matrix entry needs its Containerfile: a missing one fails the job (T093, T197).
     # mock-model is test-only: deploy it in dev and test, never in prod.
+    # It needs `verify`: an image digest comes only from a commit with passed formal checks (FR-023).
     name: image-${{ matrix.name }}
-    needs: [changes, rust, node, api-fuzz]
+    needs: [changes, rust, node, api-fuzz, verify]
     if: github.event_name == 'push' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     permissions:

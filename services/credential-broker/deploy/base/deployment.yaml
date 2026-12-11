@@ -2,7 +2,8 @@
 # Secret credential-broker-credential (key: credential) is created by ../create-credential-secret.sh. Never in git.
 # Secret credential-broker-db-app (key: password) comes from create-postgres-secret.sh.
 # Environment values (kind, upstream, TTL, limit, telemetry) come from the overlays via ConfigMap credential-broker-config.
-# No HTTP health endpoint exists: probes check the TCP ports.
+# Readiness and liveness check the TCP ports. GET /internal/v1/health (token API port 8081,
+# spec 002) is for operators and `task verify:probe`; the kubelet probes never use it.
 # Two ports (T188): `http` serves the model proxy (sandboxes), `token-api` the token API (agent-runtime only,
 # NetworkPolicy credential-broker). The overlays set BROKER_TOKEN_API_LISTEN_ADDR to the `token-api` port.
 apiVersion: apps/v1

@@ -685,3 +685,54 @@ async fn reconciler_ends_a_rejected_run_and_keeps_an_unknown_one() {
     assert_eq!(stored(&db, &unknown).await.state, RunState::Running);
     db.finish().await;
 }
+
+/// Spec 002 (data-model.md "DependencyHealth"): the Temporal side of `GET /internal/v1/health`.
+/// `temporal` is a describe call on the namespace; `worker` needs a poller on `<prefix>.runs`.
+#[tokio::test]
+async fn health_check_describes_the_namespace_and_the_pollers_of_the_run_queue() {
+    use control_api::health::{DependencyStatus, TemporalHealth};
+    use control_api::temporal::TemporalHealthCheck;
+    use temporalio_client::NamespacedClient;
+    use temporalio_common::protos::temporal::api::enums::v1::TaskQueueKind;
+    use temporalio_common::protos::temporal::api::taskqueue::v1::TaskQueue;
+    use temporalio_common::protos::temporal::api::workflowservice::v1::PollWorkflowTaskQueueRequest;
+
+    let env = start_temporal().await;
+    let client = env.client().clone();
+    let namespace = client.namespace();
+    let health = TemporalHealthCheck::new(client.clone(), &namespace, PREFIX);
+    assert_eq!(health.temporal().await, DependencyStatus::Ok);
+    // No worker polls the run task queue yet.
+    assert_eq!(health.worker().await, DependencyStatus::Unreachable);
+
+    let unknown = TemporalHealthCheck::new(client.clone(), "no-such-namespace", PREFIX);
+    assert_eq!(unknown.temporal().await, DependencyStatus::Unreachable);
+
+    // A long poll on the run task queue stands in for the agent-runtime worker.
+    let mut service = client.connection().workflow_service();
+    let poll = PollWorkflowTaskQueueRequest {
+        namespace: namespace.clone(),
+        task_queue: Some(TaskQueue {
+            name: format!("{PREFIX}.runs"),
+            kind: TaskQueueKind::Normal as i32,
+            ..Default::default()
+        }),
+        identity: "health-test-poller".to_owned(),
+        ..Default::default()
+    };
+    let poller = tokio::spawn(async move {
+        let _ = service
+            .poll_workflow_task_queue(temporalio_client::tonic::Request::new(poll))
+            .await;
+    });
+    let mut status = DependencyStatus::Unreachable;
+    for _ in 0..50 {
+        status = health.worker().await;
+        if status == DependencyStatus::Ok {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(status, DependencyStatus::Ok, "the poller is seen");
+    poller.abort();
+}

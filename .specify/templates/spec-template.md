@@ -103,6 +103,26 @@
 - **[Entity 1]**: [What it represents, key attributes without implementation]
 - **[Entity 2]**: [What it represents, relationships to other entities]
 
+### Formal Properties *(mandatory if the feature has a protocol or credential property)*
+
+<!--
+  Constitution 3.1.0, Principle VII: each protocol property and each credential property that a
+  spec lists has a formal check, with at least one seeded defect that makes the check fail.
+  Effective once the 3.1.0 amendment is approved. Until then, this section is optional.
+
+  List each property of the feature that a protocol or the credential depends on.
+  - Kind: safety (a bad state never happens), liveness (a good state eventually happens),
+    or function (a rule of one function for all inputs up to a bound).
+  - Formal check: "yes" for each protocol or credential property. "no" needs a reason.
+  - Reuse an existing ID of tools/verification/properties.yaml if the property already exists.
+  - If the feature changes a modelled protocol: the plan updates the model first.
+  - If the feature has no protocol or credential property: write "None" and the reason.
+-->
+
+| ID | Property | Kind | Formal check | Source |
+| --- | --- | --- | --- | --- |
+| [P-AREA-NN] | [One rule, e.g. "A final run state never changes"] | [safety \| liveness \| function] | [yes \| no: reason] | [FR-### or entity] |
+
 ## Success Criteria *(mandatory)*
 
 <!--

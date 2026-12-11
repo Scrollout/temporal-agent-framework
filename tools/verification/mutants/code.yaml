@@ -1,0 +1,75 @@
+# Code mutants (task verify:code-mutants, T061; research.md R5; spec FR-015). Weekly only (profile full).
+# code_mutants.py runs cargo-mutants (pin CARGO_MUTANTS_VERSION in ci.yml) on each slice below, one mutant at a
+# time (--jobs 1), with the conformance test of the slice as the test command. A killed mutant fails the test.
+#
+# Scope: each Rust file (`.rs`) of the `code` lists of properties.yaml must be in the `files` of a slice or in
+# `excluded` with a reason. Else the check exits 3: a new code file needs a decision here.
+#
+# Slice fields:
+#   slice      the directory under services/.
+#   test       the conformance test target (`cargo test --test <test> -- --ignored`).
+#   database   the variable of tools/with-postgres.sh (a throwaway PostgreSQL for the whole run), or none.
+#   files      the mutated files, relative to the slice.
+#   examine    cargo-mutants --re: the functions that the conformance driver calls, directly or through others.
+#              A mutant elsewhere in the file cannot fail the conformance test.
+#   exclude    cargo-mutants --exclude-re (optional), e.g. the Kani proofs and the kani_mutant variants.
+#   allow      surviving mutants that do not fail the check: `mutant` (a regex on "<file>: <description>",
+#              without line and column) and `reason` (why no conformance step can see it). Each needs a reason.
+# A surviving mutant that no `allow` entry matches fails the check (exit 1).
+slices:
+  - slice: control-api
+    test: conformance_run_store
+    database: CONTROL_API_TEST_DATABASE_URL
+    files: [internal/store/mod.rs]
+    # The driver calls start, append_chunks, set_final_state, get, chunks_after (tests/conformance/run_store.rs).
+    # RunState::is_final: only the HTTP handlers call it (smoke run 2026-12-11: its mutant survived).
+    examine: >-
+      \bRunStore::(start|begin|get|append_chunks|chunks_after|set_final_state)\b|\bget_in\b|\bparse_state\b|\bis_uuid\b|\bRunState::(as_str|parse)\b|\bFinalState::(state|reason)\b
+    allow: []
+
+  - slice: agent-runtime
+    test: conformance_run_workflow
+    files: [internal/workflows/run.rs]
+    # The driver runs RunWorkflow with fake activities; it compares the attempts, the reported state, and the
+    # result. The retry options decide the attempts. The reason text (sanitize_reason, failure_reason) is not
+    # compared: exhaustive-sanitize-reason and the unit tests check it.
+    examine: >-
+      \bRunWorkflow::(run|stop|state)\b|\b(execute_options|short_options|report_options|execute_timeouts)\b
+    exclude: '\bproofs::|run\.rs:313:'
+    allow: []
+
+excluded:
+  - file: services/control-api/internal/http/ingest.rs
+    reason: The conformance driver calls the store, not the HTTP handlers. The contract tests (tests/contract/ingest_api.rs) cover them.
+  - file: services/control-api/internal/http/runs.rs
+    reason: The conformance driver calls the store, not the HTTP handlers. The contract tests (tests/contract/runs_api.rs) cover them.
+  - file: services/control-api/internal/http/stop.rs
+    reason: The conformance driver calls the store, not the HTTP handlers. The contract tests (tests/contract/stop_api.rs) cover them.
+  - file: services/control-api/internal/reconcile.rs
+    reason: No conformance driver covers the reconciler (P-REC-01 is a model and probe property). Its integration tests cover it.
+  - file: services/control-api/internal/temporal.rs
+    reason: No conformance driver covers the Temporal client. tests/integration/workflow_starter.rs covers it.
+  - file: services/credential-broker/internal/tokens/mod.rs
+    reason: The conformance driver of the broker replays the token and audit SQL directly, not the Rust code (tests/conformance/run_tokens.rs).
+  - file: services/credential-broker/internal/proxy/mod.rs
+    reason: The conformance driver of the broker replays the token and audit SQL directly, not the Rust code (tests/conformance/run_tokens.rs).
+  - file: services/credential-broker/internal/tokens/validate.rs
+    reason: No conformance driver calls it. kani-token-validation and kani-mutants check it (P-FN-03, P-FN-04).
+  - file: services/credential-broker/internal/tokens/validate_exhaustive.rs
+    reason: A bounded exhaustive test, not product code.
+  - file: services/credential-broker/tests/integration/invariants.rs
+    reason: A test, not product code.
+  - file: services/agent-runtime/internal/activities/mod.rs
+    reason: The conformance driver replaces the activities with scripted fakes (tests/conformance/run_workflow.rs).
+  - file: services/agent-runtime/internal/activities/sandbox.rs
+    reason: The conformance driver replaces the activities with scripted fakes (tests/conformance/run_workflow.rs).
+  - file: services/agent-runtime/internal/activities/token.rs
+    reason: The conformance driver replaces the activities with scripted fakes (tests/conformance/run_workflow.rs).
+  - file: services/agent-runtime/internal/workflows/run_exhaustive.rs
+    reason: A bounded exhaustive test, not product code.
+  - file: libs/telemetry/src/lib.rs
+    reason: The slices use telemetry by version tag, so a mutant here reaches no conformance test. exhaustive-mutants and kani-mutants cover it.
+  - file: libs/telemetry/src/kani.rs
+    reason: Kani harnesses, not product code.
+  - file: libs/telemetry/src/exhaustive.rs
+    reason: A bounded exhaustive test, not product code.

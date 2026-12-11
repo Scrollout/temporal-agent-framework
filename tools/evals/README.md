@@ -73,6 +73,7 @@ Do this once. Nothing in the repository registers the runner or creates its cred
 
    It grants: get Deployments, ConfigMaps, Services; get and list pods; port-forward in `agents`;
    list pods in `agents-sandbox`; list nodes and node and pod metrics. No write access to any object.
+   For `task verify:runtime` (spec 002): exec into the pods of `platform` (`temporal-admintools`, to read workflow histories).
 3. **Kubeconfig** with only the context `k3s-ci` and the `evals-gate` token.
    Build it on a workstation with an admin context, then copy it to the runner host:
 

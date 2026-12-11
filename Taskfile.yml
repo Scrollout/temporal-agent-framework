@@ -1,6 +1,6 @@
 # Single entry point for local runs and CI. `task --list` shows every task.
 # Each component has its own Taskfile.yml and runs on its own (ADR-0006); this file includes them.
-# e.g. `task control-api:test`, `task ui:lint`, `task control-api:api:ci`.
+# e.g. `task control-api:test`, `task ui:lint`, `task control-api:api:ci`, `task verify:coverage`.
 # CI calls the same tasks (.github/workflows/ci.yml); the Task version is pinned there (TASK_VERSION).
 version: "3"
 
@@ -29,6 +29,9 @@ includes:
   evals:
     taskfile: ./tools/evals
     dir: ./tools/evals
+  verify:
+    taskfile: ./tools/verification
+    dir: ./tools/verification
 
 tasks:
   contracts:
@@ -50,6 +53,10 @@ tasks:
   network-api-address:
     desc: Render the dev, test and prod network overlays offline; the API server address patch must apply (T189)
     cmd: tools/checks/network-api-address.py
+
+  probe-network:
+    desc: Test the probe network check, then render the dev, test and prod overlays offline; /internal/v1 probe endpoints reachable from agents only, never from agents-sandbox or an edge (spec 002, FR-022)
+    cmd: tools/checks/test-probe-network.sh
 
   promote:
     desc: Test the prod gating of tools/promote.sh offline (fake gh, temp Git repository; T179)
@@ -117,7 +124,7 @@ tasks:
 
   shellcheck:
     desc: Lint project shell scripts (not the vendored .specify/)
-    cmd: shellcheck tools/*.sh tools/checks/*.sh tools/e2e/*.sh deploy/environments/*/*.sh services/*/deploy/*.sh
+    cmd: shellcheck tools/*.sh tools/checks/*.sh tools/verification/*.sh tools/e2e/*.sh deploy/environments/*/*.sh services/*/deploy/*.sh
 
   knowledge:
     desc: Validate the OKF knowledge bundle in knowledge/ (warnings fail) and check that docs/knowledge-graph.md is current. Needs PyYAML (tools/knowledge-requirements.txt)
@@ -131,13 +138,14 @@ tasks:
     cmd: python3 tools/knowledge-graph.py knowledge
 
   checks:
-    desc: All repository-level checks
+    desc: "All repository-level checks (light). Formal checks run apart: task verify (tools from task verify:setup)"
     cmds:
       - task: contracts
       - task: knowledge
       - task: no-sql-in-code
       - task: config-rollout
       - task: network-api-address
+      - task: probe-network
       - task: promote
       - task: ci-changes
       - task: shellcheck

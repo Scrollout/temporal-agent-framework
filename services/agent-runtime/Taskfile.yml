@@ -30,11 +30,34 @@ tasks:
     desc: Run all tests (workflow tests use the Temporal CLI dev server)
     cmd: cargo test
 
+  conformance:
+    desc: "Model-based conformance test of RunWorkflow (spec 002, T029): CONFORMANCE_TRACES (default 1000) traces of verification/run_workflow_mbt.qnt run on the Temporal CLI dev server with scripted fake activities, stop signals, and a worker restart per batch. Needs quint (task verify:setup); QUINT_SEED repeats a run"
+    # Quint: VERIFY_BIN (the cache of task verify:setup), else quint on PATH. Task ignores PATH in `env:`.
+    cmd: >-
+      PATH="${VERIFY_BIN:-${VERIFY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/temporal-verify}/bin}:$PATH"
+      QUINT_HOME="${QUINT_HOME:-${VERIFY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/temporal-verify}/quint-home}"
+      cargo test --test conformance_run_workflow -- --ignored --nocapture
+
   coverage:
     desc: Run all tests with line coverage (cargo-llvm-cov); fail below 86% lines or 84% regions (measured 2026-12-11, minus 2 points). Needs cargo-llvm-cov 0.9.4
     cmds:
       - rustup component add llvm-tools-preview
       - cargo llvm-cov --summary-only --fail-under-lines 86 --fail-under-regions 84
+
+  kani:
+    desc: "Kani proofs of sanitize_reason (internal/workflows/run.rs; spec 002, P-FN-02). Slow: each sanitize harness needs over 5 min and up to 3 GiB even at 1 byte, so verify:kani does not run them (tools/verification/kani.yaml). Needs cargo-kani: task verify:setup, then eval \"$(tools/verification/setup.sh env)\""
+    # <harness>=<unwind limit>. KANI_INPUT_BYTES_SANITIZE_REASON sets the input bound (default 16 bytes).
+    vars:
+      HARNESSES: >-
+        workflows::run::proofs::utf8_rule_matches_core=6
+        workflows::run::proofs::sanitize_reason_hides_a_marker_in_any_word=30
+        workflows::run::proofs::sanitize_reason_cuts_long_reasons=520
+        workflows::run::proofs::sanitize_reason_hides_secret_markers=108
+    env:
+      CARGO_BUILD_JOBS: "4"
+    cmds:
+      - for: {var: HARNESSES}
+        cmd: cargo kani --lib -Z stubbing --exact --harness {{splitList "=" .ITEM | first}} --default-unwind {{splitList "=" .ITEM | last}}
 
   coverage-report:
     desc: After the coverage task, write the HTML report to target/llvm-cov/html/, print the totals as Markdown, and fail if lines or branches (regions) dropped over 1 point below tools/coverage-baseline.json. COVERAGE_UPDATE=1 records the current values

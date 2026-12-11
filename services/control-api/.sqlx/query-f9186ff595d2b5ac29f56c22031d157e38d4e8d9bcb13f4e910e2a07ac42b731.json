@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Moves a running run to a final state once (data-model.md Run.state, Run.ended_at; FR-005,\n-- FR-006). Final states never change: no row is updated if the run already ended, is unknown,\n-- or belongs to another owner. If no row is returned: read get.sql to tell these apart.\n-- failure_reason is stored only with failed.\n-- ended_at is clock_timestamp(), not now(): if an append holds the run row lock, this update\n-- waits. now() is the transaction start, so ended_at could be before a chunk of that append\n-- (probe P-CHUNK-01). clock_timestamp() is read when the row is updated, after the lock wait.\n-- $1 id (UUID text), $2 state (completed | stopped | failed), $3 failure_reason (nullable).\nUPDATE runs\nSET\n    state = $2,\n    failure_reason = CASE WHEN $2 = 'failed' THEN $3 END,\n    ended_at = clock_timestamp()\nWHERE id = $1::text::uuid\n  AND state = 'running'\n  AND $2 IN ('completed', 'stopped', 'failed')\nRETURNING id::text AS \"id!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "f9186ff595d2b5ac29f56c22031d157e38d4e8d9bcb13f4e910e2a07ac42b731"
+}

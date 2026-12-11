@@ -27,6 +27,7 @@
 #   E2E_SANDBOX_NS     namespace of the sandbox pods (default: agents-sandbox)
 #   E2E_PLATFORM_NS    namespace of Temporal and the collector (default: platform)
 #   E2E_EDGE_HOST      host of the NodePort edges, e.g. 192.168.1.50 (default: first node InternalIP)
+#   E2E_RUN_IDS_FILE   append the ID of each run this script starts to this file (verify:runtime, T056)
 set -euo pipefail
 
 ctx="${E2E_KUBE_CONTEXT:-}"
@@ -35,7 +36,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --context) ctx="${2:?--context needs a value}"; shift 2 ;;
     --namespace) ns="${2:?--namespace needs a value}"; shift 2 ;;
-    -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -143,7 +144,10 @@ start_run() { # start_run <prompt> -> prints "<http-status> <body-file>"
     --data "$(jq -cn --arg p "$1" '{prompt:$p}')")"
   # Track the IDs of the runs this script creates: the credential checks read only these runs,
   # not every run in the list (GET /v1/runs), which can hold runs of other clients.
-  if [ "$code" = 201 ]; then jq -r .id "$out" >>"$tmp/run-ids"; fi
+  if [ "$code" = 201 ]; then
+    jq -r .id "$out" >>"$tmp/run-ids"
+    if [ -n "${E2E_RUN_IDS_FILE:-}" ]; then jq -r .id "$out" >>"$E2E_RUN_IDS_FILE"; fi
+  fi
   echo "$code $out"
 }
 

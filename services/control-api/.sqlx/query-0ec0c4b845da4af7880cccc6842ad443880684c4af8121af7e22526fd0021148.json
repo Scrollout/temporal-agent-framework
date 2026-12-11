@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Bounds each statement of the current transaction (is_local = true), e.g. the probe call\n-- (spec 002, data-model.md InvariantProbe.statement_timeout). $1 timeout in milliseconds.\nSELECT set_config('statement_timeout', $1, true) AS \"statement_timeout!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "statement_timeout!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "0ec0c4b845da4af7880cccc6842ad443880684c4af8121af7e22526fd0021148"
+}

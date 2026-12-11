@@ -96,8 +96,11 @@ Written and tested offline (`task promote`). Nothing was applied to prod.
 4. Run `tools/promote.sh prod`. It takes no CI run: it reads the digests from the test overlays.
    - It refuses if no `evals-gate-test` job passed on a commit whose test overlays pin the same digests.
    - It refuses a placeholder digest in a test overlay.
+   - Then it refuses if no `verify-weekly` job of `.github/workflows/verify-weekly.yml` passed on `main`,
+     on the gate commit or an ancestor of it, and ended at most 7 days (UTC) before the script runs (spec 002 FR-023).
+     No bypass: run `gh workflow run verify-weekly.yml --ref main`, wait for it to pass (≤ 2 h), `git fetch`, then run it again.
    - It writes control-api, agent-runtime, credential-broker, ui, and the runner image. Never the mock model.
-   - It prints the gate run and its commit. Put both in the commit message: the commit is the record.
+   - It prints the gate run, the weekly run, and their commits. Put them in the commit message: the commit is the record.
 5. Commit the prod overlays and push to the branch that the prod Applications track (`TARGET_REVISION`).
 6. One-time Secrets on k3s-apps (never in git):
    - `ghcr-pull` (type `docker-registry`) in `agents` and `agents-sandbox`: a classic PAT with only `read:packages`.
@@ -105,8 +108,19 @@ Written and tested offline (`task promote`). Nothing was applied to prod.
    - `services/credential-broker/deploy/create-credential-secret.sh --context k3s-apps --namespace agents --kind api_key --file <file>`.
      Use the prod Anthropic API key: one key per environment. A subscription token is refused.
 7. Apply the Applications once: `deploy/environments/prod/apply-application.sh` (Steps, item 2).
-   Later promotions need only steps 1 to 5: ArgoCD syncs the pushed overlays.
+   Later promotions need steps 1 to 5 and step 9: ArgoCD syncs the pushed overlays.
 8. Check: all Applications Synced and Healthy. From a LAN host: start a run in the UI and check that the answer streams.
    Never run the e2e scripts or the evals against prod: they use the test-only mock model.
+9. After each promotion and sync: run the light post-promotion probe (spec 002 FR-022, FR-022b):
+   `task verify:probe -- --context k3s-apps --environment prod`.
+   - It reads `GET /internal/v1/invariants` and `GET /internal/v1/health` of control-api and credential-broker.
+     It is read-only: no run, no history export, no model check. It finishes in under 1 minute (SC-008).
+   - It refuses to read a Service that belongs to another environment (exit 3). dev and prod share the namespaces on k3s-apps.
+   - Exit 0: each count is 0 and each dependency is `ok`.
+   - Exit 1: a count is above 0, or a dependency is not `ok`. Open an issue with the output: property ids and counts only.
+     Then decide about a rollback to the previous digests (below). Nothing rolls back by itself.
+   - Exit 3: an endpoint cannot be reached, or prod is not deployed. Fix the access, then run it again.
+   - Never run `task verify:runtime` against prod: it refuses prod (exit 3).
 
 Rollback: run `git revert` on the promotion commit, then push. ArgoCD syncs the previous digests.
+After the sync: run step 9 again.
