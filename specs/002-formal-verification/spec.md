@@ -110,13 +110,14 @@ The conformance check fails and names the event sequence and the state that the 
 ### User Story 3 - Prove critical functions for all inputs (Priority: P2)
 
 Some functions handle input that an attacker or a model controls.
-Examples: telemetry redaction, the run token check, request parsing in the broker, CLI argument and output parsing.
+Examples: telemetry redaction, failure-reason sanitizing, token format and `runId` validation, and request header parsing in the broker.
 For these functions, the maintainer gets a proof for all inputs up to a stated size, not samples.
 
 Properties in scope:
 
 - Redaction: no output of the redaction function contains a value that it must remove, for any input up to the bound.
-- Token handling: the token check returns `ok` only for a known, active, non-expired token under its limit.
+- Token input handling: token format, `runId`, and header validation accept only well-formed values.
+- The token check rule itself (`ok` only for a known, active, non-expired token under its limit) is a database rule. User Story 1 proves it in the model, and User Story 2 links it to the code.
 - The checked functions never crash, overflow, or read out of bounds for any input up to the bound.
 
 **Why this priority**: these functions are small and high-risk.
@@ -183,7 +184,7 @@ The check fails and shows the path from the credential to the log.
 - **FR-004**: A counterexample MUST list each step, with the event and the resulting state of each modelled component.
 - **FR-005**: Each modelled component MUST have a conformance check. The check MUST drive the real component with event sequences from the model and compare each observed state with the model.
 - **FR-006**: The run store state rules and the run token rules MUST have a conformance check in the first release. The run workflow MUST have a conformance check that includes a worker restart.
-- **FR-007**: The project MUST have function-level proofs for the functions in User Story 3: telemetry redaction, the run token check, and broker request handling. Each proof MUST state its input bound.
+- **FR-007**: The project MUST have function-level proofs for the functions in User Story 3: telemetry redaction, failure-reason sanitizing, token format and `runId` validation, and broker request header parsing. Each proof MUST state its input bound. The run token check rule MUST be proved by the run token model (User Story 1) and its conformance check (User Story 2).
 - **FR-008**: Deferred with User Story 4. A later feature MUST add an information-flow model of the credential. It MUST cover each component, data store, log, trace, and network path in the dev environment configuration.
 - **FR-009**: Each model MUST list its assumptions about the platform (Temporal, the database, Kubernetes) and its fairness assumptions, each with a link to the documented guarantee. Each model MUST also list each constant that it scales down from the code (e.g. retry limits), with the reason that the scaled model still covers the same defect classes.
 - **FR-010**: The project MUST keep a coverage list of properties. For each property, it MUST give its source, its check, its bounds with their reason, the code files that it describes, its verification levels, and its status: proved, conformance-checked, or not covered.

@@ -21,6 +21,8 @@ CI calls the same tasks (AGENTS.md: edit the Taskfile, not `ci.yml`).
 | `task verify:code-mutants` | weekly | `cargo-mutants` on the covered files, with the conformance tests | cargo-mutants |
 | `task verify:probe -- --context <ctx> --environment <env>` | dev, test, prod | reads `GET /internal/v1/invariants` and `GET /internal/v1/health` of each service | kubectl |
 | `task verify:runtime -- --context <ctx> --environment <env>` | dev, test | `probe`, e2e runs with history export, `history`, cross-slice token check; refuses `prod`; ≤ 15 min in dev | kubectl, temporal CLI |
+| `task verify:test` | local, PR | runs `pytest tools/verification/tests` (the Python tools) | Python 3 |
+| `task verify:code-defects` | PR | applies each seeded code defect from `tools/verification/code-mutants/` in a temporary worktree; each must fail its conformance driver (SC-003) | Quint, Docker, Temporal test server |
 | `task verify:release-clean` | PR | proves that no release build contains a seeded defect (FR-015a) | Rust |
 | `task verify:setup` | local, PR, weekly | fetches and checks each pinned tool (SHA-256), so the checks run offline (FR-016) | network, once |
 

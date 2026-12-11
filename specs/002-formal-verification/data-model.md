@@ -74,12 +74,18 @@ Each model file starts with a header block:
 
 **Legacy variants**: the workflow model has one variant per versioning patch (`delete-sandbox-pod`, `worker-loss-budget`, `execute-time-bound`). The history checker picks the variant from the patch markers in a history. A history without `delete-sandbox-pod` is checked without the pod-delete clause of P-WF-01.
 
-## Bound profile (file: `tools/verification/bounds.yaml`)
+## BoundProfile (file: `tools/verification/bounds.yaml`)
 
-| Profile | Runs | Run limit | Worker restarts | Retries per step | Kani input bytes | Conformance traces | Time budget |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `pr` | 3 | 2 | 2 | 2 | per harness (research R4) | 1,000 per component | 10 min in total |
-| `full` | 6 | 4 | 4 | 4 | per harness (research R4) | 10,000 per component | 2 h in total |
+| Field | Type | Rules |
+| --- | --- | --- |
+| name | enum | `pr`, `full`. |
+| runs | integer | `pr` = 3; `full` = 6 (FR-012a: at least double `pr`). |
+| run_limit | integer | `pr` = 2; `full` = 4. |
+| worker_restarts | integer | `pr` = 2; `full` = 4. |
+| retries_per_step | integer | `pr` = 2; `full` = 4. |
+| kani_input_bytes | map of harness → integer | Per harness, from research.md R4 (e.g. `redact`: `pr` = 12, `full` = 20). |
+| conformance_traces | integer | Per component: `pr` ≥ 1,000 (SC-003); `full` ≥ 10,000. |
+| time_budget | map of check id → duration, plus `total` | `total`: `pr` ≤ 10 min, `full` ≤ 2 h (SC-004). |
 
 Each check has its own time budget inside the total. A check that exceeds its budget fails (FR-013).
 
@@ -88,10 +94,10 @@ Each check has its own time budget inside the total. A check that exceeds its bu
 | Field | Type | Rules |
 | --- | --- | --- |
 | id | string | e.g. `quint-safety-run-lifecycle`, `kani-redact`, `mbt-run-store`, `history-trace`, `probe-control-api`. |
-| kind | enum | `model_safety`, `model_liveness`, `mutation`, `conformance`, `history_trace`, `function_proof`, `invariant_probe`. |
+| kind | enum | `model_safety`, `model_liveness`, `mutation`, `conformance`, `history_trace`, `function_proof`, `invariant_probe`, `dependency_health`. |
 | task | string | The Task command that runs it (contract: [check-cli.md](contracts/check-cli.md)). |
 | profile | enum | `pr`, `full`, or `runtime`. |
-| result | object | Written to `tools/verification/results/<check-id>.json`: `status` (`pass`, `fail`, `timeout`), bounds, seed, duration, tool versions, counterexample path. |
+| result | object | Written to `tools/verification/results/<check-id>.json`: `status` (`pass`, `fail`, `timeout`, `not_run`; `not_run` carries a `reason`, e.g. environment undeployed or runner offline), bounds, seed, duration, tool versions, counterexample path. |
 
 ## Counterexample
 
@@ -101,9 +107,18 @@ Each check has its own time budget inside the total. A check that exceeds its bu
 - Stored as a CI artifact `verification-<check-id>` for 30 days. Never committed.
 - Runtime levels (dev, test): only the result leaves the runner: property, pass or fail, step number. The exported history stays on the runner (FR-022a).
 
-## Invariant probe (runtime form; FR-022)
+## InvariantProbe (runtime form; FR-022)
 
-Each service has one `SECURITY DEFINER` function `invariant_violations()`, owned by `<db>_migrator`, and with `EXECUTE` granted to `<db>_runtime`. It returns `(property_id text, violations bigint)`. It returns counts only.
+Each service has one `SECURITY DEFINER` function `invariant_violations()`, owned by `<db>_migrator`, and with `EXECUTE` granted to `<db>_runtime`. It returns rows of the fields below, counts only.
+
+| Field | Type | Rules |
+| --- | --- | --- |
+| property_id | text | One of the probe properties in the table below; fixed order. |
+| violations | bigint | ≥ 0. A count only; never a record value. |
+| interval_seconds | configuration `INVARIANT_PROBE_INTERVAL_SECONDS` | Default 300, minimum 60. Same default in each environment. |
+| max_run_age_seconds | configuration `INVARIANT_MAX_RUN_AGE_SECONDS` (control-api) | Default 5400: the 60 min bound of `executeInSandbox` plus 30 min margin. |
+| max_pending_age_seconds | configuration `INVARIANT_MAX_PENDING_AGE_SECONDS` (credential-broker) | Default 900. |
+| statement_timeout | fixed | 1 s per probe run. |
 
 | Service | property_id | Count of |
 | --- | --- | --- |
@@ -114,7 +129,7 @@ Each service has one `SECURITY DEFINER` function `invariant_violations()`, owned
 | credential-broker | `P-TOKEN-02` | tokens with `request_count > request_limit` (defence in depth; a constraint also blocks it) and runs with more `forwarded` records than the sum of their token limits |
 | credential-broker | `P-AUDIT-03` | `pending` records older than the configured age |
 
-- Configuration (VIII), same defaults in each environment: `INVARIANT_PROBE_INTERVAL_SECONDS` (default 300, minimum 60), `INVARIANT_MAX_RUN_AGE_SECONDS` (control-api; default 5400: the 60 min bound of `executeInSandbox` plus 30 min margin), `INVARIANT_MAX_PENDING_AGE_SECONDS` (broker; default 900).
+- Configuration (VIII): the fields `interval_seconds`, `max_run_age_seconds`, `max_pending_age_seconds` above.
 - Hardening: `SET search_path = pg_catalog, public`, owner `<db>_migrator`, `EXECUTE` revoked from `PUBLIC` and granted only to `<db>_runtime`, statement timeout 1 s.
 - Exception to ADR-0017: the function reads across owners (it bypasses RLS as its owner). It returns no owner and no record value. ADR-0021 records the exception.
 - The function has its own migration. During a rollout, old and new service versions call the same function; a changed function gets a new name.
@@ -122,19 +137,26 @@ Each service has one `SECURITY DEFINER` function `invariant_violations()`, owned
 - Queries live in `queries/invariants/violations.sql` (no SQL text in Rust).
 - Tests: the runtime role sees counts only. A seeded bad row gives a count of 1. The function reads across owners but returns no owner.
 
-## Dependency health check (FR-022)
+## DependencyHealth (FR-022)
 
-| Service | Dependency | Check |
+| Field | Type | Rules |
+| --- | --- | --- |
+| name | enum | `database`, `temporal`, `worker`. |
+| status | enum | `ok`, `unreachable`, `timeout`, `stale`. No other value. |
+| checked_at | timestamp | Time of the last check on the probe timer. |
+
+| Service | `name` | Check |
 | --- | --- | --- |
 | control-api | `database` | `SELECT 1` with a 1 s timeout |
 | control-api | `temporal` | a describe call on the Temporal namespace with a 1 s timeout |
+| control-api | `worker` | a describe call on the run task queue (from `CONTROL_API_TASK_QUEUE_PREFIX`): at least one poller seen; otherwise `unreachable` |
 | credential-broker | `database` | `SELECT 1` with a 1 s timeout |
-| agent-runtime | `temporal` | the worker is polling its task queue |
 
-- It runs on the probe timer and returns the last result. It reports the dependency name and `ok` or a fixed reason code only.
+- agent-runtime gets no endpoint: it has no HTTP listener, and a new one would need a port, a Service, and a NetworkPolicy. control-api reports the worker state through Temporal (the `worker` row).
+- It runs on the probe timer and returns the last result. It reports only `name` and `status`.
 - Readiness and liveness stay on the TCP socket probes.
 
 ## State transitions
 
 This feature adds no state machine to the product.
-A check result moves `pending → pass | fail | timeout` once per CI run.
+A check result moves `pending → pass | fail | timeout | not_run` once per run.

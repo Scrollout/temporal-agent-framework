@@ -149,9 +149,9 @@ In each environment, runtime checks watch the same properties on real data, scal
 - The service runs it on a timer. The interval and the age thresholds come from configuration (VIII). The service records the gauge `<service>.invariant.violations` with the fixed attribute `property`, and logs a warning for each count above 0.
 - An internal endpoint `GET /internal/v1/invariants` returns the same counts, for the post-promotion probe (`task verify:probe -- --context <ctx> --environment <env>`).
 - Readiness does not depend on a probe. A violation is a signal, not an outage (FR-022).
-- Probe properties: see [data-model.md](data-model.md), "Invariant probe". Rules that a database constraint already enforces (e.g. `ended_at` matches the state) are left out.
+- Probe properties: see [data-model.md](data-model.md), `InvariantProbe`. Rules that a database constraint already enforces (e.g. `ended_at` matches the state) are left out.
 
-**Dependency health checks (checklist review)**: the services have only TCP socket probes today. Each service gets `GET /internal/v1/health` (contract: [contracts/invariant-probe.md](contracts/invariant-probe.md)). Readiness stays on TCP, so a slow dependency does not become an outage loop.
+**Dependency health checks (checklist review)**: the services have only TCP socket probes today. control-api and credential-broker get `GET /internal/v1/health`; control-api also reports the agent-runtime worker through the pollers of the run task queue, because agent-runtime has no HTTP listener (contract: [contracts/invariant-probe.md](contracts/invariant-probe.md)). Readiness stays on TCP, so a slow dependency does not become an outage loop.
 
 **Histories stay in their environment (checklist review)**: dev and test histories hold prompts. `verify:runtime` validates them on the runner of their environment and uploads only results. This keeps the constraint "data does not cross environments".
 

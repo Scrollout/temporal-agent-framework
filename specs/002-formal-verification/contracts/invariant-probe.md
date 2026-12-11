@@ -1,6 +1,6 @@
 # Contract: Invariant probe (runtime form of the properties)
 
-**Feature**: [../spec.md](../spec.md) (FR-022) | **Data model**: [../data-model.md](../data-model.md), "Invariant probe"
+**Feature**: [../spec.md](../spec.md) (FR-022) | **Data model**: [../data-model.md](../data-model.md), `InvariantProbe`, `DependencyHealth`
 
 The same contract applies to control-api and credential-broker. Each service implements it on its own database (IX).
 
@@ -48,7 +48,7 @@ Same listener, same network rule. Response `200` (each dependency `ok`) or `503`
 ```
 
 - `status`: `ok`, `unreachable`, `timeout`, or `stale`. No other value.
-- Dependencies per service: [../data-model.md](../data-model.md), "Dependency health check".
+- Dependencies per service: [../data-model.md](../data-model.md), `DependencyHealth`. control-api also reports `worker` (pollers on the run task queue); agent-runtime has no endpoint.
 
 ## Rules
 

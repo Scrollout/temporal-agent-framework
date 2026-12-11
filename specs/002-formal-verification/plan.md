@@ -39,7 +39,7 @@ Each property has a seeded defect that must make its check fail. Otherwise CI bl
 
 **Constraints**: no live model call, no cluster, and no credential for proofs (FR-016). Slices stay independent (FR-017, IX). No code branches on an environment name (VIII). Probes return counts only (constitution I, VII).
 
-**Scale/Scope**: 19 properties (data-model.md), 4 models, 3 conformance drivers, 5 Kani harnesses, 6 probe properties in 2 services.
+**Scale/Scope**: 19 properties (data-model.md), 4 models, 3 conformance drivers, 6 Kani-proved functions in 3 harness files, 6 probe properties in 2 services.
 
 ## Constitution Check
 
@@ -52,7 +52,7 @@ Each property has a seeded defect that must make its check fail. Otherwise CI bl
 | III. Multi-agent composition | Not in scope: no primitive exists yet (spec Assumptions). Future primitives get models (FR-019). | N/A | N/A |
 | IV. Isolation | No change to sandboxes or NetworkPolicies. Proofs run in CI, not in sandboxes. | PASS | PASS |
 | V. Human control | No change to user control. The probe endpoint is internal and for operators. | PASS | PASS |
-| VI. Budgets | The probe timer adds a small idle cost (one indexed count query per 5 min by default). The evals gate measures it, and `service.yaml` budgets stay. | PASS | PASS (watch: evals on test after the first promotion) |
+| VI. Budgets | The probe timer adds a small idle cost per service: one indexed count query, `SELECT 1`, and (control-api) two Temporal describe calls, every 5 min by default. A task measures idle CPU and memory with and without the timers on dev, because test (and its evals gate) is undeployed; `service.yaml` budgets stay unless the measurement says otherwise. | PASS | PASS (measured by a Phase 6 task) |
 | VII. Test-first, observable | A seeded defect for each property comes before the property is marked proved. No live model calls. The probes emit a metric and logs without secrets. The constitution amendment adds formal checks (FR-020). | PASS | PASS |
 | VIII. Externalized configuration | The probe interval and thresholds come from configuration. Probe SQL is in `queries/`. Each environment runs the same probe code; only the pipeline differs by level. | PASS | PASS |
 | IX. Vertical slices | Each slice owns its component model, its conformance test, and its probe. The root protocol model imports slice models; no slice imports root files. | PASS | PASS |
@@ -112,7 +112,7 @@ services/control-api/
 ├── migrations/0004_invariants.sql    # invariant_violations(max_running, max_run_age)
 ├── queries/invariants/violations.sql
 ├── internal/invariants.rs            # Timer, gauge, GET /internal/v1/invariants
-└── internal/health.rs                # GET /internal/v1/health (database, Temporal)
+└── internal/health.rs                # GET /internal/v1/health (database, Temporal, worker pollers)
 
 services/credential-broker/
 ├── verification/run_tokens.qnt
@@ -126,7 +126,6 @@ services/credential-broker/
 services/agent-runtime/
 ├── verification/run_workflow.qnt
 ├── tests/conformance/run_workflow.rs # quint-connect driver: scripted fake activities, stop, restart
-├── internal/health.rs                # Temporal task queue polling
 └── internal/workflows/run.rs         # #[cfg(kani)] harness for sanitize_reason
 
 libs/telemetry/src/kani.rs            # #[cfg(kani)] harnesses for redact, is_sensitive_field
@@ -172,5 +171,5 @@ Checklist review (2026-12-11; the owner delegated these choices):
 | --- | --- | --- |
 | Two verification tool families (Quint + JVM checkers, Kani) instead of one | Protocol properties need interleavings and crashes; function properties need all byte inputs. Neither tool does both. | One tool only: Quint cannot check Rust functions; Kani cannot model a distributed protocol with restarts. |
 | Kani instead of Verus (ADR-0016, proposed) | Proofs on unchanged code, bounded by input size as the spec asks, with `str` support. | Verus: needs a rewrite inside `verus!` and has weak `str` support. ADR-0021 records the change. |
-| New runtime code in three services (probes in two, dependency health in three) although the spec adds "checks only" | The plan input asks for light checks in prod; the proofs alone cannot see platform or configuration drift. | Probe through direct SQL from an operator script: needs a database role that bypasses RLS and reads row data in prod. |
+| New runtime code in two services (probes and dependency health in control-api and credential-broker) although the spec adds "checks only" | The plan input asks for light checks in prod; the proofs alone cannot see platform or configuration drift. | Probe through direct SQL from an operator script: needs a database role that bypasses RLS and reads row data in prod. |
 | Root protocol model imports slice models | No duplicated state machine, so no drift between models. | A copy per level: two models of one component drift (the risk that US2 exists to remove). |
