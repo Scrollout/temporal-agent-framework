@@ -33,6 +33,7 @@ A **counterexample** is a step-by-step sequence of events that breaks a property
 - Q: Should formal verification become a rule in the project constitution, or stay a rule of this feature only? → A: Amend the constitution (MINOR): Principle VII requires formal checks for protocol and credential properties.
 - Q: How large must the proof bounds be on each pull request for the lifecycle protocol model? → A: 3 runs, a run limit of 2, 2 worker restarts, and 2 retries per step. The weekly run doubles each bound.
 - Q: If no planted defect can make a property fail, should CI block the merge, or only report a warning? → A: Block the merge. Each property needs at least one seeded defect that makes its check fail.
+- Q (plan input): Do all environments run the same verification? → A: No. Proofs run on the commit (pull request and weekly CI), not in an environment. Each environment gets runtime checks of the same properties, scaled to its role: dev and test run the heavy checks; prod runs only light, read-only invariant health checks.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -185,6 +186,9 @@ The check fails and shows the path from the credential to the log.
 - **FR-018**: The architecture documentation MUST record the decision to add formal verification, the chosen methods, and the place of the models, as an architecture decision.
 - **FR-019**: Each spec from now on MUST say which of its properties need a formal check. A plan that changes a modelled protocol MUST update the model first (test-first, constitution VII).
 - **FR-020**: This feature MUST amend the constitution (MINOR version). Principle VII MUST require a formal check for each protocol property and each credential property that a spec lists. The amendment MUST follow the constitution's amendment rules: a Sync Impact Report, a migration plan, maintainer approval, and an architecture decision.
+- **FR-021**: Each check MUST have an assigned verification level: local, pull request, weekly, dev, test, or prod. The mapping MUST be one table in the documentation, and CI MUST use it.
+- **FR-022**: prod MUST run only light checks: read-only invariant health checks that return counts per property, with no row data, no synthetic runs, and no model checking. A failed invariant health check MUST report the property and its count. It MUST NOT make a service unready.
+- **FR-023**: Promotion MUST carry the proofs to each environment: an image digest MUST come from a CI run with passed pull request checks. A prod promotion MUST also need a passed weekly full-bound run on `main` that is at most 7 days old.
 
 ### Key Entities
 
@@ -214,5 +218,5 @@ The check fails and shows the path from the credential to the log.
 - **The UI is out of scope** for proofs. Its behaviour is covered by its existing browser tests.
 - **Methods are chosen in the plan**: this spec does not select a language or a tool. The plan selects the methods per story and records them as an architecture decision (FR-018).
 - **Users of this feature** are the maintainers and security reviewers of the framework.
-- **No change to runtime behaviour**: this feature adds checks only. If a check finds a defect: the fix is a separate change with its own test.
+- **No change to runtime behaviour**: this feature adds checks only. The invariant health checks (FR-022) add read-only queries and metrics; they do not change a run. If a check finds a defect: the fix is a separate change with its own test.
 - **Existing checks stay**: unit tests, fuzzing, and coverage stay. Formal checks add to them; they do not replace them.
