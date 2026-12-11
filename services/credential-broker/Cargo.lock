@@ -2393,8 +2393,8 @@ dependencies = [
 
 [[package]]
 name = "telemetry"
-version = "0.2.0"
-source = "git+https://github.com/Scrollout/temporal-agent-framework.git?tag=telemetry-v0.2.0#bf2413767eabbe6cc40cef3c99935b9c9b2f0995"
+version = "0.2.1"
+source = "git+https://github.com/Scrollout/temporal-agent-framework.git?tag=telemetry-v0.2.1#31d4d2ca0da471190f10761626f47276e9930a4b"
 dependencies = [
  "opentelemetry",
  "opentelemetry-appender-tracing",
