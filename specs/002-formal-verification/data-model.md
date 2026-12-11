@@ -52,7 +52,7 @@ Validation: `task verify:coverage` fails in these cases:
 | P-FN-04 | The checked functions never panic, overflow, or read out of bounds, up to the bound. | function | pr, weekly |
 
 The `dev`, `test`, and `prod` levels of a property use its runtime form (invariant probe or history trace validation), not the proof.
-P-AUDIT-03 and P-WF-02 are listed in User Story 1 since the checklist review. P-AUDIT-03 is runtime-only; its seeded defect is a `pending` record older than the configured age in the probe test (FR-015).
+P-AUDIT-03 and P-WF-02 are listed in User Story 1 since the checklist review. P-AUDIT-03 is runtime-only (a runtime monitor; plan.md Complexity Tracking, T074): the code does not ensure it, so no formal check exists and its status is `not_covered`; its seeded defect is a `pending` record older than the configured age in the probe test (FR-015).
 The run limit of P-LIMIT-01 is per owner. With one fixed owner, it equals the limit per environment (spec 001, FR-007b).
 
 ## Model (files: `*.qnt`)

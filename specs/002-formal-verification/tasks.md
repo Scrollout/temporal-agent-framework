@@ -274,9 +274,9 @@ Task: "T035 [US3] Kani mutants in libs/telemetry/src/lib.rs"
 
 ## Phase 9: Convergence
 
-- [ ] T074 CRITICAL: Give P-AUDIT-03 a formal check with a seeded defect (e.g. a bounded-pending property in `services/credential-broker/verification/run_tokens.qnt`), or record the deviation; then set an accurate status in `tools/verification/properties.yaml` and the README coverage state per Constitution VII (contradicts)
+- [X] T074 CRITICAL: Give P-AUDIT-03 a formal check with a seeded defect (e.g. a bounded-pending property in `services/credential-broker/verification/run_tokens.qnt`), or record the deviation; then set an accurate status in `tools/verification/properties.yaml` and the README coverage state per Constitution VII (contradicts)
 - [X] T075 CRITICAL: Record the open credential information-flow gap (no formal check until User Story 4) in the Complexity Tracking of `specs/001-tracer-bullet/plan.md`, as the 3.1.0 migration plan requires, per Constitution VII (contradicts)
-- [ ] T076 Prove the protocol model at ≥ 3 runs (pr) and ≥ 6 runs (full), e.g. with symmetry or state reduction, or amend FR-012a; make `run_check.py` record the constants actually applied per FR-012a (contradicts)
+- [X] T076 Prove the protocol model at ≥ 3 runs (pr) and ≥ 6 runs (full), e.g. with symmetry or state reduction, or amend FR-012a; make `run_check.py` record the constants actually applied per FR-012a (contradicts)
 - [X] T077 Run `task verify:release-clean` in a CI verify part and check the binaries taken from the built images per FR-015a (missing)
 - [X] T078 Add a seeded panic or overflow defect for P-FN-04 and enforce at least one registered mutant per P-FN property in `tools/verification/coverage.py` per FR-015 (partial)
 - [ ] T079 Extend conformance to the broker proxy path (audit before forward, P-AUDIT-01) and to the reconciler against their models per FR-005 (partial)
