@@ -1,5 +1,9 @@
 # Rust
 target/
+# cargo-fuzz output (crash inputs, corpus)
+**/fuzz/artifacts/
+**/fuzz/corpus/
+**/fuzz/coverage/
 *.rs.bk
 # Node
 node_modules/

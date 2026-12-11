@@ -1,0 +1,64 @@
+# Fuzzing (cargo-fuzz, libFuzzer): weekly and on demand, not on each push (nightly build, long run).
+# Targets: telemetry `redact` (no key or run token survives) and the CLI SSE parser (same events
+# however the bytes are split). A crash uploads its input as the artifact `fuzz-<target>`.
+# Reproduce: `cargo +<FUZZ_TOOLCHAIN> fuzz run <target> <crash file>` in the component's fuzz/ directory.
+name: fuzz
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Fuzz time per target, in seconds
+        default: "600"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz
+  cancel-in-progress: true
+
+env:
+  TASK_VERSION: 3.55.0
+  TASK_SHA256: 82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03
+  CARGO_FUZZ_VERSION: 0.13.2
+
+jobs:
+  fuzz:
+    name: fuzz-${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: libs/telemetry
+            target: redact
+          - component: apps/cli
+            target: sse_parser
+    defaults:
+      run:
+        working-directory: ${{ matrix.component }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: ${{ env.TASK_VERSION }}
+          checksum: ${{ env.TASK_SHA256 }}
+      - name: Install cargo-fuzz
+        run: cargo install --locked "cargo-fuzz@${CARGO_FUZZ_VERSION}"
+      - name: Fuzz
+        env:
+          FUZZ_SECONDS: ${{ inputs.seconds || '600' }}
+        run: task fuzz FUZZ_SECONDS="$FUZZ_SECONDS"
+      - name: Upload the crash input
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: ${{ matrix.component }}/fuzz/artifacts/
+          if-no-files-found: ignore

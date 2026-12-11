@@ -1,6 +1,10 @@
 # Build, check and test the telemetry library. CI runs `task ci` in this directory (.github/workflows/ci.yml).
 version: "3"
 
+vars:
+  # cargo-fuzz needs nightly (sanitizer flags); pinned by date.
+  FUZZ_TOOLCHAIN: nightly-2026-12-10
+
 tasks:
   build:
     desc: Build
@@ -25,6 +29,13 @@ tasks:
     cmds:
       - rustup component add llvm-tools-preview
       - cargo llvm-cov --summary-only --fail-under-lines 89
+
+  fuzz:
+    desc: Fuzz the redact target (cargo-fuzz, nightly) for FUZZ_SECONDS (default 60). A crash input goes to fuzz/artifacts/
+    dir: fuzz
+    cmds:
+      - rustup toolchain install {{.FUZZ_TOOLCHAIN}} --profile minimal
+      - cargo +{{.FUZZ_TOOLCHAIN}} fuzz run redact -- -max_total_time={{.FUZZ_SECONDS | default 60}}
 
   ci:
     desc: Everything CI runs for this component
