@@ -16,5 +16,6 @@ RUN --mount=type=secret,id=gh_token \
 
 FROM gcr.io/distroless/cc-debian13:nonroot
 COPY --from=build /src/target/release/worker /usr/local/bin/worker
-USER nonroot:nonroot
+# 65532 is the nonroot user of the distroless base; a numeric id lets runAsNonRoot verify it.
+USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/worker"]

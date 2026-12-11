@@ -10,5 +10,6 @@ WORKDIR /app
 COPY package.json ./
 COPY --from=deps /app/node_modules ./node_modules
 COPY src ./src
-USER nonroot:nonroot
+# 65532 is the nonroot user of the distroless base; a numeric id lets runAsNonRoot verify it.
+USER 65532:65532
 CMD ["src/main.ts"]
