@@ -8,7 +8,7 @@ The same contract applies to control-api and credential-broker. Each service imp
 
 - Served on the internal listener of the service. It is not part of the public API (`api/v1/main.tsp`).
 - No request body and no parameters.
-- Network: reachable from the `agents` namespace and through `kubectl port-forward` for the operator probe. The NetworkPolicies do not change.
+- Network: reachable only from the `agents` namespace and through `kubectl port-forward` by an operator. Never from `agents-sandbox`: the existing default-deny NetworkPolicy of the sandbox namespace stays, and a NetworkPolicy test proves it (FR-022).
 
 Response `200`, `application/json`:
 
@@ -29,12 +29,31 @@ Response `200`, `application/json`:
 - `violations`: one entry per property that the service owns. The order is fixed.
 - No field holds a run id, an owner, a prompt, a token, or a hash.
 
-Response `503`: no probe has finished yet since start, or the last probe could not reach the database. Body: `{ "service": "...", "error": "<readable reason>" }`.
+Response `503`. Body: `{ "service": "...", "reason": "<code>" }`. The reason is one fixed code. It never holds a host, a connection string, or a role name.
+
+| Code | Meaning |
+| --- | --- |
+| `no_probe_yet` | No probe has finished since the service started. |
+| `database_unavailable` | The last probe could not reach the database or timed out. |
+| `permission_denied` | The runtime role cannot run the function, e.g. after a failed migration. The service never tries a stronger role. |
+| `stale` | The last successful probe is older than 3 intervals. |
+
+## `GET /internal/v1/health`
+
+Same listener, same network rule. Response `200` (each dependency `ok`) or `503` (at least one is not):
+
+```json
+{ "service": "control-api", "checkedAt": "2026-12-11T10:00:00.000000Z",
+  "dependencies": [ { "name": "database", "status": "ok" }, { "name": "temporal", "status": "ok" } ] }
+```
+
+- `status`: `ok`, `unreachable`, `timeout`, or `stale`. No other value.
+- Dependencies per service: [../data-model.md](../data-model.md), "Dependency health check".
 
 ## Rules
 
 - The probe is read-only. It runs only `invariant_violations(...)`.
-- The service runs it every `INVARIANT_PROBE_INTERVAL_SECONDS`. Each run has a statement timeout of 1 s.
+- The service runs it every `INVARIANT_PROBE_INTERVAL_SECONDS` (minimum 60, default 300). Each run has a statement timeout of 1 s.
 - Readiness and liveness endpoints do not use the probe result.
 - For each count above 0: one warning log with the property id and the count, and the gauge `<service>.invariant.violations{property}`.
 - The same code and the same probes run in dev, test, and prod. No code path depends on an environment name (VIII).
@@ -42,6 +61,7 @@ Response `503`: no probe has finished yet since start, or the last probe could n
 ## Probe command (`task verify:probe`)
 
 - Arguments: `--context <kube context>` (required), `--environment dev|test|prod` (required).
-- It reads the endpoint of each service in the namespaces of that environment.
-- Exit 0 if each count is 0. Exit 1 if a count is above 0. Exit 3 if an endpoint returns `503` or cannot be reached.
-- This is the only verification command that runs in prod.
+- It reads `/internal/v1/invariants` and `/internal/v1/health` of each service in the namespaces of that environment.
+- Exit 0 if each count is 0 and each dependency is `ok`. Exit 1 if a count is above 0 or a dependency is not `ok`. Exit 3 if an endpoint cannot be reached.
+- It finishes in under 1 minute (SC-008).
+- This is the only verification command that runs in prod. It runs after each prod promotion. On exit 1: open an issue and decide about a rollback with `tools/promote.sh` and the previous digests (FR-022b). Nothing rolls back by itself.

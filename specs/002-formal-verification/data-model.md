@@ -14,12 +14,18 @@ The entities below are files in the repository and check results in CI.
 | kind | enum | `safety`, `liveness`, `function`. |
 | source | string | Link to the source requirement, e.g. `specs/001-tracer-bullet/data-model.md#state-transitions`. |
 | checks | list of Check.id | At least one, unless status is `not_covered`. |
-| mutants | list of path | At least one if status is `proved` or `conformance_checked` (FR-015). |
+| code | list of path | The code files that the property describes. CI uses it as the trigger of the PR level (FR-011); weekly code mutation uses it (SC-003). |
+| mutants | list of path | At least one for each property (FR-015). For a runtime-only property: the probe test with its seeded bad record. |
+| bounds | object | The bound of each check and its reason, e.g. the Kani input length (FR-007, FR-010). |
 | levels | list of enum | Subset of `local`, `pr`, `weekly`, `dev`, `test`, `prod` (FR-021). |
 | status | enum | `proved`, `conformance_checked`, `not_covered`. |
 | notes | string, optional | Reasons for bounds and trusted assumptions. |
 
-Validation: `task verify:coverage` fails if a property has no check, no mutant, or no level. It also fails if a check names an unknown property.
+Validation: `task verify:coverage` fails in these cases:
+
+- a property has no check, no mutant, no level, or no `code` (except `CRED` properties with status `not_covered`);
+- a check names an unknown property;
+- a property names a level that the levels table (`tools/verification/README.md`, FR-021) does not give to its check.
 
 ### Properties of the first release (User Story 1 and User Story 3)
 
@@ -40,12 +46,14 @@ Validation: `task verify:coverage` fails if a property has no check, no mutant, 
 | P-WF-02 | No chunk reaches control-api after `reportState` for the run. | safety | pr, weekly, dev, test |
 | P-WF-03 | A replayed workflow step changes nothing (idempotent activities). | safety | pr, weekly |
 | P-REC-01 | Each stored run eventually has a workflow or a final state, and never two workflows. | liveness | pr, weekly, dev, test, prod |
-| P-FN-01 | `redact` output contains no `sk-ant-` key and no `rtk_` token, for all inputs up to the bound. | function | pr, weekly |
+| P-FN-01 | `redact` output contains no `sk-ant-` and no `rtk_` that is followed by a word character (`[A-Za-z0-9_\-+/=.]`), for all inputs up to the bound. | function | pr, weekly |
 | P-FN-02 | `sanitize_reason` output contains no secret marker and is at most 500 characters. | function | pr, weekly |
 | P-FN-03 | Token format and `runId` validation accept only well-formed values. | function | pr, weekly |
 | P-FN-04 | The checked functions never panic, overflow, or read out of bounds, up to the bound. | function | pr, weekly |
 
 The `dev`, `test`, and `prod` levels of a property use its runtime form (invariant probe or history trace validation), not the proof.
+P-AUDIT-03 and P-WF-02 are listed in User Story 1 since the checklist review. P-AUDIT-03 is runtime-only; its seeded defect is a `pending` record older than the configured age in the probe test (FR-015).
+The run limit of P-LIMIT-01 is per owner. With one fixed owner, it equals the limit per environment (spec 001, FR-007b).
 
 ## Model (files: `*.qnt`)
 
@@ -56,7 +64,15 @@ The `dev`, `test`, and `prod` levels of a property use its runtime form (invaria
 | Run workflow | `services/agent-runtime/verification/run_workflow.qnt` | agent-runtime | activities ok, fail, or time out; stop signal at any step; worker restart; retries |
 | Run lifecycle protocol | `tools/verification/protocol/run_lifecycle.qnt` | maintainers | imports the three models and connects them through the published contracts |
 
-Each model file starts with a header block: scope, assumptions with links (FR-009), fairness assumptions, and the constants of each bound profile.
+Each model file starts with a header block:
+
+- scope and owner;
+- platform assumptions with links (FR-009): Temporal activities run at least once; signals to one workflow are delivered in order; a workflow ID has at most one open execution (the reconciler start is idempotent); PostgreSQL `READ COMMITTED` with the advisory lock of `lock_starts.sql`; the row lock of the conditional `UPDATE` in `consume_run_token`; `NOTIFY` is delivered at commit;
+- fairness assumptions of each liveness property, e.g. "a worker eventually runs a workflow task", "control-api is eventually reachable" (needed by the unbounded `reportState` retries);
+- each scaled constant (e.g. `MAX_WORKER_LOSSES` 20 → 2) with the reason that the scaled model still covers the same defect classes;
+- the constants of each bound profile.
+
+**Legacy variants**: the workflow model has one variant per versioning patch (`delete-sandbox-pod`, `worker-loss-budget`, `execute-time-bound`). The history checker picks the variant from the patch markers in a history. A history without `delete-sandbox-pod` is checked without the pod-delete clause of P-WF-01.
 
 ## Bound profile (file: `tools/verification/bounds.yaml`)
 
@@ -81,8 +97,9 @@ Each check has its own time budget inside the total. A check that exceeds its bu
 
 - Model checks: the ITF trace (JSON) from Quint, plus a readable table: step number, action, and the changed variables of each component (FR-004).
 - Conformance checks: the trace, the step that differs, the model state, and the observed state.
-- Kani: the concrete failing input (bytes and UTF-8 text).
-- Stored as a CI artifact `verification-<check-id>` for 30 days.
+- Kani: the concrete failing input, printed as escaped hex bytes, never as raw text (FR-016a).
+- Stored as a CI artifact `verification-<check-id>` for 30 days. Never committed.
+- Runtime levels (dev, test): only the result leaves the runner: property, pass or fail, step number. The exported history stays on the runner (FR-022a).
 
 ## Invariant probe (runtime form; FR-022)
 
@@ -97,10 +114,25 @@ Each service has one `SECURITY DEFINER` function `invariant_violations()`, owned
 | credential-broker | `P-TOKEN-02` | tokens with `request_count > request_limit` (defence in depth; a constraint also blocks it) and runs with more `forwarded` records than the sum of their token limits |
 | credential-broker | `P-AUDIT-03` | `pending` records older than the configured age |
 
-- Configuration (VIII): `INVARIANT_PROBE_INTERVAL_SECONDS` (default 300), `INVARIANT_MAX_RUN_AGE_SECONDS` (control-api), `INVARIANT_MAX_PENDING_AGE_SECONDS` (broker).
+- Configuration (VIII), same defaults in each environment: `INVARIANT_PROBE_INTERVAL_SECONDS` (default 300, minimum 60), `INVARIANT_MAX_RUN_AGE_SECONDS` (control-api; default 5400: the 60 min bound of `executeInSandbox` plus 30 min margin), `INVARIANT_MAX_PENDING_AGE_SECONDS` (broker; default 900).
+- Hardening: `SET search_path = pg_catalog, public`, owner `<db>_migrator`, `EXECUTE` revoked from `PUBLIC` and granted only to `<db>_runtime`, statement timeout 1 s.
+- Exception to ADR-0017: the function reads across owners (it bypasses RLS as its owner). It returns no owner and no record value. ADR-0021 records the exception.
+- The function has its own migration. During a rollout, old and new service versions call the same function; a changed function gets a new name.
 - Metric: gauge `control_api.invariant.violations` / `credential_broker.invariant.violations`, attribute `property` only.
 - Queries live in `queries/invariants/violations.sql` (no SQL text in Rust).
 - Tests: the runtime role sees counts only. A seeded bad row gives a count of 1. The function reads across owners but returns no owner.
+
+## Dependency health check (FR-022)
+
+| Service | Dependency | Check |
+| --- | --- | --- |
+| control-api | `database` | `SELECT 1` with a 1 s timeout |
+| control-api | `temporal` | a describe call on the Temporal namespace with a 1 s timeout |
+| credential-broker | `database` | `SELECT 1` with a 1 s timeout |
+| agent-runtime | `temporal` | the worker is polling its task queue |
+
+- It runs on the probe timer and returns the last result. It reports the dependency name and `ok` or a fixed reason code only.
+- Readiness and liveness stay on the TCP socket probes.
 
 ## State transitions
 

@@ -72,7 +72,7 @@ Detail and rationale: [research.md](research.md), R7.
 | weekly (CI) | full bounds | model + Kani + code (cargo-mutants) | yes (≥10,000 traces) | committed histories | — | — |
 | dev | inherited (digest → commit) | — | — | exported e2e histories | yes | yes (e2e, mock model) |
 | test | inherited | — | — | exported eval histories | yes | yes (existing evals gate) |
-| prod | inherited + weekly gate on promotion | — | — | — | **yes, light only** | **no** |
+| prod | inherited + weekly gate on promotion | — | — | — | **yes, light only** + dependency health | **no** |
 
 ## Project Structure
 
@@ -111,7 +111,8 @@ services/control-api/
 ├── tests/conformance/run_store.rs    # quint-connect driver on PostgreSQL
 ├── migrations/0004_invariants.sql    # invariant_violations(max_running, max_run_age)
 ├── queries/invariants/violations.sql
-└── internal/invariants.rs            # Timer, gauge, GET /internal/v1/invariants
+├── internal/invariants.rs            # Timer, gauge, GET /internal/v1/invariants
+└── internal/health.rs                # GET /internal/v1/health (database, Temporal)
 
 services/credential-broker/
 ├── verification/run_tokens.qnt
@@ -119,11 +120,13 @@ services/credential-broker/
 ├── migrations/0005_invariants.sql
 ├── queries/invariants/violations.sql
 ├── internal/invariants.rs
+├── internal/health.rs                # database
 └── internal/tokens/validate.rs       # Pure token/runId/header functions + #[cfg(kani)] harnesses
 
 services/agent-runtime/
 ├── verification/run_workflow.qnt
 ├── tests/conformance/run_workflow.rs # quint-connect driver: scripted fake activities, stop, restart
+├── internal/health.rs                # Temporal task queue polling
 └── internal/workflows/run.rs         # #[cfg(kani)] harness for sanitize_reason
 
 libs/telemetry/src/kani.rs            # #[cfg(kani)] harnesses for redact, is_sensitive_field
@@ -132,7 +135,7 @@ libs/telemetry/src/kani.rs            # #[cfg(kani)] harnesses for redact, is_se
 .github/workflows/verify-weekly.yml   # Schedule + dispatch: task verify:full
 .github/workflows/evals-test.yml      # Adds: task verify:runtime on k3s-ci
 tools/checks/ci-changes.sh            # verify output for model and covered-code paths
-tools/promote.sh                      # prod: also needs a passed verify-weekly run (≤ 7 days)
+tools/promote.sh                      # prod: evals gate, then a passed verify-weekly run (≤ 7 days); dev: prints verify:runtime
 .specify/memory/constitution.md       # 3.1.0: Principle VII formal-check rule
 knowledge/architecture/decisions/adr-0021-formal-verification.md
 ```
@@ -145,7 +148,7 @@ knowledge/architecture/decisions/adr-0021-formal-verification.md
 2. **US1 models**: the run store, run token, and workflow models with their properties and mutants, then the protocol model. Mutants are written before properties are marked proved.
 3. **US2 conformance**: the three drivers and the history checker. A seeded code defect per driver (scratch scenarios in quickstart).
 4. **US3 Kani**: extract the pure functions (no behaviour change, existing tests green), then the harnesses and the Kani mutants.
-5. **Environment levels**: probe migrations and endpoints (test-first: seeded bad rows), `verify:probe`, `verify:runtime`, the dev and test pipeline steps, `image` needs `verify`, and the prod gate in `promote.sh`.
+5. **Environment levels**: probe migrations and endpoints (test-first: seeded bad rows), dependency health endpoints, a NetworkPolicy test (no access from the sandbox), `verify:probe`, `verify:runtime`, the dev and test pipeline steps, `image` needs `verify`, `verify:release-clean`, and the prod gate in `promote.sh`.
 6. **Weekly**: `verify-weekly.yml`, full bounds, and cargo-mutants.
 7. **Governance**: ADR-0021, ADR-0016 superseded, arc42 updates, constitution 3.1.0, and an `AGENTS.md` line for `task verify`.
 
@@ -156,11 +159,18 @@ knowledge/architecture/decisions/adr-0021-formal-verification.md
 3. T001 pins the tool versions (Quint, Apalache, JDK, Kani, `quint-connect`, cargo-mutants).
 4. The prod gate and the prod probe are built and tested offline only, because prod is undeployed.
 
+Checklist review (2026-12-11; the owner delegated these choices):
+
+5. prod light checks = invariant probes + a new dependency health endpoint; readiness stays on TCP.
+6. Exported histories stay on the runner of their environment; only results leave it.
+7. A prod violation → an issue + an operator decision about a rollback; alerting waits for a telemetry backend.
+8. No bypass of the weekly gate; rerun it on demand.
+
 ## Complexity Tracking
 
 | Deviation | Why needed | Simpler alternative rejected because |
 | --- | --- | --- |
 | Two verification tool families (Quint + JVM checkers, Kani) instead of one | Protocol properties need interleavings and crashes; function properties need all byte inputs. Neither tool does both. | One tool only: Quint cannot check Rust functions; Kani cannot model a distributed protocol with restarts. |
 | Kani instead of Verus (ADR-0016, proposed) | Proofs on unchanged code, bounded by input size as the spec asks, with `str` support. | Verus: needs a rewrite inside `verus!` and has weak `str` support. ADR-0021 records the change. |
-| New runtime code in two services (probes) although the spec adds "checks only" | The plan input asks for light checks in prod; the proofs alone cannot see platform or configuration drift. | Probe through direct SQL from an operator script: needs a database role that bypasses RLS and reads row data in prod. |
+| New runtime code in three services (probes in two, dependency health in three) although the spec adds "checks only" | The plan input asks for light checks in prod; the proofs alone cannot see platform or configuration drift. | Probe through direct SQL from an operator script: needs a database role that bypasses RLS and reads row data in prod. |
 | Root protocol model imports slice models | No duplicated state machine, so no drift between models. | A copy per level: two models of one component drift (the risk that US2 exists to remove). |

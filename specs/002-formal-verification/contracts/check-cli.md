@@ -19,8 +19,10 @@ CI calls the same tasks (AGENTS.md: edit the Taskfile, not `ci.yml`).
 | `task verify:conformance PROFILE=pr` | PR | `task <slice>:conformance` for control-api, credential-broker, agent-runtime | Quint, Docker, Temporal test server |
 | `task verify:history DIR=<path>` | PR, dev, test | history trace validation; default `DIR` = the committed replay histories | Quint, Python 3 |
 | `task verify:code-mutants` | weekly | `cargo-mutants` on the covered files, with the conformance tests | cargo-mutants |
-| `task verify:probe -- --context <ctx> --environment <env>` | dev, test, prod | reads `GET /internal/v1/invariants` of each service | kubectl |
-| `task verify:runtime -- --context <ctx> --environment <env>` | dev, test | `probe`, e2e runs with history export, `history`, cross-slice token check; refuses `prod` | kubectl, temporal CLI |
+| `task verify:probe -- --context <ctx> --environment <env>` | dev, test, prod | reads `GET /internal/v1/invariants` and `GET /internal/v1/health` of each service | kubectl |
+| `task verify:runtime -- --context <ctx> --environment <env>` | dev, test | `probe`, e2e runs with history export, `history`, cross-slice token check; refuses `prod`; ≤ 15 min in dev | kubectl, temporal CLI |
+| `task verify:release-clean` | PR | proves that no release build contains a seeded defect (FR-015a) | Rust |
+| `task verify:setup` | local, PR, weekly | fetches and checks each pinned tool (SHA-256), so the checks run offline (FR-016) | network, once |
 
 Each slice also has `task <slice>:conformance` and `task <slice>:kani` in its own Taskfile, so the slice runs on its own (IX).
 
@@ -30,17 +32,21 @@ Each slice also has `task <slice>:conformance` and `task <slice>:kani` in its ow
 | --- | --- |
 | 0 | All checks passed within their bounds and budgets. |
 | 1 | A property failed, a mutant survived, a conformance step differed, or a probe count is above 0. |
-| 2 | A check exceeded its time budget (FR-013). |
+| 2 | A check exceeded its time budget (FR-013). This is an environment result, reported apart from property results (FR-014). |
 | 3 | Usage or environment error, e.g. a missing tool, a wrong version, or `verify:runtime` with `--environment prod`. |
 
 ## Output
 
 - One line per check on stdout: `<check-id> <pass|fail|timeout> <duration> <bounds> seed=<seed>`.
 - On a failure, the readable counterexample follows (FR-004). Format: [../data-model.md](../data-model.md), "Counterexample".
-- One JSON file per check in `tools/verification/results/` (git-ignored). CI uploads the directory as an artifact.
-- No output contains a credential or a token. The history checker fails on `rtk_` or `sk-ant-` in an input file, as the replay harness does.
+- One JSON file per check in `tools/verification/results/` (git-ignored). CI uploads the directory as an artifact (30 days).
+- No output contains a credential or a token (FR-016a). Kani failing inputs are printed as escaped hex bytes. The history checker fails on `rtk_` or `sk-ant-` in an input file, as the replay harness does.
+- `verify:runtime` writes exported histories only to a temporary directory on its runner and deletes it at the end. Only the results leave the runner (FR-022a).
+- A level that cannot run (environment undeployed, runner offline) writes the result `not_run` with the reason, and exits 3.
 
 ## Reproducibility (FR-014)
 
 - `QUINT_SEED=<n>` sets the simulation seed. Each result records its seed.
-- Tool versions come from the pins in `.github/workflows/ci.yml`. `task verify` exits 3 on a different version.
+- Tool versions and SHA-256 checksums come from the pins in `.github/workflows/ci.yml`. `task verify` exits 3 on a different version.
+- Conformance tests use controlled time (the time skipping of the Temporal test server) and serial database access. A differing step is run again with the same seed before it is reported. There are no retries.
+- A seeded defect that no longer applies (the mutant module does not type-check, or the `cfg` variant does not compile) fails `verify:mutants`.

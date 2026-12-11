@@ -32,6 +32,8 @@ Versions marked "pin at T001" are pinned in `.github/workflows/ci.yml` by the fi
 **Decision**: state each liveness property with weak fairness on the actions "worker runs a workflow task" and "reconciler runs". Check it with TLC at the PR bounds (FR-012a).
 Each component model also proves a bounded-response safety property: in each state where no action is enabled, the run is final, its sandbox is deleted, and its token is revoked.
 
+Platform guarantees (FR-009) are listed concretely in each model header: [data-model.md](data-model.md), "Model".
+
 **Rationale**: the bounded-response form runs in Apalache too. So a defect is found even if the TLC run exceeds its time budget.
 Workflow retries are bounded (`EXECUTE_MAX_ATTEMPTS`, `MAX_WORKER_LOSSES`, `SHORT_ACTIVITY_MAX_ATTEMPTS`). The model scales them down to the PR bounds; each scaled constant is listed in the model's assumptions (FR-009).
 
@@ -57,6 +59,10 @@ Drivers per component:
 | Run workflow (agent-runtime) | `RunWorkflow` with scripted fake activities (`tests/support/worker_fakes.rs`), stop signals, and worker restarts | local Temporal test server (`AGENT_RUNTIME_TEST_TEMPORAL=download`), no cluster |
 
 **Second link (history trace validation)**: a checker maps each committed replay history (`services/agent-runtime/tests/replay/histories/*.json`) to a sequence of model actions. The model must accept the sequence. The same checker reads histories exported from dev and test (R7). It needs no Temporal server.
+
+**Legacy histories**: histories recorded before a versioning patch are checked against the legacy variant of the workflow model that matches their patch markers (data-model.md, "Legacy variants").
+
+**Risk**: `quint-connect` is at 0.1.x, and its API can change. Fallback: a small driver on the `itf` crate that reads ITF JSON directly. The risk goes to arc42 section 11.
 
 **Rationale**: the model drives the code, so the conformance check covers interleavings that the model checker proved safe. Replayed histories show that real executions are paths of the model.
 
@@ -101,6 +107,7 @@ Harnesses (`#[kani::proof]`, under `#[cfg(kani)]`, so normal builds do not chang
 
 **Decision**:
 
+- **Release builds**: mutants live in `.qnt` files outside the slices' code, or behind `#[cfg(kani_mutant = ...)]` / `#[cfg(test)]`. `task verify:release-clean` builds each release binary and fails if a mutant `cfg` name occurs in it (FR-015a).
 - **Model mutants** (pull request): each property has one or more mutant files in `tools/verification/mutants/<property-id>/`. A mutant is a small Quint module that overrides one action of the model. The mutation task checks each mutant, and the check of its property must fail. If any mutant survives: exit 1, and CI blocks the merge.
 - **Kani mutants** (pull request): each harness has a seeded-defect variant behind `#[cfg(kani_mutant = "<id>")]`. The task runs it, and the harness must fail.
 - **Code mutants for conformance** (weekly): `cargo-mutants` (pin at T001), limited to the store, token, and workflow files. The conformance tests are the test command. Each surviving mutant is listed in the weekly report. A surviving mutant in a line that a property covers fails the weekly run.
@@ -134,7 +141,7 @@ In each environment, runtime checks watch the same properties on real data, scal
 | **weekly** | CI (GitHub-hosted), schedule + `workflow_dispatch` | Monday, on `main` | All checks at full bounds (FR-012a), code mutants (`cargo-mutants`) | ≤ 2 h. A failure blocks prod promotion |
 | **dev** | k3s-apps (the only deployed environment) | after each ArgoCD sync of a promoted digest, and on demand | Full invariant probes (control-api, broker), e2e scripts with history export + history trace validation, cross-slice check (each ended run has a revoked token) | Heavy is allowed: synthetic runs, the mock model |
 | **test** | k3s-ci, in the `evals-test` workflow | after each promotion to test | Same as dev, on the eval runs that the gate already starts | Inside the existing gate (≤ 45 min) |
-| **prod** | k3s-apps (undeployed since 2026-12-10) | after each promotion, then on a timer in each service | **Light only**: invariant probes (counts per property) and the existing health checks. No synthetic run, no history export, no model check, no cross-slice data | Each probe ≤ 1 s, read-only, indexed count queries |
+| **prod** | k3s-apps (undeployed since 2026-12-10) | after each promotion, then on a timer in each service | **Light only**: invariant probes (counts per property) and dependency health checks (database, Temporal). No synthetic run, no history export, no model check, no cross-slice data | Each probe ≤ 1 s, read-only; the probe command ≤ 1 min (SC-008) |
 
 **Invariant probes (FR-022)**:
 
@@ -144,12 +151,30 @@ In each environment, runtime checks watch the same properties on real data, scal
 - Readiness does not depend on a probe. A violation is a signal, not an outage (FR-022).
 - Probe properties: see [data-model.md](data-model.md), "Invariant probe". Rules that a database constraint already enforces (e.g. `ended_at` matches the state) are left out.
 
+**Dependency health checks (checklist review)**: the services have only TCP socket probes today. Each service gets `GET /internal/v1/health` (contract: [contracts/invariant-probe.md](contracts/invariant-probe.md)). Readiness stays on TCP, so a slow dependency does not become an outage loop.
+
+**Histories stay in their environment (checklist review)**: dev and test histories hold prompts. `verify:runtime` validates them on the runner of their environment and uploads only results. This keeps the constraint "data does not cross environments".
+
+**Trigger per level**:
+
+- dev: no CI runner watches dev. `tools/promote.sh dev` prints the `task verify:runtime` command; the dev README lists it as a step after each sync.
+- test: a step in `evals-test.yml`, after the evals gate. It checks only the runs that the gate started. `evals-test.yml` has no `pull_request` trigger, so no PR code reaches `k3s-ci`.
+- prod: the operator runs `task verify:probe` after each promotion. The service timers keep the gauge current.
+- Undeployed environment or offline runner: the level records `not_run` with the reason. The prod gate still applies.
+
+**Response to a violation in prod**: prod has no telemetry backend yet (ADR-0013: `debug` exporter). The probe command after a promotion is the active signal. On exit 1: open an issue and decide about a rollback with `tools/promote.sh` and the previous digests. Nothing rolls back by itself. Alerting comes with a telemetry backend.
+
+**Rollouts**: the probe reads through the Service, so any pod answers. The SQL function has its own migration; old and new versions call the same function.
+
 **No branch on the environment name (VIII)**: the services run the same probes in each environment. Only the pipeline differs: the dev and test pipelines start synthetic runs and export histories, and the prod pipeline does not. The weight is a property of the pipeline, not of the code.
 
 **Promotion (FR-023)**:
 
 - The CI job `image` needs the job `verify`, so `image-digests` exists only for a commit with passed PR checks. This covers dev and test.
-- `tools/promote.sh prod` also needs a passed `verify-weekly` run on `main`, at most 7 days old, whose commit is an ancestor of the test digests' commit, or the same commit. This follows the existing `evals-gate-test` check in the same script.
+- `tools/promote.sh prod` checks the existing `evals-gate-test` first. Then it needs a passed `verify-weekly` run on `main`:
+  - its commit is the commit of the test digests or an ancestor of it;
+  - its end time (GitHub API, UTC) is at most 7 days before the script runs.
+- A failed weekly run blocks only prod. There is no bypass: start `verify-weekly` again with `workflow_dispatch` (≤ 2 h).
 
 **Alternatives considered**:
 
@@ -163,8 +188,8 @@ In each environment, runtime checks watch the same properties on real data, scal
 
 - New CI job `verify` in `.github/workflows/ci.yml`. It calls `task verify:ci`. `tools/checks/ci-changes.sh` gets a `verify` output for the paths `tools/verification/**`, `services/*/verification/**`, and the code files that the coverage list names.
 - New workflow `.github/workflows/verify-weekly.yml` (schedule + `workflow_dispatch`). It calls `task verify:full`.
-- Each check has a `timeout-minutes` value and a per-check time budget in `tools/verification/bounds.yaml`. If a check exceeds its budget, the task exits 1 (FR-013).
-- Tool versions are pinned in `ci.yml` (QUINT_VERSION, APALACHE_VERSION, JDK_VERSION, KANI_VERSION, CARGO_MUTANTS_VERSION). Each run records the seed of each simulation (FR-014).
+- Each check has a `timeout-minutes` value and a per-check time budget in `tools/verification/bounds.yaml`. If a check exceeds its budget, the task exits 2 (FR-013): an environment result, reported apart from property results (FR-014).
+- Tool versions and SHA-256 checksums are pinned in `ci.yml` (QUINT_VERSION, APALACHE_VERSION, JDK_VERSION, KANI_VERSION, CARGO_MUTANTS_VERSION), as `TASK_SHA256` is today. `task verify:setup` fetches them once; the checks then run offline (FR-016). Each run records the seed of each simulation (FR-014).
 
 ## R9. Constitution amendment (FR-020)
 
@@ -176,4 +201,6 @@ The amendment needs a Sync Impact Report, a migration plan (the properties of sp
 
 **Decision**: write ADR-0021 "Formal verification: Quint models, model-based conformance, Kani proofs, and environment levels" with the `okf-generate` skill.
 Set ADR-0016 to `superseded` by ADR-0021.
+ADR-0021 also records the exception to ADR-0017 (the probe function reads across owners and returns counts only) and the threat model (spec Assumptions).
+Update `AGENTS.md`: the new `task verify*` commands and the new setup tools (FR-018).
 Update arc42 sections 08 (crosscutting: verification levels), 10 (quality requirements: properties), and 11 (risks: bounds, trusted assumptions).

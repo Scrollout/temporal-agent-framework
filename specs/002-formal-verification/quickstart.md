@@ -50,7 +50,7 @@ Expected: each committed history in `services/agent-runtime/tests/replay/histori
 ## Scenario 6: environment levels (FR-021, FR-022)
 
 - dev (heavy): `task verify:runtime -- --context k3s-apps --environment dev`. It starts e2e runs, exports their histories, validates them, and runs the probes. Expected exit 0.
-- prod (light): `task verify:probe -- --context <ctx> --environment prod`. It only reads the invariant counts. Expected exit 0.
+- prod (light): `task verify:probe -- --context <ctx> --environment prod`. It only reads the invariant counts and the dependency health. Expected exit 0. It finishes in under 1 minute.
 - `task verify:runtime -- --environment prod` exits 3 and runs nothing.
 
 ## Scenario 7: promotion gates (FR-023)
