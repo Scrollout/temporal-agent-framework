@@ -182,7 +182,7 @@ description: "Task list for 002-formal-verification"
 - [ ] T067 Add a "Formal properties" section to `.specify/templates/spec-template.md`: each protocol or credential property, its kind (safety, liveness, function), and whether it needs a formal check; effective once T066 is approved (FR-019)
 - [X] T068 [P] Update `AGENTS.md`: `task verify*` commands, the verify tools in Setup (pins in `ci.yml`), the levels table link (FR-018)
 - [X] T069 [P] Add `verify` to `task checks` description and the tool list in the root `Taskfile.yml`; run `task spelling` and `task workflows`
-- [ ] T070 Run each scenario of `specs/002-formal-verification/quickstart.md` and record the results and timings (SC-004, SC-006, SC-008) in `tools/verification/README.md`
+- [X] T070 Run each scenario of `specs/002-formal-verification/quickstart.md` and record the results and timings (SC-004, SC-006, SC-008) in `tools/verification/README.md`
 - [ ] T071 Measure SC-005 once: a maintainer who did not write the model reads one counterexample per model; record the time per model in `tools/verification/README.md` — **Substitute done 2026-12-11**: an agent reader, not a human (SC-005 not measured); see `tools/verification/README.md` "Counterexample reading".
 - [X] T072 Create the issue label for verification escapes (SC-007) and describe its use in `tools/verification/README.md`
 - [ ] T073 After the merge to `main`: tag the merge commit `telemetry-v0.2.3` (annotated, push the tag only; `libs/telemetry/README.md` Release), then set `tag = "telemetry-v0.2.3"` in control-api, agent-runtime and credential-broker, run `cargo update -p telemetry`, and run `task <component>:ci` (P-FN-01 fix reaches the services; until then the services run 0.2.2)

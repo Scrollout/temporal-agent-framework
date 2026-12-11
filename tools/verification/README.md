@@ -292,6 +292,47 @@ SC-005 (a maintainer reads a counterexample within 15 minutes) is not measured.
 - Result: pass in 12 s (limit 15 min). The reader named the property, the first wrong step (step 2), and the defect: the start lock is missing (`lock_starts.sql`, `RunStore::start`).
 - Limit: one model only, and an agent reads faster than a person. Repeat with a human maintainer per model when one is available.
 
+## Quickstart results (T070)
+
+Date: 2026-12-11. Scenarios of `specs/002-formal-verification/quickstart.md`, run on a developer machine.
+Machine: WSL2, 8 cores, 15 GiB RAM. Docker local; no cluster, no credential. Cargo target caches warm.
+Peak memory: `peak_memory_bytes` of `results/<check-id>.json` (the highest check of the step).
+
+| Scenario | Command | Result | Time | Peak memory | Notes |
+| --- | --- | --- | --- | --- | --- |
+| 1 (US1, SC-001, SC-004, SC-006) | `task -x verify:ci` | pass, exit 0 | 1,410 s (23.5 min) in sequence | 3.9 GiB (`code-defects`) | All 22 checks `pass`. Coverage: 19 properties (13 `proved`, 4 `bounded`, 2 `conformance_checked`). Parts below. |
+| 2 (US1, SC-002) | `task -x verify:mutants` | pass, exit 0 | 357 s | 3.2 GiB (`kani-mutants`) | Model 19 of 19, Kani 4 of 4, exhaustive 4 of 4 killed. |
+| 2, counterexample | `model_check.py check quint-safety-run-store --mutant mutants/P-RUN-01/stop-overwrites-final.qnt --step step --property P-RUN-01` | pass, exit 1 (violation) | 6 s | — | 6 steps: start, `stopRead`, `setFinal` (`completed`), `stopWrite` (`completed` → `stopped`). |
+| 3 (US2, SC-003) | `code_defects.py --only control-api/final-state-overwritten` | pass, `killed`, exit 0 | 45 s | — | Step `setFinalStep` `st: "stopped"`: model `failed`, observed `stopped`. Edit by hand: build fails (exit 101, no `.sqlx/` entry). |
+| 4 (US3) | `task -x verify:exhaustive`, `sk-ant-` rule removed | pass, exit 1 | 8 s | — | `exhaustive-redact` fails; input `\x73\x6b\x2d\x61\x6e\x74\x2d`. The other two tests pass. Code restored. |
+| 5 (US2) | `task -x verify:history` | pass, exit 0 | 21 s | 0.2 GiB | 16 of 16 committed histories accepted. |
+| 6, dev runtime (SC-008) | `task verify:runtime -- --context k3s-apps --environment dev` | not run locally: needs the dev cluster | — | — | T055. Limit: 15 min. |
+| 6, prod probe (SC-008) | `task verify:probe -- --context <ctx> --environment prod` | not run locally: needs a cluster with prod | — | — | T055. Limit: 1 min. |
+| 6, prod refusal | `task -x verify:runtime -- --context k3s-apps --environment prod` | pass, exit 3 | < 1 s | — | Refused before any `kubectl` call. |
+| 7, digest gate | CI run with a failed `verify` job | not run locally: needs a CI run | — | — | T055. In `ci.yml`, `image` needs `verify`; `image-digests` needs `image`. |
+| 7, prod gate | `task -x promote` | pass, exit 0 | 2 s | — | Fake `gh`: each weekly gate case refused or promoted as expected. |
+| Weekly (SC-004) | `task verify:full-<part>` | not run locally: hours | — | — | T055 (`verify-weekly.yml`). Limit: 2 h per part. |
+
+`verify:ci` parts (SC-004). CI runs each part as a parallel job, so the PR wall time is the slowest part.
+
+| Part | Checks | Time | Peak memory |
+| --- | --- | --- | --- |
+| `ci-tools` | pytest (209 tests), coverage | 64 s | — |
+| `ci-models` | 8 model checks 153 s, history 21 s, model mutants 139 s | 313 s | 2.6 GiB |
+| `ci-kani` | 3 Kani checks | 265 s | 2.2 GiB |
+| `ci-kani-mutants` | Kani mutants | 234 s | 3.3 GiB |
+| `ci-exhaustive` | 3 exhaustive tests, their mutants | 24 s | 1.8 GiB |
+| `ci-conformance` | `mbt-run-store` 184 s, `mbt-run-tokens` 103 s, `mbt-run-workflow` 107 s | 393 s | 2.9 GiB |
+| `ci-code-defects` | 3 seeded code defects | 117 s | 3.9 GiB |
+
+- SC-004, PR level: the slowest part is `ci-conformance`, 393 s (6.6 min). Under 10 min.
+  The local times use warm Cargo caches. A CI job builds cold: T055 records the CI times.
+- SC-004, weekly level: not measured locally. See "Weekly run".
+- SC-006: pass. One command (`task verify`, the same as `verify:ci`) runs all PR checks, without a cluster or a credential.
+- SC-008: not measured locally. It needs a cluster (T055).
+- Quickstart text changed: scenario 1 (status `bounded`; the 10 min limit is per part),
+  scenario 2 (summary lines, the counterexample command), scenario 3 (run the seeded patch), scenario 6 (`--context` on the prod refusal).
+
 ## Escapes
 
 An escape is a defect in a property that a check claims to cover.
@@ -305,7 +346,7 @@ It counts if it reaches `main` or an environment (SC-007).
 
 ## Coverage: current state
 
-User Story 1 set 14 properties to `proved`. User Story 3 set P-FN-01 to P-FN-04 to `bounded` (2026-12-11).
+User Story 1 set 14 properties to `proved`. User Story 3 set P-FN-01 to P-FN-04 to `bounded`. User Story 2 set P-TOKEN-02 to `conformance_checked` (its rule is SQL). Now: 13 proved, 4 bounded, 2 conformance_checked (2026-12-11).
 P-AUDIT-03 is `conformance_checked`: the broker invariant probe checks it at runtime; no model proves it.
 P-TOKEN-02 is `conformance_checked`: the rule is SQL; the conformance check `mbt-run-tokens` links the model to it.
 Each property with level dev, test, or prod has a runtime check (probe or history validation).
