@@ -48,6 +48,10 @@ syn = { version = "2", features = ["full"] }
 opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["metrics", "testing"] }
 base64 = "0.22"
 temporalio-sdk = { version = "1.4.0", features = ["testing"] }
+# Conformance test (spec 002, T029). Versions: QUINT_CONNECT_VERSION, ITF_VERSION in .github/workflows/ci.yml.
+quint-connect = "=0.1.2"
+itf = "=0.4.0"
+anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query"] }
 tracing-core = "0.1"
 tracing-subscriber = "0.3"
@@ -88,6 +92,10 @@ path = "tests/integration/worker_shutdown.rs"
 [[test]]
 name = "execute_bound"
 path = "tests/integration/execute_bound.rs"
+
+[[test]]
+name = "conformance_run_workflow"
+path = "tests/conformance/run_workflow.rs"
 
 # `kani`: the Kani proofs (internal/workflows/run.rs). `kani_mutant`: the seeded defects of the
 # proofs (tools/verification/mutants/kani.yaml). Normal and release builds set neither (spec 002, FR-015a).

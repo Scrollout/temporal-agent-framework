@@ -1,0 +1,30 @@
+# Seeded code defect (spec 002, T026, SC-003). Header lines start with `#`; git apply skips them.
+# property: P-WF-01
+# driver: task conformance (services/agent-runtime, tests/conformance/run_workflow.rs)
+# test: conformance_run_workflow
+# defect: RunWorkflow skips revokeRunToken when the run ends stopped, so the token stays active.
+--- a/services/agent-runtime/internal/workflows/run.rs
++++ b/services/agent-runtime/internal/workflows/run.rs
+@@ -408,13 +408,15 @@ impl RunWorkflow {
+ 
+         // Always revoke, once. A failed revoke does not change the run state: the broker expires
+         // the token on its own (contract section 3).
+-        let _ = ctx
+-            .execute_activity(
+-                RunActivities::revoke_run_token,
+-                run_id.clone(),
+-                short_options(),
+-            )
+-            .await;
++        if outcome.state != RunState::Stopped {
++            let _ = ctx
++                .execute_activity(
++                    RunActivities::revoke_run_token,
++                    run_id.clone(),
++                    short_options(),
++                )
++                .await;
++        }
+ 
+         // Report the final state once. Retries until control-api accepts it (T120); only a
+         // non-retryable error ends the retries, and then the result and the query still hold the

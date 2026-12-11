@@ -40,6 +40,10 @@ serde_yaml = "0.9"
 temporalio-sdk = { version = "1.4.0", features = ["testing"] }
 base64 = "0.22"
 proptest = "1"
+# Conformance test (spec 002, T027). Versions: QUINT_CONNECT_VERSION, ITF_VERSION in .github/workflows/ci.yml.
+quint-connect = "=0.1.2"
+itf = "=0.4.0"
+anyhow = "1"
 
 [[test]]
 name = "access_control"
@@ -92,3 +96,7 @@ path = "tests/integration/invariants.rs"
 [[test]]
 name = "invariants_api"
 path = "tests/contract/invariants_api.rs"
+
+[[test]]
+name = "conformance_run_store"
+path = "tests/conformance/run_store.rs"

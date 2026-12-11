@@ -57,6 +57,9 @@ Notes:
 | `exhaustive.yaml` | The bounded exhaustive tests: slice, test, bound key, alphabet (spec FR-007). |
 | `exhaustive_check.py` | Runs one bounded exhaustive test, or their mutants (`task verify:exhaustive`, `task verify:mutants`). |
 | `mutants/exhaustive.yaml` | The mutants of the bounded exhaustive tests: `#[cfg(kani_mutant = "<id>")]` variants (FR-015). |
+| `history_trace.py` | `task verify:history DIR=<path>`: each Temporal history must be a path of `run_workflow.qnt` (User Story 2). |
+| `code_defects.py` | `task verify:code-defects`: applies each seeded code defect, then runs the conformance test of its slice. |
+| `code-mutants/<slice>/*.patch` | One seeded code defect per file; its conformance driver must fail (SC-003). |
 | `runtime.py` | `task verify:probe` and `task verify:runtime`: the runtime checks of dev, test, and prod (FR-022, FR-022a). |
 | `results/` | One JSON file and one log per check. Git ignores it. CI uploads it as `verification-results-<part>` (30 days), one per job of `verify`. |
 
@@ -223,10 +226,23 @@ A plain Rust unit test in each slice checks the property of the Kani harness ins
     (each ended run that scheduled `issueRunToken` has a completed `revokeRunToken`, P-WF-01). All of kind `history_trace`.
   - Deletes the directory at the end. Only the result files leave the runner (FR-022a). CI uploads only `results/*.json`.
 
+## Conformance (User Story 2)
+
+`task verify:conformance PROFILE=pr` runs `task conformance` of each slice through `run_check.py`.
+
+- Each slice test (`tests/conformance/`) replays `conformance_traces` Quint traces (`quint run --mbt`) against the code.
+  The wrapper module `verification/<model>_mbt.qnt` sets the constants.
+- control-api and credential-broker: the real SQL on a throwaway PostgreSQL (`tools/with-postgres.sh`, Docker).
+- agent-runtime: the real `RunWorkflow` on the Temporal CLI dev server, with scripted fake activities,
+  `stop` signals, and one worker restart per batch. No cluster and no model call.
+- On a difference: the test prints `FAIL seed=<seed> trace=<n>`, the steps, and both states.
+  It runs the same trace again before the report. Run it again: `QUINT_SEED=<seed> task conformance` in the slice.
+- `task verify:code-defects`: each patch in `code-mutants/` must make its slice test fail.
+
 ## Coverage: current state
 
-User Story 1 set 14 properties to `proved`. User Story 3 set P-FN-01 to P-FN-04 to `bounded` (2026-12-11). P-AUDIT-03 is `not_covered`.
-Properties with level dev, test, or prod also need a runtime check (probe or history validation).
-Until each story adds its checks, `task verify:coverage` fails (test-first, T008).
-Until then, `task verify:ci` (part `ci-tools`) reports the coverage result but does not fail on it.
-The last story removes this exception (see the comment in `Taskfile.yml`).
+User Story 1 set 14 properties to `proved`. User Story 3 set P-FN-01 to P-FN-04 to `bounded` (2026-12-11).
+P-AUDIT-03 is `conformance_checked`: the broker invariant probe checks it at runtime; no model proves it.
+P-TOKEN-02 is `conformance_checked`: the rule is SQL; the conformance check `mbt-run-tokens` links the model to it.
+Each property with level dev, test, or prod has a runtime check (probe or history validation).
+`task verify:coverage` passes. `task verify:ci` (part `ci-tools`) fails on a coverage gap (FR-011).

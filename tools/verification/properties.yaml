@@ -83,18 +83,67 @@ checks:
     kind: mutation
     task: task verify:mutants
     properties: [P-FN-01, P-FN-02, P-FN-03]
+  # User Story 2: model-based conformance (tests/conformance/ of each slice; Quint traces replayed against the code).
+  - id: mbt-run-store
+    kind: conformance
+    task: task verify:conformance
+    properties: [P-RUN-01, P-RUN-02, P-RUN-03, P-LIMIT-01, P-CHUNK-01, P-CHUNK-02]
+  - id: mbt-run-tokens
+    kind: conformance
+    task: task verify:conformance
+    properties: [P-TOKEN-01, P-TOKEN-02, P-AUDIT-01, P-AUDIT-02]
+  - id: mbt-run-workflow
+    kind: conformance
+    task: task verify:conformance
+    properties: [P-WF-01, P-WF-02, P-WF-03]
+  # Seeded code defects (code_defects.py, code-mutants/): each one must fail its conformance driver (SC-003).
+  - id: code-defects
+    kind: mutation
+    task: task verify:code-defects
+    properties: [P-RUN-01, P-TOKEN-02, P-WF-01]
+  # User Story 2: history trace validation of the committed replay histories (history_trace.py).
+  - id: history-trace
+    kind: history_trace
+    task: task verify:history
+    properties: [P-WF-01, P-WF-02, P-WF-03]
+  # Runtime checks (runtime.py; levels dev, test, prod). Results stay per runner (FR-022a).
+  - id: probe-control-api
+    kind: invariant_probe
+    task: task verify:probe
+    properties: [P-LIMIT-01, P-CHUNK-01, P-CHUNK-02, P-REC-01]
+  - id: probe-credential-broker
+    kind: invariant_probe
+    task: task verify:probe
+    properties: [P-TOKEN-02, P-AUDIT-03]
+  - id: health-control-api
+    kind: dependency_health
+    task: task verify:probe
+    properties: []
+  - id: health-credential-broker
+    kind: dependency_health
+    task: task verify:probe
+    properties: []
+  - id: history-trace-runtime
+    kind: history_trace
+    task: task verify:runtime
+    properties: [P-WF-01, P-WF-02]
+  - id: token-revoked
+    kind: history_trace
+    task: task verify:runtime
+    properties: [P-WF-01]
 properties:
   - id: P-RUN-01
     statement: A final state (completed, stopped, failed) never changes.
     kind: safety
     source: specs/001-tracer-bullet/data-model.md#state-transitions
-    checks: [quint-safety-run-store, quint-mutants]
+    checks: [quint-safety-run-store, quint-mutants, mbt-run-store, code-defects]
     code:
       - services/control-api/queries/runs/set_final_state.sql
       - services/control-api/internal/store/mod.rs
       - services/control-api/migrations/0002_runs.sql
     mutants:
       - tools/verification/mutants/P-RUN-01/stop-overwrites-final.qnt
+      - tools/verification/code-mutants/control-api/final-state-overwritten.patch
     levels: [pr, weekly]
     bounds:
       quint-safety-run-store: "pr and full: 1 run, MAX_SEQ 2 (full 3); per-run property, runs share no row (model header)"
@@ -104,7 +153,7 @@ properties:
     statement: ended_at is set once, on the first move to a final state.
     kind: safety
     source: specs/001-tracer-bullet/data-model.md#state-transitions
-    checks: [quint-safety-run-store, quint-mutants]
+    checks: [quint-safety-run-store, quint-mutants, mbt-run-store]
     code:
       - services/control-api/queries/runs/set_final_state.sql
       - services/control-api/internal/store/mod.rs
@@ -120,7 +169,7 @@ properties:
     statement: A stop on a final run changes nothing.
     kind: safety
     source: specs/001-tracer-bullet/spec.md (FR-004, FR-006)
-    checks: [quint-safety-run-store, quint-mutants]
+    checks: [quint-safety-run-store, quint-mutants, mbt-run-store]
     code:
       - services/control-api/internal/http/stop.rs
       - services/control-api/queries/runs/set_final_state.sql
@@ -136,7 +185,7 @@ properties:
     statement: The number of running runs of one owner never exceeds the configured maximum.
     kind: safety
     source: specs/001-tracer-bullet/spec.md (FR-007b)
-    checks: [quint-safety-run-limit, quint-mutants]
+    checks: [quint-safety-run-limit, quint-mutants, probe-control-api, mbt-run-store]
     code:
       - services/control-api/queries/runs/lock_starts.sql
       - services/control-api/queries/runs/count_running.sql
@@ -157,7 +206,7 @@ properties:
     statement: No chunk is stored after its run is final.
     kind: safety
     source: specs/001-tracer-bullet/spec.md (FR-005)
-    checks: [quint-safety-run-store, quint-mutants]
+    checks: [quint-safety-run-store, quint-mutants, probe-control-api, mbt-run-store]
     code:
       - services/control-api/queries/chunks/append.sql
       - services/control-api/internal/http/ingest.rs
@@ -174,7 +223,7 @@ properties:
     statement: Chunk sequence numbers strictly increase per run; a replayed chunk changes nothing.
     kind: safety
     source: specs/001-tracer-bullet/data-model.md#outputchunk-owner-control-api
-    checks: [quint-safety-run-store, quint-mutants]
+    checks: [quint-safety-run-store, quint-mutants, probe-control-api, mbt-run-store]
     code:
       - services/control-api/queries/chunks/append.sql
       - services/control-api/migrations/0003_output_chunks.sql
@@ -193,7 +242,7 @@ properties:
     statement: One run has at most one active token.
     kind: safety
     source: specs/001-tracer-bullet/data-model.md#runtoken-owner-credential-broker
-    checks: [quint-safety-run-tokens, quint-safety-run-lifecycle, quint-mutants]
+    checks: [quint-safety-run-tokens, quint-safety-run-lifecycle, quint-mutants, mbt-run-tokens]
     code:
       - services/credential-broker/queries/tokens/insert.sql
       - services/credential-broker/queries/tokens/revoke_active.sql
@@ -210,7 +259,7 @@ properties:
     statement: A token never allows more requests than its limit; a revoked or expired token allows none.
     kind: safety
     source: specs/001-tracer-bullet/data-model.md#runtoken-owner-credential-broker
-    checks: [quint-safety-run-tokens, quint-mutants]
+    checks: [quint-safety-run-tokens, quint-mutants, probe-credential-broker, mbt-run-tokens, code-defects]
     code:
       - services/credential-broker/migrations/0002_run_tokens.sql
       - services/credential-broker/queries/proxy/consume.sql
@@ -218,19 +267,23 @@ properties:
     mutants:
       - tools/verification/mutants/P-TOKEN-02/expired-token-allowed.qnt
       - tools/verification/mutants/P-TOKEN-02/revoked-token-allowed.qnt
+      - tools/verification/code-mutants/credential-broker/consume-ignores-limit.patch
     levels: [pr, weekly, dev, test, prod]
     bounds:
       quint-safety-run-tokens: "1 run, MAX_ISSUES = retries_per_step + 1, request limit 2; runs share no token"
-    status: proved
+      mbt-run-tokens: "conformance_traces of the profile (pr 1,000), 1 run, 3 issues, request limit 2, 3 requests"
+    status: conformance_checked
     notes: >-
-      The rule is SQL (consume_run_token), so Kani cannot check it. The run-token model proves it, and the
-      PostgreSQL conformance check links it to the code (research.md R4). Runtime form: the broker invariant probe.
+      The rule is SQL (consume_run_token), so Kani cannot check it. The run-token model proves the design; no
+      model proves the code. The PostgreSQL conformance check (mbt-run-tokens) links the model to the SQL code
+      (research.md R4); its seeded defect consume-ignores-limit.patch must fail it (T034). Runtime form: the
+      broker invariant probe.
 
   - id: P-AUDIT-01
     statement: Each forwarded request has an audit record written before the forward.
     kind: safety
     source: specs/001-tracer-bullet/data-model.md#credentialuserecord-owner-credential-broker--audit-fr-014
-    checks: [quint-safety-run-audit, quint-mutants]
+    checks: [quint-safety-run-audit, quint-mutants, mbt-run-tokens]
     code:
       - services/credential-broker/migrations/0004_credential_use_pending.sql
       - services/credential-broker/queries/proxy/begin_use.sql
@@ -246,7 +299,7 @@ properties:
     statement: A final audit outcome never changes.
     kind: safety
     source: specs/001-tracer-bullet/data-model.md#credentialuserecord-owner-credential-broker--audit-fr-014
-    checks: [quint-safety-run-audit, quint-mutants]
+    checks: [quint-safety-run-audit, quint-mutants, mbt-run-tokens]
     code:
       - services/credential-broker/migrations/0004_credential_use_pending.sql
       - services/credential-broker/queries/proxy/complete_use.sql
@@ -262,17 +315,19 @@ properties:
     statement: No audit record stays pending longer than the configured age.
     kind: liveness
     source: specs/001-tracer-bullet/data-model.md#credentialuserecord-owner-credential-broker--audit-fr-014
-    checks: []
+    checks: [probe-credential-broker]
     code:
       - services/credential-broker/queries/proxy/begin_use.sql
       - services/credential-broker/queries/proxy/complete_use.sql
       - services/credential-broker/internal/proxy/mod.rs
-    mutants: []
+    mutants:
+      - services/credential-broker/tests/integration/invariants.rs
     levels: [dev, test, prod]
-    status: not_covered
+    status: conformance_checked
     notes: >-
-      Runtime-only: the broker invariant probe. Its seeded defect is a pending record older than the
-      configured age in the probe test (FR-015).
+      Runtime-only: the broker invariant probe (probe-credential-broker) checks the running code; no model
+      proof. Its seeded defect is a pending record older than the configured age in the probe test
+      old_pending_record_counts (tests/integration/invariants.rs, FR-015).
 
   - id: P-WF-01
     statement: >-
@@ -280,7 +335,7 @@ properties:
       its token revoked.
     kind: liveness
     source: specs/001-tracer-bullet/spec.md (FR-010, FR-011, FR-012)
-    checks: [quint-safety-run-workflow, quint-safety-run-workflow-legacy, quint-safety-run-lifecycle, quint-liveness-run-lifecycle, quint-mutants]
+    checks: [quint-safety-run-workflow, quint-safety-run-workflow-legacy, quint-safety-run-lifecycle, quint-liveness-run-lifecycle, quint-mutants, history-trace-runtime, token-revoked, history-trace, mbt-run-workflow, code-defects]
     code:
       - services/agent-runtime/internal/workflows/run.rs
       - services/agent-runtime/internal/activities/sandbox.rs
@@ -289,6 +344,7 @@ properties:
     mutants:
       - tools/verification/mutants/P-WF-01/skip-delete-on-early-stop.qnt
       - tools/verification/mutants/P-WF-01/skip-revoke-on-stop.qnt
+      - tools/verification/code-mutants/agent-runtime/skip-revoke-on-stop.patch
     levels: [pr, weekly, dev, test]
     bounds:
       quint-safety-run-workflow: "1 run, MAX_ATTEMPTS = retries_per_step + 1, MAX_WORKER_LOSSES = worker_restarts, MAX_SEQ 2"
@@ -305,7 +361,7 @@ properties:
     statement: No chunk reaches control-api after reportState for the run.
     kind: safety
     source: specs/001-tracer-bullet/spec.md (FR-005)
-    checks: [quint-safety-run-workflow, quint-safety-run-workflow-legacy, quint-mutants]
+    checks: [quint-safety-run-workflow, quint-safety-run-workflow-legacy, quint-mutants, history-trace-runtime, history-trace, mbt-run-workflow]
     code:
       - services/agent-runtime/internal/workflows/run.rs
       - services/agent-runtime/internal/activities/mod.rs
@@ -323,7 +379,7 @@ properties:
     statement: A replayed workflow step changes nothing (idempotent activities).
     kind: safety
     source: .specify/memory/constitution.md (Principle II); specs/001-tracer-bullet/spec.md (FR-010)
-    checks: [quint-safety-run-workflow, quint-safety-run-workflow-legacy, quint-mutants]
+    checks: [quint-safety-run-workflow, quint-safety-run-workflow-legacy, quint-mutants, history-trace, mbt-run-workflow]
     code:
       - services/agent-runtime/internal/workflows/run.rs
       - services/agent-runtime/internal/activities/mod.rs
@@ -342,7 +398,7 @@ properties:
     statement: Each stored run eventually has a workflow or a final state, and never two workflows.
     kind: liveness
     source: specs/001-tracer-bullet/spec.md (FR-010)
-    checks: [quint-safety-run-lifecycle, quint-liveness-run-lifecycle, quint-mutants]
+    checks: [quint-safety-run-lifecycle, quint-liveness-run-lifecycle, quint-mutants, probe-control-api]
     code:
       - services/control-api/internal/reconcile.rs
       - services/control-api/internal/temporal.rs

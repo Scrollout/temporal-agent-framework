@@ -37,6 +37,15 @@ tasks:
     deps: [runner-deps]
     cmd: ../../tools/with-postgres.sh CREDENTIAL_BROKER_TEST_DATABASE_URL cargo test
 
+  conformance:
+    desc: "Model-based conformance test of the run tokens and audit records (spec 002, T028): replays CONFORMANCE_TRACES (default 1000) traces of verification/run_tokens_mbt.qnt against the token and audit SQL on a throwaway PostgreSQL, with canary tokens only. Needs quint (task verify:setup); QUINT_SEED repeats a run"
+    # Quint: VERIFY_BIN (the cache of task verify:setup), else quint on PATH. Task ignores PATH in `env:`.
+    cmd: >-
+      PATH="${VERIFY_BIN:-${VERIFY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/temporal-verify}/bin}:$PATH"
+      QUINT_HOME="${QUINT_HOME:-${VERIFY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/temporal-verify}/quint-home}"
+      ../../tools/with-postgres.sh CREDENTIAL_BROKER_TEST_DATABASE_URL
+      cargo test --test conformance_run_tokens -- --ignored --nocapture
+
   coverage:
     desc: Run all tests with line coverage (cargo-llvm-cov); fail below 81% lines or 80% regions (measured 2026-12-11, minus 2 points). Needs cargo-llvm-cov 0.9.4
     deps: [runner-deps]

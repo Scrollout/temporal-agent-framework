@@ -55,22 +55,22 @@ tasks:
       - task: ci-kani
       - task: ci-kani-mutants
       - task: ci-exhaustive
+      - task: ci-conformance
+      - task: ci-code-defects
       - task: secret-guard
 
   ci-tools:
     desc: "PR part: the Python tool tests and the coverage check"
-    # Coverage runs and reports, but does not fail the task yet: properties with a dev, test, or prod level still
-    # lack their runtime checks (Phase 6), and P-AUDIT-03 has none (test-first, T008). The last story removes
-    # `ignore_error` below, so a coverage gap then blocks the merge (FR-011).
+    # Coverage is a gate: a property without a check, a mutant, or a level blocks the merge (FR-011).
     cmds:
       - task: test
-      - cmd: '{{.PYTHON}} coverage.py'
-        ignore_error: true
+      - '{{.PYTHON}} coverage.py'
 
   ci-models:
-    desc: "PR part: the Quint model checks and the model mutants"
+    desc: "PR part: the Quint model checks, the model mutants, and the history trace validation"
     cmds:
       - task: model
+      - task: history
       - task: model-mutants
 
   # Kani proofs and Kani mutants are two parts: together they took 506 s (264 + 242) on 8 cores (2026-12-11).
@@ -89,6 +89,18 @@ tasks:
     cmds:
       - task: exhaustive
       - task: exhaustive-mutants
+
+  # User Story 2. Rust, Docker (PostgreSQL), Quint, and the Temporal CLI (download). Two parts: each builds the
+  # three slices (no shared target directory).
+  ci-conformance:
+    desc: "PR part: the model-based conformance tests of the three slices"
+    cmds:
+      - task: conformance
+
+  ci-code-defects:
+    desc: "PR part: the seeded code defects (each must fail its conformance test)"
+    cmds:
+      - task: code-defects
 
   full:
     desc: Weekly level. All checks at profile full, plus code-mutants (T062)
@@ -170,19 +182,45 @@ tasks:
 
   conformance:
     desc: "Model-based conformance tests of control-api, credential-broker, agent-runtime, e.g. task verify:conformance PROFILE=pr (T031)"
-    cmds: [{task: todo, vars: {NAME: conformance, BY: "T031"}}]
+    # One run_check.py check per slice: `task conformance` of the slice replays CONFORMANCE_TRACES Quint traces
+    # (bounds.yaml conformance_traces of PROFILE) against its code. PostgreSQL: tools/with-postgres.sh (Docker).
+    # Temporal: the CLI dev server (AGENT_RUNTIME_TEST_TEMPORAL, default download). QUINT_SEED repeats a run.
+    # Each check runs on; the exit code is the worst result (1 conformance failure, else 2 time budget, else 3).
+    vars:
+      TRACES:
+        sh: >-
+          {{.PYTHON}} -c "import yaml; print(yaml.safe_load(open('bounds.yaml'))['profiles']['{{.PROFILE}}']['conformance_traces'])"
+    cmd: |
+      rc=0
+      for pair in mbt-run-store:control-api mbt-run-tokens:credential-broker mbt-run-workflow:agent-runtime; do
+        id="${pair%%:*}"; slice="${pair#*:}"
+        CONFORMANCE_TRACES={{.TRACES}} {{.PYTHON}} run_check.py --id "$id" --kind conformance \
+          --task "task verify:conformance" --profile {{.PROFILE}} -- task -d "../../services/$slice" conformance \
+          || { c=$?; case "$rc$c" in 0*|21|31|32) rc=$c;; esac; }
+      done
+      exit $rc
 
   history:
     desc: "History trace validation; default DIR: the committed replay histories, e.g. task verify:history DIR=<path> (T033)"
-    cmds: [{task: todo, vars: {NAME: history, BY: "T033"}}]
+    # Each history must be a path of run_workflow.qnt (history_trace.py; Python and Quint). runtime.py calls it with
+    # the exported histories of dev or test. Output: one line per history; never a payload (FR-016a).
+    vars:
+      DIR: '{{.DIR | default "../../services/agent-runtime/tests/replay/histories"}}'
+    cmd: >-
+      {{.PYTHON}} run_check.py --id history-trace --kind history_trace --task "task verify:history" --profile {{.PROFILE}}
+      -- {{.PYTHON}} history_trace.py check "{{.DIR}}"
 
   code-mutants:
     desc: Weekly. cargo-mutants on the covered files, with the conformance tests (T061)
     cmds: [{task: todo, vars: {NAME: code-mutants, BY: "T061"}}]
 
   code-defects:
-    desc: Each seeded code defect must fail its conformance driver (T026)
-    cmds: [{task: todo, vars: {NAME: code-defects, BY: "T026"}}]
+    desc: Each seeded code defect (code-mutants/<slice>/*.patch) must fail its conformance driver (T026, SC-003)
+    # code_defects.py applies each patch in a temporary git worktree and runs `task conformance` of its slice with
+    # conformance_traces of PROFILE (VERIFY_BOUNDS). Logs: results/code-defect-<slice>-<name>.log.
+    cmd: >-
+      {{.PYTHON}} run_check.py --id code-defects --kind mutation --task "task verify:code-defects" --profile {{.PROFILE}}
+      -- {{.PYTHON}} code_defects.py
 
   release-clean:
     desc: "No release build contains a seeded defect: builds each release binary, then looks for kani_mutant, each mutant id, and each harness name (T042, FR-015a)"

@@ -67,8 +67,20 @@ profiles:
       exhaustive-sanitize-reason: 4m
       exhaustive-token-format: 4m
       exhaustive-mutants: 6m
+      # User Story 2. history-trace: 16 committed histories, 20 s / 191 MiB (2026-12-11).
+      history-trace: 2m
+      # Conformance (1,000 traces each, incremental cargo build included), seconds / peak MiB, 2026-12-11:
+      # mbt-run-store 177 / 1356, mbt-run-tokens 104 / 789, mbt-run-workflow 90 / 3079; code-defects (3 defects,
+      # own target directory, warm) 230 / 3998. A cold build in CI adds minutes: the budgets leave room for it.
+      mbt-run-store: 8m
+      mbt-run-tokens: 8m
+      mbt-run-workflow: 8m
+      code-defects: 15m
     memory_budget:
       default: 4GiB
+      # cargo builds with CARGO_BUILD_JOBS=4 plus the Temporal dev server.
+      mbt-run-workflow: 6GiB
+      code-defects: 6GiB
   full:
     runs: 6
     run_limit: 4

@@ -30,6 +30,14 @@ tasks:
     desc: Run all tests (workflow tests use the Temporal CLI dev server)
     cmd: cargo test
 
+  conformance:
+    desc: "Model-based conformance test of RunWorkflow (spec 002, T029): CONFORMANCE_TRACES (default 1000) traces of verification/run_workflow_mbt.qnt run on the Temporal CLI dev server with scripted fake activities, stop signals, and a worker restart per batch. Needs quint (task verify:setup); QUINT_SEED repeats a run"
+    # Quint: VERIFY_BIN (the cache of task verify:setup), else quint on PATH. Task ignores PATH in `env:`.
+    cmd: >-
+      PATH="${VERIFY_BIN:-${VERIFY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/temporal-verify}/bin}:$PATH"
+      QUINT_HOME="${QUINT_HOME:-${VERIFY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/temporal-verify}/quint-home}"
+      cargo test --test conformance_run_workflow -- --ignored --nocapture
+
   coverage:
     desc: Run all tests with line coverage (cargo-llvm-cov); fail below 86% lines or 84% regions (measured 2026-12-11, minus 2 points). Needs cargo-llvm-cov 0.9.4
     cmds:

@@ -446,13 +446,14 @@ jobs:
     # Formal verification (spec 002; FR-011, FR-023). Commands: tools/verification/Taskfile.yml.
     # One parallel job per part of `task verify:ci` (matrix `part`), so the pull request checks fit SC-004
     # (10 min): tools (Python tool tests, coverage), models (Quint, model mutants), kani (proofs), kani-mutants,
-    # exhaustive (bounded exhaustive tests and their mutants). Local runs keep the parts in sequence.
+    # exhaustive (bounded exhaustive tests and their mutants), conformance (model traces against the code of each
+    # slice; PostgreSQL in Docker, Temporal CLI download), code-defects (seeded code defects). Local runs keep the
+    # parts in sequence.
     # Each job always runs, so `image` can need `verify` (all parts). Its steps run only if `verify` of the
     # `changes` job is true: a change to a model, a seeded defect, a conformance test, the tool, its pins, or a
     # code file that tools/verification/properties.yaml names (rules: tools/checks/ci-changes.sh). Else the job
     # passes at once.
-    # Gate: each part fails on its checks. verify:ci-tools reports the coverage gaps but does not fail on them
-    # yet (runtime checks of Phase 6 are missing); the last story makes coverage a gate (Taskfile `ci-tools`).
+    # Gate: each part fails on its checks. verify:ci-tools also fails on a coverage gap (FR-011).
     name: verify-${{ matrix.part }}
     needs: [changes]
     runs-on: ubuntu-latest
@@ -466,6 +467,8 @@ jobs:
           - { part: kani, tools: python kani, rust: true }
           - { part: kani-mutants, tools: python kani, rust: true }
           - { part: exhaustive, tools: python, rust: true }
+          - { part: conformance, tools: python quint, rust: true }
+          - { part: code-defects, tools: python quint, rust: true }
     env:
       RUN: ${{ needs.changes.outputs.verify == 'true' }}
       PART: ${{ matrix.part }}
