@@ -4,7 +4,7 @@ title: "8. Cross-cutting Concepts"
 description: "arc42 section 8: practices, patterns, regulations, and solution ideas that apply across multiple building blocks."
 tags: [arc42, architecture, arc42-section-08]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T11:05:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T12:20:00Z" }
 sources:
   - id: constitution-v3-0-1
     resource: https://github.com/Scrollout/temporal-agent-framework/blob/1efef05c48e0b73284ecb5a3b0fb65e0b790ddf5/.specify/memory/constitution.md
@@ -114,6 +114,14 @@ sources:
     resource: "https://github.com/Scrollout/temporal-agent-framework/security/code-scanning"
     title: "GitHub code scanning: CodeQL default setup enabled on the project owner request, 2026-12-11"
     last_modified: "2026-12-11"
+  - id: quality-tools
+    resource: "https://github.com/Scrollout/temporal-agent-framework/commit/1c8a6effb9a50e776cbf386492c32f3e1b484cd9"
+    title: "Code quality tools: Trivy image gate, actionlint, Squawk with a migration baseline, typos, cargo-shear, knip"
+    last_modified: "2026-12-11T14:14:51+02:00"
+  - id: ui-image-fix
+    resource: "https://github.com/Scrollout/temporal-agent-framework/commit/f1823659ad311634c49608e21bf0983d9a2cff67"
+    title: "UI image: nginx-unprivileged 1.31 and apk upgrade; Trivy findings 71 to 0"
+    last_modified: "2026-12-11T14:14:51+02:00"
   - id: cli-client
     resource: https://github.com/Scrollout/temporal-agent-framework/tree/35623a2f9501dffe1ceb6b001cb367febe6bb894/apps
     title: "apps/cli/src/client.rs and apps/ui/scripts/gen-api.ts: clients generated from OpenAPI, check-gen-api"
@@ -237,9 +245,17 @@ Sources: the plan[^plan] and the replay tests.[^replay]
 | GitHub Actions workflows | zizmor | `workflows` |
 | Source code security rules (default, Rust, TypeScript) | Semgrep | `sast` |
 | Rust dependencies: licences, wildcard versions, crate sources | cargo-deny[^deps-policy] | `deps-policy` |
+| Unused Rust dependencies | cargo-shear | `unused-deps` |
+| Unused TypeScript files, exports and dependencies | knip, in `npm run lint` | `<component>:lint` |
+| PostgreSQL migrations: locks and unsafe changes | Squawk | `migrations-lint` |
+| Spelling in code, comments and docs | typos | `spelling` |
+| Workflow syntax and expressions | actionlint, with zizmor | `workflows` |
+| Container images: fixable HIGH and CRITICAL vulnerabilities | Trivy, CI image job | `image-scan` |
 
 * CI installs each tool at a pinned version and checks its SHA-256 checksum. Every action is pinned to a commit SHA, and checkouts do not keep the token.[^ci-pins]
 * On GitHub, without a task: CodeQL default setup scans each push to `main`, each pull request, and weekly.[^codeql-setup]
+* Trivy is a gate: an image with a fixable HIGH or CRITICAL finding gets no digest, so it cannot be promoted. Accepted findings need an end date.[^quality-tools] Its first scan found 71 in the UI image, fixed by a newer base and an Alpine upgrade at build time.[^ui-image-fix]
+* Squawk checks only migrations after a baseline: sqlx checks the checksums of applied migrations, so they cannot change.[^quality-tools]
 * GitHub secret scanning and push protection are on: a push that contains a known secret type is blocked.[^secret-scanning]
 * An accepted finding stays in the code with its reason, e.g. a `nosemgrep` comment or a kube-linter `ignore-check` annotation.[^check-tasks]
 
@@ -279,4 +295,6 @@ Detail: [ADR-0016](decisions/adr-0016-verus-formal-verification.md).
 [^secret-scanning]: GitHub repository settings: secret scanning and push protection enabled by the project owner request, 2026-12-11
 [^telemetry-v022]: Services use telemetry v0.2.2 (tag telemetry-v0.2.2): the redaction gaps found by fuzzing
 [^codeql-setup]: GitHub code scanning: CodeQL default setup enabled on the project owner request, 2026-12-11
+[^quality-tools]: Code quality tools: Trivy image gate, actionlint, Squawk with a migration baseline, typos, cargo-shear, knip
+[^ui-image-fix]: UI image: nginx-unprivileged 1.31 and apk upgrade; Trivy findings 71 to 0
 [^cli-client]: apps/cli/src/client.rs and apps/ui/scripts/gen-api.ts: clients generated from OpenAPI, check-gen-api
