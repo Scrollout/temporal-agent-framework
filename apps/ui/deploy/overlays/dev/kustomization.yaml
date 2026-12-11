@@ -14,4 +14,4 @@ configMapGenerator:
 images:
   - name: ui
     newName: ghcr.io/scrollout/ui
-    digest: sha256:232b4f8a2a94488a0bea7d711186a42425487ea549238c09da56a7b4436c7650
+    digest: sha256:fdcaffc05324b50cb895773e05cd97a8ee6f480edbada67ecfb0478c5f8bd24c
