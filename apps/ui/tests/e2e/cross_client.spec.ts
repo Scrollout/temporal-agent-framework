@@ -85,7 +85,7 @@ async function openFromList(page: Page, id: string, state: string): Promise<void
   await expect(link).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("tbody tr").filter({ has: link })).toContainText(state);
   await link.click();
-  await expect(page).toHaveURL(new RegExp(`#/runs/${encodeURIComponent(id)}$`));
+  await expect(page).toHaveURL((url) => url.hash === `#/runs/${encodeURIComponent(id)}`);
 }
 
 test("scenario 6: start a run with the CLI, open it from the UI list, same output and state", async ({
@@ -172,7 +172,7 @@ test("scenario 6 (UI to CLI): start a run in the UI, follow it with the CLI, sam
   await page.goto("/#/runs");
   await page.getByLabel("Run ID").fill(id);
   await page.getByRole("button", { name: "Open run" }).click();
-  await expect(page).toHaveURL(new RegExp(`#/runs/${encodeURIComponent(id)}$`));
+  await expect(page).toHaveURL((url) => url.hash === `#/runs/${encodeURIComponent(id)}`);
   await expect(status).toContainText("completed", { timeout: 30_000 });
   await expect(log).toHaveText(uiText, { timeout: 30_000 });
 

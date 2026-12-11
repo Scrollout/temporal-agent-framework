@@ -45,6 +45,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -402,12 +403,20 @@ class PortForward:
             self.proc.kill()
 
 
+def http_url(url: str) -> str:
+    """Return url if its scheme is http or https; urllib also opens file: and ftp: URLs."""
+    if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+        raise ValueError(f"not an http(s) URL: {url}")
+    return url
+
+
 def http(method: str, url: str, body: dict | None = None, timeout: float = 30) -> tuple[int, dict]:
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(url, data=data, method=method)
+    req = urllib.request.Request(http_url(url), data=data, method=method)
     if data is not None:
         req.add_header("content-type", "application/json")
     try:
+        # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected (http_url allows only http and https)
         with urllib.request.urlopen(req, timeout=timeout) as r:
             raw = r.read()
             return r.status, (json.loads(raw) if raw else {})
@@ -435,7 +444,8 @@ class EventStream(threading.Thread):
 
     def run(self) -> None:
         try:
-            req = urllib.request.Request(self.url, headers={"accept": "text/event-stream"})
+            req = urllib.request.Request(http_url(self.url), headers={"accept": "text/event-stream"})
+            # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected (http_url allows only http and https)
             with urllib.request.urlopen(req, timeout=self.timeout) as r:
                 self.opened.set()
                 event = None

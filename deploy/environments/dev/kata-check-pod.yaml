@@ -5,7 +5,15 @@ metadata:
 spec:
   runtimeClassName: kata-qemu-runtime-rs
   restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
   containers:
     - name: check
       image: busybox:1.37
       command: ["sleep", "300"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]

@@ -21,6 +21,7 @@ Temporal Agent Framework: a framework that runs Claude agents as durable Tempora
 - Install Python 3 and `tools/knowledge-requirements.txt` for `task knowledge`.
 - Install [OSV-Scanner](https://github.com/google/osv-scanner) at the version pinned in `.github/workflows/ci.yml` (`OSV_SCANNER_VERSION`) for `task vulns`.
 - Install [gitleaks](https://github.com/gitleaks/gitleaks) at the version pinned in `.github/workflows/ci.yml` (`GITLEAKS_VERSION`) for `task secrets`.
+- Install kubeconform, kube-linter, hadolint, zizmor, and Semgrep at the versions pinned in `.github/workflows/ci.yml` for the static analysis tasks.
 - Dev cluster: k3s-apps (kube context `k3s-apps`), synced by ArgoCD. Setup and Secrets: `deploy/environments/dev/README.md`.
 
 ## Build, test, and run
@@ -31,6 +32,7 @@ Run `task --list` from the repo root. It lists every task with a description, e.
 - `task <component>:ci` runs exactly what CI runs for that component. CI calls the same tasks.
 - To change a build, lint, or test command: edit the Taskfile, not `ci.yml` or this file.
 - `task checks` runs the repository checks: contracts, knowledge, no SQL in Rust code, config rollout, network API address, promote gating, CI change detection, shellcheck, known vulnerabilities (`task vulns`), committed secrets (`task secrets`).
+  Static analysis: Kubernetes manifests (`task k8s-manifests`), Containerfiles (`task containerfiles`), workflows (`task workflows`), Semgrep (`task sast`).
 - End-to-end tests run against a cluster, e.g. `tools/e2e/us1_start_stream.sh --context <ctx>`. Records: `deploy/environments/dev/README.md`.
 - UI browser tests: Playwright in `apps/ui/tests/e2e/`. Environment variables: `deploy/environments/dev/README.md`.
 - Telemetry check: `tools/e2e/telemetry_check.sh --context <ctx>` (run ID in traces and logs, no secrets).

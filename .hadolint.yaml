@@ -1,0 +1,6 @@
+# hadolint config for `task containerfiles`. Warnings and errors fail; info does not.
+failure-threshold: warning
+ignored:
+  # apt-get packages in the build stage: the base image tag is pinned, and Debian removes old
+  # package versions, so a version pin breaks the build. The runtime stage is distroless.
+  - DL3008

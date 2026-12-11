@@ -67,6 +67,22 @@ tasks:
     desc: Scan the full Git history for committed secrets (gitleaks; allowlists in .gitleaks.toml). Needs gitleaks 8.30.1
     cmd: gitleaks git . --config .gitleaks.toml --redact --no-banner
 
+  k8s-manifests:
+    desc: Render every kustomize root and check it with kubeconform and kube-linter. Needs kubeconform 0.8.0, kube-linter 0.8.3
+    cmd: tools/checks/k8s-manifests.sh
+
+  containerfiles:
+    desc: Lint all Containerfiles with hadolint (config .hadolint.yaml). Needs hadolint 2.16.1
+    cmd: git ls-files '*Containerfile' | xargs hadolint
+
+  workflows:
+    desc: Audit the GitHub Actions workflows with zizmor (offline audits). Needs zizmor 1.33.1
+    cmd: zizmor --offline .github/workflows
+
+  sast:
+    desc: Static analysis with Semgrep (default, Rust, TypeScript rules; warnings fail; ignores in .semgrepignore). Needs semgrep 1.189.0
+    cmd: semgrep scan --config p/default --config p/rust --config p/typescript --metrics off --error --quiet --severity WARNING --severity ERROR
+
   shellcheck:
     desc: Lint project shell scripts (not the vendored .specify/)
     cmd: shellcheck tools/*.sh tools/checks/*.sh tools/e2e/*.sh deploy/environments/*/*.sh services/*/deploy/*.sh
@@ -95,3 +111,7 @@ tasks:
       - task: shellcheck
       - task: vulns
       - task: secrets
+      - task: k8s-manifests
+      - task: containerfiles
+      - task: workflows
+      - task: sast

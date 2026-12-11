@@ -67,6 +67,10 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: postgres
+  annotations:
+    # The official image writes to /var/run/postgresql and runs initdb on first start; a read-only
+    # root file system needs extra volumes for both. Accepted for the one internal database pod.
+    ignore-check.kube-linter.io/no-read-only-root-fs: "postgres writes outside its data volume"
 spec:
   serviceName: postgres
   replicas: 1

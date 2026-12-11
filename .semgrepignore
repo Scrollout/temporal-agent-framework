@@ -1,0 +1,14 @@
+# Paths that `task sast` (Semgrep) does not scan.
+# Vendored Spec Kit scripts and Claude worktrees.
+.specify/
+.claude/
+# Generated code: API clients and the knowledge viewer.
+apps/cli/src/gen/
+apps/ui/src/api/gen/
+knowledge/viz.html
+# Build output and dependencies.
+node_modules/
+target/
+dist/
+# Fixtures of the config-rollout check: minimal Deployments on purpose.
+tools/checks/testdata/

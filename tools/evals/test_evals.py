@@ -211,5 +211,14 @@ class FirstOutput(unittest.TestCase):
         self.assertEqual(result["max"], 6000.0)
 
 
+
+class HttpUrlTest(unittest.TestCase):
+    def test_accepts_only_http_and_https(self):
+        self.assertEqual(evals.http_url("http://127.0.0.1:8080/v1/runs"), "http://127.0.0.1:8080/v1/runs")
+        self.assertEqual(evals.http_url("https://example.test/"), "https://example.test/")
+        for bad in ("file:///etc/passwd", "ftp://example.test/", "127.0.0.1:8080"):
+            with self.assertRaises(ValueError):
+                evals.http_url(bad)
+
 if __name__ == "__main__":
     unittest.main()

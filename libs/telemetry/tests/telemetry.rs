@@ -12,6 +12,8 @@ use tracing_subscriber::{Registry, layer::SubscriberExt};
 
 const API_KEY: &str = "sk-ant-api03-Zx9QmT4vLp2WnR7sK8dHc3YbF6gJ1aE5uO0iV";
 const RUN_TOKEN: &str = "rtk_Qw3Er7Ty1Ui9Op5As2Df8Gh4Jk6Lz0Xc";
+// A fake JWT: the redaction test checks that telemetry removes it.
+// nosemgrep: generic.secrets.security.detected-jwt-token.detected-jwt-token
 const BEARER: &str = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.c2lnbmF0dXJlMTIzNDU2";
 const RUN_ID: &str = "4f0c2d6e-8a1b-4c3d-9e5f-7a6b5c4d3e2f";
 
