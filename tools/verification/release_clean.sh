@@ -4,8 +4,10 @@
 # Builds each release binary with the command of its Containerfile (`cargo build --release --locked --bin <name>`).
 # Then it fails if a binary contains a mutant name or symbol:
 #   - the cfg name `kani_mutant`;
-#   - each mutant id of tools/verification/mutants/kani.yaml (the value of its `kani_mutant` cfg);
-#   - each harness name of tools/verification/kani.yaml (the Kani proofs build only under `cfg(kani)`).
+#   - each mutant id of tools/verification/mutants/kani.yaml and mutants/exhaustive.yaml (the value of its
+#     `kani_mutant` cfg);
+#   - each harness name of tools/verification/kani.yaml (the Kani proofs build only under `cfg(kani)`);
+#   - each test name of tools/verification/exhaustive.yaml (the bounded exhaustive tests build only under `cfg(test)`).
 # It also fails if RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS sets a mutant cfg: such a build is no release build.
 #
 # Usage: release_clean.sh [<binary>...]
@@ -32,15 +34,20 @@ fi
 
 # The names to find: the cfg name, each mutant id, and each harness function name.
 mapfile -t names < <(
-  python3 - "$tool/mutants/kani.yaml" "$tool/kani.yaml" <<'EOF'
+  python3 - "$tool/mutants/kani.yaml" "$tool/mutants/exhaustive.yaml" "$tool/kani.yaml" "$tool/exhaustive.yaml" <<'EOF'
 import re, sys
 names = {"kani_mutant"}
-for line in open(sys.argv[1], encoding="utf-8"):
-    m = re.match(r"\s*- id:\s*([a-z0-9-]+)\s*$", line)
-    if m:
-        names.add(m[1])
-for line in open(sys.argv[2], encoding="utf-8"):
+for path in sys.argv[1:3]:
+    for line in open(path, encoding="utf-8"):
+        m = re.match(r"\s*- id:\s*([a-z0-9-]+)\s*$", line)
+        if m:
+            names.add(m[1])
+for line in open(sys.argv[3], encoding="utf-8"):
     m = re.match(r"\s*- name:\s*(\S+)\s*$", line)
+    if m:
+        names.add(m[1].rsplit("::", 1)[-1])
+for line in open(sys.argv[4], encoding="utf-8"):
+    m = re.match(r"\s*test:\s*(\S+)\s*$", line)
     if m:
         names.add(m[1].rsplit("::", 1)[-1])
 print("\n".join(sorted(names)))

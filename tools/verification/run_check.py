@@ -151,6 +151,13 @@ def load_bounds(path: Path) -> dict:
         harness_full = (full.get("kani_input_bytes") or {}).get(name)
         if not isinstance(harness_full, int) or harness_full < harness_pr:
             errors.append(f"full.kani_input_bytes.{name} must be at least pr ({harness_pr})")
+    # Bounded exhaustive tests (exhaustive_check.py): the bound of full is at least that of pr.
+    for name, length_pr in (pr.get("exhaustive_length") or {}).items():
+        length_full = (full.get("exhaustive_length") or {}).get(name)
+        if not isinstance(length_pr, int) or length_pr < 1:
+            errors.append(f"pr.exhaustive_length.{name} must be a positive integer")
+        elif not isinstance(length_full, int) or length_full < length_pr:
+            errors.append(f"full.exhaustive_length.{name} must be at least pr ({length_pr})")
     for name, profile in (("pr", pr), ("full", full)):
         if not isinstance(profile.get("conformance_traces"), int) or profile["conformance_traces"] < MIN_TRACES[name]:
             errors.append(f"{name}.conformance_traces must be at least {MIN_TRACES[name]} (SC-003)")

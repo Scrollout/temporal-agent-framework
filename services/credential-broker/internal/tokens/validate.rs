@@ -111,6 +111,12 @@ mod tests {
     }
 }
 
+// Bounded exhaustive test of `format_token` (spec 002, P-FN-03, P-FN-04): Kani does not fit its
+// budget.
+#[cfg(test)]
+#[path = "validate_exhaustive.rs"]
+mod exhaustive;
+
 // Kani proofs (spec 002, P-FN-03, P-FN-04). Only `cargo kani` builds them.
 #[cfg(kani)]
 mod proofs {

@@ -8,8 +8,8 @@
     "branches": 80.7
   },
   "libs/telemetry": {
-    "lines": 91.3,
-    "branches": 92.5
+    "lines": 91.7,
+    "branches": 93.1
   },
   "services/agent-runtime": {
     "lines": 88.3,

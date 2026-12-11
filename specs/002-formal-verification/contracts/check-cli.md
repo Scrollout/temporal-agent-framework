@@ -10,12 +10,13 @@ CI calls the same tasks (AGENTS.md: edit the Taskfile, not `ci.yml`).
 | Command | Level (FR-021) | Runs | Needs |
 | --- | --- | --- | --- |
 | `task verify` | local | `verify:ci` | Node 24, JDK, Rust, Docker (PostgreSQL), Kani |
-| `task verify:ci` | PR | `coverage`, `model`, `mutants`, `kani`, `conformance`, `history` at profile `pr` | same |
+| `task verify:ci` | PR | `coverage`, `model`, `mutants`, `kani`, `exhaustive`, `conformance`, `history` at profile `pr`; in parts `ci-tools`, `ci-models`, `ci-kani`, `ci-kani-mutants`, `ci-exhaustive` (CI runs each part as a parallel job, SC-004) | same |
 | `task verify:full` | weekly | the same at profile `full`, plus `code-mutants` | same |
 | `task verify:coverage` | PR | checks `properties.yaml` (each property has a check, a mutant, and a level) | Python 3 |
 | `task verify:model PROFILE=pr` | PR | Quint safety (Apalache) and liveness (TLC) on all models | Quint, JDK |
-| `task verify:mutants` | PR | each model mutant and each Kani mutant must fail its check | Quint, JDK, Kani |
+| `task verify:mutants` | PR | each model mutant, each Kani mutant, and each mutant of the bounded exhaustive tests must fail its check | Quint, JDK, Kani, Rust |
 | `task verify:kani PROFILE=pr` | PR | all Kani harnesses in `libs/telemetry`, `services/agent-runtime`, `services/credential-broker` | Kani |
+| `task verify:exhaustive PROFILE=pr` | PR | the bounded exhaustive tests where Kani does not fit (FR-007): `redact`, `sanitize_reason`, `format_token` | Rust |
 | `task verify:conformance PROFILE=pr` | PR | `task <slice>:conformance` for control-api, credential-broker, agent-runtime | Quint, Docker, Temporal test server |
 | `task verify:history DIR=<path>` | PR, dev, test | history trace validation; default `DIR` = the committed replay histories | Quint, Python 3 |
 | `task verify:code-mutants` | weekly | `cargo-mutants` on the covered files, with the conformance tests | cargo-mutants |

@@ -7,8 +7,10 @@
 #               integer or a formula of n (`n+2`, `n*3+4`). Too low a limit fails the harness
 #               (unwinding assertion); it never gives a false proof.
 #   blocked:    optional. The reason the check cannot run. `kani_check.py check` exits 3 (not_run);
-#               Taskfile.yml KANI_CHECKS leaves it out. Its property stays not_covered.
-# Seeded defects of these harnesses: mutants/kani.yaml.
+#               Taskfile.yml KANI_CHECKS leaves it out.
+#   replaced_by: with blocked. The bounded exhaustive test (exhaustive.yaml) that checks the same property
+#               instead (spec FR-007). Its seeded defects: mutants/exhaustive.yaml.
+# Seeded defects of the other harnesses: mutants/kani.yaml.
 #
 # Measured 2026-12-11, Kani 0.68.0, one harness at a time, run_check.py with --rlimit-as 4 GiB
 # (seconds / peak MiB): see bounds.yaml (time_budget comment) and properties.yaml (P-FN-* bounds).
@@ -16,6 +18,7 @@ checks:
   - id: kani-redact
     slice: libs/telemetry
     bound: redact
+    replaced_by: exhaustive-redact
     blocked: >-
       redact needs more than 4 GiB or 8 min at a 1-byte input (Kani 0.68.0, 2026-12-11), also with memchr
       stubbed and is_sensitive_field and is_generic_secret over-approximated. Each symbolic index makes each
@@ -52,6 +55,7 @@ checks:
   - id: kani-sanitize-reason
     slice: services/agent-runtime
     bound: sanitize_reason
+    replaced_by: exhaustive-sanitize-reason
     blocked: >-
       sanitize_reason needs more than 5 min at a 1-byte raw message (Kani 0.68.0, 2026-12-11; peak 2.5 GiB),
       and also with 2 or 1 symbolic ASCII bytes around a fixed marker or after a fixed 496-character label.
@@ -88,6 +92,7 @@ checks:
   - id: kani-token-format
     slice: services/credential-broker
     bound: token_format
+    replaced_by: exhaustive-token-format
     blocked: >-
       format_token needs more than 5 min (Kani 0.68.0, 2026-12-11; peak 2.8 GiB) with all 32 bytes any value,
       and also with only 3 bytes any value and the rest fixed: the base64 engine is too costly for Kani.

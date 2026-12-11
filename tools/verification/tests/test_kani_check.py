@@ -18,8 +18,10 @@ def test_the_configuration_loads_and_each_mutant_names_a_harness_of_its_check():
         "kani-redact", "kani-is-sensitive-field", "kani-sanitize-reason",
         "kani-token-validation", "kani-header-extraction", "kani-token-format",
     }
-    # Each check has at least one mutant (FR-015).
-    assert {m["check"] for m in mutants.values()} == set(checks)
+    # Each check that runs has at least one mutant (FR-015). The mutants of a blocked check are in
+    # mutants/exhaustive.yaml, with the test that replaces it (test_exhaustive_check.py).
+    runnable = {cid for cid, c in checks.items() if not c.get("blocked")}
+    assert {m["check"] for m in mutants.values()} == runnable
 
 
 def test_each_harness_is_a_kani_proof_in_its_slice():

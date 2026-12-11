@@ -46,7 +46,7 @@ description: "Task list for 002-formal-verification"
 - [X] T011 Implement `tools/verification/run_check.py` so T010 passes: it wraps one tool call, enforces the budget from `bounds.yaml`, and writes `tools/verification/results/<check-id>.json` (data-model.md `Check.id`, `Check.kind` including `dependency_health`, `Check.task`, `Check.profile`, `Check.result` including status `not_run` with a reason; contracts/check-cli.md "Output", "Exit codes")
 - [X] T012 [P] Implement the secret guard in `tools/verification/secret_guard.py` with tests in `tools/verification/tests/test_secret_guard.py`: fail on `rtk_` or `sk-ant-` in any result, trace, or input file; print byte inputs as escaped hex (FR-016a)
 - [X] T013 Add a `verify` output to `tools/checks/ci-changes.sh` for `tools/verification/**`, `services/*/verification/**`, `services/*/tests/conformance/**`, and every `code` path in `tools/verification/properties.yaml`; add cases to `tools/checks/test-ci-changes.sh` (FR-011)
-- [X] T014 Add the CI job `verify` to `.github/workflows/ci.yml`: runs when the `verify` output is true, calls `task verify:setup` then `task verify:ci`, uploads `tools/verification/results/` as artifact `verification-results` (30 days); make the job `image` need `verify` (FR-011, FR-023)
+- [X] T014 Add the CI job `verify` to `.github/workflows/ci.yml`: runs when the `verify` output is true, calls `task verify:setup` then `task verify:ci`, uploads `tools/verification/results/` as artifact `verification-results-<part>` (one parallel job per part: tools, models, kani, kani-mutants, exhaustive) (30 days); make the job `image` need `verify` (FR-011, FR-023)
 
 **Checkpoint**: `task verify:coverage` runs and fails on the empty coverage, and CI runs the `verify` job.
 
@@ -125,7 +125,7 @@ description: "Task list for 002-formal-verification"
 - [X] T040 [P] [US3] Write Kani harnesses for P-FN-03 and P-FN-04 (token format, `runId`, header extraction) in `services/credential-broker/internal/tokens/validate.rs` under `#[cfg(kani)]`
 - [X] T041 [US3] Add `task <slice>:kani` to `libs/telemetry/Taskfile.yml`, `services/agent-runtime/Taskfile.yml`, `services/credential-broker/Taskfile.yml`, and `task verify:kani PROFILE=<pr|full>` plus the Kani part of `verify:mutants` in `tools/verification/Taskfile.yml`; failing inputs printed as hex through `secret_guard.py` (FR-016a)
 - [X] T042 [US3] Implement `task verify:release-clean` in `tools/verification/release_clean.sh`: build each release binary and fail if a `kani_mutant` name or a mutant symbol occurs in it (FR-015a)
-- [ ] T043 [US3] Run `task verify:kani PROFILE=pr` and `task verify:mutants`; lower a bound only with a recorded reason; set P-FN-01..04 to `proved` in `tools/verification/properties.yaml` (data-model.md `Property.status`, `Property.bounds`)
+- [X] T043 [US3] Run `task verify:kani PROFILE=pr` and `task verify:mutants`; lower a bound only with a recorded reason; set P-FN-01..04 to `proved` in `tools/verification/properties.yaml` (data-model.md `Property.status`, `Property.bounds`)
 
 **Checkpoint**: US1–US3 each work on their own. `task verify` runs all PR checks on a developer machine (SC-006).
 

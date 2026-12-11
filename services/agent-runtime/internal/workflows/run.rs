@@ -648,3 +648,9 @@ mod tests {
         );
     }
 }
+
+// Bounded exhaustive test of `sanitize_reason` (spec 002, P-FN-02, P-FN-04): Kani does not fit
+// its budget.
+#[cfg(test)]
+#[path = "run_exhaustive.rs"]
+mod exhaustive;

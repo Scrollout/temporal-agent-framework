@@ -18,7 +18,7 @@ The entities below are files in the repository and check results in CI.
 | mutants | list of path | At least one for each property (FR-015). For a runtime-only property: the probe test with its seeded bad record. |
 | bounds | object | The bound of each check and its reason, e.g. the Kani input length (FR-007, FR-010). |
 | levels | list of enum | Subset of `local`, `pr`, `weekly`, `dev`, `test`, `prod` (FR-021). |
-| status | enum | `proved`, `conformance_checked`, `not_covered`. |
+| status | enum | `proved`, `bounded`, `conformance_checked`, `not_covered`. `bounded`: a bounded exhaustive test checks the property where the proof tool does not fit its budget (FR-007); not a proof for all inputs up to the bound. |
 | notes | string, optional | Reasons for bounds and trusted assumptions. |
 
 Validation: `task verify:coverage` fails in these cases:
@@ -84,6 +84,7 @@ Each model file starts with a header block:
 | worker_restarts | integer | `pr` = 2; `full` = 4. |
 | retries_per_step | integer | `pr` = 2; `full` = 4. |
 | kani_input_bytes | map of harness → integer | Per harness, from research.md R4 (e.g. `redact`: `pr` = 12, `full` = 20). |
+| exhaustive_length | map of function → integer | Per bounded exhaustive test: the input length in symbols of its alphabet (research.md R4; e.g. `redact`: `pr` = 5, `full` = 6). `full` ≥ `pr`. |
 | conformance_traces | integer | Per component: `pr` ≥ 1,000 (SC-003); `full` ≥ 10,000. |
 | time_budget | map of check id → duration, plus `total` | `total`: `pr` ≤ 10 min, `full` ≤ 2 h (SC-004). |
 
@@ -94,7 +95,7 @@ Each check has its own time budget inside the total. A check that exceeds its bu
 | Field | Type | Rules |
 | --- | --- | --- |
 | id | string | e.g. `quint-safety-run-lifecycle`, `kani-redact`, `mbt-run-store`, `history-trace`, `probe-control-api`. |
-| kind | enum | `model_safety`, `model_liveness`, `mutation`, `conformance`, `history_trace`, `function_proof`, `invariant_probe`, `dependency_health`. |
+| kind | enum | `model_safety`, `model_liveness`, `mutation`, `conformance`, `history_trace`, `function_proof`, `bounded_test`, `invariant_probe`, `dependency_health`. `bounded_test`: a bounded exhaustive test (FR-007, research.md R4). |
 | task | string | The Task command that runs it (contract: [check-cli.md](contracts/check-cli.md)). |
 | profile | enum | `pr`, `full`, or `runtime`. |
 | result | object | Written to `tools/verification/results/<check-id>.json`: `status` (`pass`, `fail`, `timeout`, `not_run`; `not_run` carries a `reason`, e.g. environment undeployed or runner offline), bounds, seed, duration, tool versions, counterexample path. |

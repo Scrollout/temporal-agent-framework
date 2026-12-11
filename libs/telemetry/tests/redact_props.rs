@@ -124,3 +124,25 @@ fn a_token_inside_a_sensitive_json_name_is_redacted() {
     assert_eq!(out, r#"{"[REDACTED]":"[REDACTED]"}"#);
     assert_eq!(redact(&out), out);
 }
+
+/// Found by Kani (spec 002, P-FN-01): a key or a run token glued to a letter, a digit, or
+/// another word character before it. Each marker is hidden from its first byte to the end of
+/// its word; the text before the marker stays.
+#[test]
+fn a_marker_glued_to_a_preceding_word_character_is_redacted() {
+    for (input, expected) in [
+        ("xsk-ant-abc", "x[REDACTED]"),
+        ("key 7sk-ant-abc next", "key 7[REDACTED] next"),
+        ("krtk_abc", "k[REDACTED]"),
+        ("id 9rtk_abc9 next", "id 9[REDACTED] next"),
+        ("x.rtk_.y", "x.[REDACTED]"),
+        ("a_rtk_z", "a_[REDACTED]"),
+        ("xsk-ant-", "x[REDACTED]"),
+    ] {
+        let out = redact(input).into_owned();
+        assert_eq!(out, expected, "{input}");
+        assert_eq!(redact(&out), out, "not idempotent: {input}");
+    }
+    // A bare run token prefix at the end of a word is no token.
+    assert_eq!(redact("krtk_ next"), "krtk_ next");
+}

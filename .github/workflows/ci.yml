@@ -444,18 +444,31 @@ jobs:
 
   verify:
     # Formal verification (spec 002; FR-011, FR-023). Commands: tools/verification/Taskfile.yml.
-    # The job always runs, so `image` can need it. Its steps run only if `verify` of the `changes` job is true:
-    # a change to a model, a seeded defect, a conformance test, the tool, its pins, or a code file that
-    # tools/verification/properties.yaml names (rules: tools/checks/ci-changes.sh). Else the job passes at once.
-    # Gate: `task verify:ci` fails only on the checks that exist. All properties start not_covered (test-first),
-    # so verify:ci reports the coverage gaps but does not fail on them yet. The user stories add their checks
-    # to verify:ci; the last one makes coverage a gate (see the `ci` task in tools/verification/Taskfile.yml).
-    name: verify
+    # One parallel job per part of `task verify:ci` (matrix `part`), so the pull request checks fit SC-004
+    # (10 min): tools (Python tool tests, coverage), models (Quint, model mutants), kani (proofs), kani-mutants,
+    # exhaustive (bounded exhaustive tests and their mutants). Local runs keep the parts in sequence.
+    # Each job always runs, so `image` can need `verify` (all parts). Its steps run only if `verify` of the
+    # `changes` job is true: a change to a model, a seeded defect, a conformance test, the tool, its pins, or a
+    # code file that tools/verification/properties.yaml names (rules: tools/checks/ci-changes.sh). Else the job
+    # passes at once.
+    # Gate: each part fails on its checks. verify:ci-tools reports the coverage gaps but does not fail on them
+    # yet (runtime checks of Phase 6 are missing); the last story makes coverage a gate (Taskfile `ci-tools`).
+    name: verify-${{ matrix.part }}
     needs: [changes]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: tools, tools: python, rust: false }
+          - { part: models, tools: python jdk quint apalache, rust: false }
+          - { part: kani, tools: python kani, rust: true }
+          - { part: kani-mutants, tools: python kani, rust: true }
+          - { part: exhaustive, tools: python, rust: true }
     env:
       RUN: ${{ needs.changes.outputs.verify == 'true' }}
+      PART: ${{ matrix.part }}
     steps:
       - name: No verification change
         if: env.RUN != 'true'
@@ -464,6 +477,15 @@ jobs:
         if: env.RUN == 'true'
         with:
           persist-credentials: false
+      # The Rust parts build credential-broker and agent-runtime, which use the private telemetry git tag.
+      - name: Allow cargo to fetch the private telemetry tag
+        if: env.RUN == 'true' && matrix.rust
+        run: |
+          git config --global url."https://x-access-token:${{ github.token }}@github.com/".insteadOf "https://github.com/"
+          echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
+      - name: Install protoc (the Temporal SDK build needs it)
+        if: env.RUN == 'true' && matrix.rust
+        run: for _ in 1 2 3; do sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev && break; sleep 10; done; command -v protoc
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: env.RUN == 'true'
         with:
@@ -473,12 +495,14 @@ jobs:
         with:
           version: ${{ env.TASK_VERSION }}
           checksum: ${{ env.TASK_SHA256 }}
-      # Fetches each pinned tool of the env block above and checks its SHA-256 (exit 3 on a mismatch).
+      # Fetches the pinned tools of this part (env block above) and checks each SHA-256 (exit 3 on a mismatch).
       - if: env.RUN == 'true'
+        env:
+          VERIFY_TOOLS: ${{ matrix.tools }}
         run: task verify:setup
       - if: env.RUN == 'true'
-        run: task verify:ci
-      # FR-016a: no result leaves the runner with a secret marker. Runs also if verify:ci failed.
+        run: task "verify:ci-$PART"
+      # FR-016a: no result leaves the runner with a secret marker. Runs also if the part failed.
       - name: Secret guard on the results
         id: guard
         if: ${{ !cancelled() && env.RUN == 'true' }}
@@ -486,7 +510,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && env.RUN == 'true' && steps.guard.outcome == 'success' }}
         with:
-          name: verification-results
+          name: verification-results-${{ matrix.part }}
           path: tools/verification/results/
           retention-days: 30
 

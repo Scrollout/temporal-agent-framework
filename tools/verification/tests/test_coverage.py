@@ -15,7 +15,7 @@ TOOL_DIR = Path(__file__).resolve().parent.parent
 README = """# Verification
 
 <!-- levels-table:start -->
-| Level | Proofs (`model_safety`, `model_liveness`, `function_proof`) | Mutants (`mutation`) | Conformance (`conformance`) | History validation (`history_trace`) | Invariant probes (`invariant_probe`) | Dependency health (`dependency_health`) | Synthetic runs |
+| Level | Proofs (`model_safety`, `model_liveness`, `function_proof`, `bounded_test`) | Mutants (`mutation`) | Conformance (`conformance`) | History validation (`history_trace`) | Invariant probes (`invariant_probe`) | Dependency health (`dependency_health`) | Synthetic runs |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `local` | PR bounds | model + Kani | yes | committed histories | — | — | — |
 | `pr` | PR bounds | model + Kani | yes | committed histories | — | — | — |
@@ -89,6 +89,15 @@ def test_levels_table_is_parsed(repo):
     assert "invariant_probe" not in table["pr"]
     assert table["prod"] == {"invariant_probe", "dependency_health"}
     assert "model_safety" not in table["dev"]  # "inherited" runs no proof at the level
+    assert "bounded_test" in table["pr"] and "bounded_test" not in table["prod"]
+
+
+def test_bounded_status_with_a_bounded_test_passes(repo):
+    """FR-007: a bounded exhaustive test where Kani does not fit; the status is `bounded`, not `proved`."""
+    data = with_property(status="bounded", checks=["exhaustive-redact"], levels=["pr", "weekly"])
+    data["checks"] = [{"id": "exhaustive-redact", "kind": "bounded_test", "task": "task verify:exhaustive",
+                       "properties": ["P-RUN-01"]}]
+    assert errors_of(data, repo) == []
 
 
 def test_missing_levels_table_is_a_usage_error(tmp_path):

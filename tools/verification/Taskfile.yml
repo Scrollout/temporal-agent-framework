@@ -1,6 +1,6 @@
 # Formal verification (spec 002). Contract: specs/002-formal-verification/contracts/check-cli.md.
 # Levels, setup, and exit codes: README.md. Included in the root Taskfile as `verify`, e.g. `task verify:coverage`.
-# CI calls the same tasks (.github/workflows/ci.yml, job `verify`).
+# CI calls the same tasks (.github/workflows/ci.yml, job `verify`: one parallel job per part of `ci`).
 # Exit codes: 0 pass, 1 property failure, 2 time budget exceeded, 3 usage or environment error.
 # A task that prints "not implemented yet" exits 3. Its spec 002 task (T0xx) implements it.
 version: "3"
@@ -21,6 +21,8 @@ vars:
   # The check ids of kani.yaml (User Story 3) that can run. Blocked (kani.yaml `blocked`, with the reason):
   # kani-redact, kani-sanitize-reason, kani-token-format.
   KANI_CHECKS: kani-is-sensitive-field kani-token-validation kani-header-extraction
+  # The bounded exhaustive tests of exhaustive.yaml (spec FR-007): they replace the blocked Kani checks.
+  EXHAUSTIVE_CHECKS: exhaustive-redact exhaustive-sanitize-reason exhaustive-token-format
 
 # Task ignores PATH in `env:`. run_check.py puts VERIFY_BIN first on the PATH of each check.
 # Outside run_check.py, call a pinned tool as {{.BIN}}/<tool>.
@@ -43,19 +45,50 @@ tasks:
       - task: ci
 
   ci:
-    desc: PR level. All pull request checks at profile pr
-    # Gate: each check that exists. Phase 2 (T014): the Python tool tests and the secret guard.
-    # Coverage runs and reports, but does not fail the task yet: all 19 properties are not_covered by design
-    # (test-first, T008). Each user story adds its check tasks here (model, mutants, kani, conformance, history).
-    # The last story (T043) removes `ignore_error` below, so a coverage gap then blocks the merge (FR-011).
+    desc: PR level. All pull request checks at profile pr, one part after the other
+    # Local runs: the parts in sequence, one heavy check at a time (README.md "Memory budget").
+    # CI runs each part as its own parallel job (.github/workflows/ci.yml, job `verify`, matrix `part`), so the
+    # pull request checks fit SC-004 (10 min). Each user story adds its check tasks to a part.
+    cmds:
+      - task: ci-tools
+      - task: ci-models
+      - task: ci-kani
+      - task: ci-kani-mutants
+      - task: ci-exhaustive
+      - task: secret-guard
+
+  ci-tools:
+    desc: "PR part: the Python tool tests and the coverage check"
+    # Coverage runs and reports, but does not fail the task yet: properties with a dev, test, or prod level still
+    # lack their runtime checks (Phase 6), and P-AUDIT-03 has none (test-first, T008). The last story removes
+    # `ignore_error` below, so a coverage gap then blocks the merge (FR-011).
     cmds:
       - task: test
       - cmd: '{{.PYTHON}} coverage.py'
         ignore_error: true
+
+  ci-models:
+    desc: "PR part: the Quint model checks and the model mutants"
+    cmds:
       - task: model
+      - task: model-mutants
+
+  # Kani proofs and Kani mutants are two parts: together they took 506 s (264 + 242) on 8 cores (2026-12-11).
+  ci-kani:
+    desc: "PR part: the Kani proofs"
+    cmds:
       - task: kani
-      - task: mutants
-      - task: secret-guard
+
+  ci-kani-mutants:
+    desc: "PR part: the Kani mutants"
+    cmds:
+      - task: kani-mutants
+
+  ci-exhaustive:
+    desc: "PR part: the bounded exhaustive tests and their mutants"
+    cmds:
+      - task: exhaustive
+      - task: exhaustive-mutants
 
   full:
     desc: Weekly level. All checks at profile full, plus code-mutants (T062)
@@ -91,11 +124,12 @@ tasks:
       -- {{.PYTHON}} mutants.py
 
   mutants:
-    desc: Each model mutant and each Kani mutant must fail its check (T018, T041)
-    # The model part (T018), then the Kani part (T041).
+    desc: Each model mutant, each Kani mutant, and each mutant of the bounded exhaustive tests must fail its check (T018, T041)
+    # The model part (T018), the Kani part (T041), then the bounded exhaustive tests (spec FR-007).
     cmds:
       - task: model-mutants
       - task: kani-mutants
+      - task: exhaustive-mutants
 
   kani:
     desc: "All Kani harnesses (kani.yaml) at the bounds of PROFILE, e.g. task verify:kani PROFILE=pr (T041)"
@@ -115,6 +149,24 @@ tasks:
     cmd: >-
       {{.PYTHON}} run_check.py --id kani-mutants --kind mutation --task "task verify:mutants" --profile {{.PROFILE}}
       --rlimit-as -- {{.PYTHON}} kani_check.py mutants
+
+  exhaustive:
+    desc: "Bounded exhaustive tests (exhaustive.yaml) of the functions that Kani cannot check, at the bounds of PROFILE, e.g. task verify:exhaustive PROFILE=pr (spec FR-007)"
+    # One run_check.py check per exhaustive.yaml check. Each test enumerates every input up to its bound
+    # (bounds.yaml exhaustive_length). Status `bounded`, not `proved`. Failing inputs: escaped hex only (FR-016a).
+    cmd: |
+      rc=0
+      for id in {{.EXHAUSTIVE_CHECKS}}; do
+        {{.PYTHON}} run_check.py --id "$id" --kind bounded_test --task "task verify:exhaustive" --profile {{.PROFILE}} \
+          -- {{.PYTHON}} exhaustive_check.py check "$id" || { c=$?; case "$rc$c" in 0*|21|31|32) rc=$c;; esac; }
+      done
+      exit $rc
+
+  exhaustive-mutants:
+    desc: Each mutant of the bounded exhaustive tests (mutants/exhaustive.yaml) must fail its test (spec FR-015)
+    cmd: >-
+      {{.PYTHON}} run_check.py --id exhaustive-mutants --kind mutation --task "task verify:mutants" --profile {{.PROFILE}}
+      -- {{.PYTHON}} exhaustive_check.py mutants
 
   conformance:
     desc: "Model-based conformance tests of control-api, credential-broker, agent-runtime, e.g. task verify:conformance PROFILE=pr (T031)"
@@ -138,11 +190,14 @@ tasks:
 
   probe:
     desc: "Read the invariant and health endpoints, e.g. task verify:probe -- --context <ctx> --environment <env> (T056)"
-    cmds: [{task: todo, vars: {NAME: probe, BY: "T056"}}]
+    # Light and read-only: the only verification command in prod (FR-022). One result per check; exit 0/1/3 (runtime.py).
+    cmd: '{{.PYTHON}} runtime.py probe {{.CLI_ARGS}}'
 
   runtime:
     desc: "dev and test: probe, e2e runs, history validation; refuses prod, e.g. task verify:runtime -- --context <ctx> --environment dev (T056)"
-    cmds: [{task: todo, vars: {NAME: runtime, BY: "T056"}}]
+    # Histories go to a temporary directory and are deleted at the end; only results leave the runner (FR-022a).
+    # test: give the run ids of the evals gate, e.g. -- --context k3s-ci --environment test --run-ids-file <file>.
+    cmd: '{{.PYTHON}} runtime.py runtime {{.CLI_ARGS}}'
 
   secret-guard:
     desc: Fail on rtk_ or sk-ant- in any file in results/ (FR-016a). Standard library only

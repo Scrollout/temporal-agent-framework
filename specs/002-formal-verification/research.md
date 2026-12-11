@@ -84,11 +84,17 @@ Harnesses (`#[kani::proof]`, under `#[cfg(kani)]`, so normal builds do not chang
 | `telemetry::is_sensitive_field` | It matches each sensitive name in any casing and with `-` for `_`. No panic. | 16 bytes | 32 bytes |
 | `agent-runtime` `sanitize_reason` | No output contains a secret marker. The output is at most `MAX_FAILURE_REASON_CHARS` characters. No panic. | 16 bytes | 32 bytes |
 | credential-broker token format, hash input, and `runId` validation | An accepted `runId` is non-empty and at most `MAX_RUN_ID_LEN`. A token has the `rtk_` prefix and 43 base64url characters. No panic. | 16 bytes | 64 bytes |
-| credential-broker request header extraction (the run token from `x-api-key`) | The extracted value is never logged or returned. Only a value with the `rtk_` prefix is accepted. No panic. | 16 bytes | 32 bytes |
+| credential-broker request header extraction (the run token from `x-api-key`) | The extracted value is never logged or returned. It is the header text itself: not empty, and each byte visible ASCII or a tab. Any other value gives no token. The prefix `rtk_` is not checked here: the database lookup (by token hash) rejects each value that is no active token. No panic. | 16 bytes | 32 bytes |
 
 - Pure parts that are inline in async handlers today move into small synchronous functions first, with the same behaviour and the existing tests.
 - The token check rule (`consume_run_token`) is SQL. Kani cannot check it. The run-token model (US1) proves it, and the PostgreSQL conformance check (US2) links it to the code. The coverage list states this (FR-010).
 - If a harness exceeds its time budget at its bound: lower the bound and record the reason in the coverage list.
+- If a harness does not fit its time or memory budget even at a 1-byte input: a bounded exhaustive test replaces it (spec FR-007).
+  - The test is a plain Rust unit test in the slice. It checks the property of the harness for every input up to a length over a small alphabet.
+  - The alphabet holds the characters that the function branches on, one other letter, a digit, a space, a non-ASCII character, and each marker as one symbol.
+  - Bounds: `bounds.yaml` `exhaustive_length` (pr and full). The coverage list records the alphabet and the bound.
+  - The property status is `bounded`, not `proved`. The seeded defects of the harness must make the test fail.
+  - Measured 2026-12-11 (Kani 0.68.0): `redact`, `sanitize_reason`, and `format_token` need this fallback (`tools/verification/kani.yaml`, `blocked`).
 
 **Rationale**:
 
@@ -102,6 +108,7 @@ Harnesses (`#[kani::proof]`, under `#[cfg(kani)]`, so normal builds do not chang
 - Verus: unbounded proofs, but it needs a rewrite and has weak `str` support. It stays an option for later pure numeric code. ADR-0016 becomes superseded.
 - Prusti and Creusot: they need annotations and give less tool support for `str`.
 - Proptest and fuzzing (existing): sampling, not proofs. They stay as they are.
+- Bounded exhaustive tests: every input up to a small length over a small alphabet. Not a proof for all inputs, but no sampling either. Used only where Kani does not fit (see above).
 
 ## R5. Seeded defects (mutation checks; FR-015)
 

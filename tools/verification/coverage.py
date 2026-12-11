@@ -31,7 +31,7 @@ import yaml
 
 LEVELS = ("local", "pr", "weekly", "dev", "test", "prod")
 PROPERTY_KINDS = ("safety", "liveness", "function")
-STATUSES = ("proved", "conformance_checked", "not_covered")
+STATUSES = ("proved", "bounded", "conformance_checked", "not_covered")
 CHECK_KINDS = (
     "model_safety",
     "model_liveness",
@@ -39,6 +39,7 @@ CHECK_KINDS = (
     "conformance",
     "history_trace",
     "function_proof",
+    "bounded_test",
     "invariant_probe",
     "dependency_health",
 )

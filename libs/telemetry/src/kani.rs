@@ -121,6 +121,8 @@ fn has_secret_word(out: &[u8]) -> bool {
 /// Not run by `task verify:kani` (tools/verification/kani.yaml, check `kani-redact`, `blocked`):
 /// measured 2026-12-11 with Kani 0.68, even a 1-byte input needs more than 4 GiB and 5 minutes.
 /// Each symbolic index makes every scanner loop unwind to the limit, and the loops nest.
+/// The bounded exhaustive test `exhaustive::redact_hides_every_marker_up_to_the_bound`
+/// (src/exhaustive.rs) checks the same property instead (spec 002, FR-007).
 /// Stub for `is_sensitive_field` and `is_generic_secret` in the `redact` harness: any answer.
 /// This over-approximates the real rule, so a proof with it holds for the real rule too.
 /// `is_sensitive_field` has its own harnesses below.

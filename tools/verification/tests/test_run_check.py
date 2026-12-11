@@ -19,13 +19,13 @@ BOUNDS = {
     "profiles": {
         "pr": {
             "runs": 3, "run_limit": 2, "worker_restarts": 2, "retries_per_step": 2,
-            "kani_input_bytes": {"redact": 12}, "conformance_traces": 1000,
+            "kani_input_bytes": {"redact": 12}, "exhaustive_length": {"redact": 5}, "conformance_traces": 1000,
             "time_budget": {"total": "10m", "default": "2m", "slow-check": "1s"},
             "memory_budget": {"default": "4GiB", "greedy-check": "200MiB"},
         },
         "full": {
             "runs": 6, "run_limit": 4, "worker_restarts": 4, "retries_per_step": 4,
-            "kani_input_bytes": {"redact": 20}, "conformance_traces": 10000,
+            "kani_input_bytes": {"redact": 20}, "exhaustive_length": {"redact": 6}, "conformance_traces": 10000,
             "time_budget": {"total": "2h", "default": "30m"},
             "memory_budget": {"default": "6GiB"},
         },
@@ -236,6 +236,8 @@ def test_committed_bounds_file_is_valid():
         (("pr", "conformance_traces"), 999),  # SC-003
         (("full", "conformance_traces"), 9999),
         (("full", "kani_input_bytes", "redact"), 8),  # below pr
+        (("full", "exhaustive_length", "redact"), 4),  # below pr
+        (("pr", "exhaustive_length", "redact"), 0),  # not a positive integer
     ],
 )
 def test_bounds_rules(env, path, value):

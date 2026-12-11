@@ -11,7 +11,7 @@ Then map each check to a verification level: local, PR, weekly, dev, test, or pr
 
 1. **Protocol proofs (US1)**: Quint models of the run store, the run tokens and audit, and the run workflow. One protocol model connects them. Apalache checks the safety properties and TLC checks the liveness properties, at the PR bounds (3 runs, limit 2, 2 restarts, 2 retries) and at double bounds each week.
 2. **Conformance (US2)**: model-based tests replay Quint traces against the real code (PostgreSQL store, SQL token functions, `RunWorkflow` on a local Temporal test server). A history checker shows that each replay history is a path of the model.
-3. **Function proofs (US3)**: Kani harnesses prove redaction, reason sanitizing, and token and `runId` validation for all inputs up to a stated size.
+3. **Function proofs (US3)**: Kani harnesses prove the `runId`, header, and sensitive-name rules for all inputs up to a stated size. Where Kani does not fit its budget (redaction, reason sanitizing, token format), bounded exhaustive tests check the same properties (spec FR-007, research.md R4).
 4. **Environment mapping (plan input)**: proofs run on the commit in CI, and promotion carries them to each environment. dev and test run heavy runtime checks: e2e runs, history validation, and probes. prod runs only light, read-only invariant probes (counts per property), next to the existing health checks.
 
 Each property has a seeded defect that must make its check fail. Otherwise CI blocks the merge.
@@ -47,7 +47,7 @@ Each property has a seeded defect that must make its check fail. Otherwise CI bl
 
 | Principle | Check | Before research | After design |
 | --- | --- | --- | --- |
-| I. Zero-knowledge credential | Models, traces, and results hold no credential. The history checker fails on `rtk_`/`sk-ant-`. Probes return counts only. Kani proves redaction (P-FN-01, P-FN-02). | PASS | PASS |
+| I. Zero-knowledge credential | Models, traces, and results hold no credential. The history checker fails on `rtk_`/`sk-ant-`. Probes return counts only. Bounded exhaustive tests check redaction (P-FN-01, P-FN-02); Kani does not fit their budget. | PASS | PASS |
 | II. Durable execution | The workflow does not change; the committed replay histories stay unchanged. The model includes worker restarts and retries (P-WF-01, P-WF-03). | PASS | PASS |
 | III. Multi-agent composition | Not in scope: no primitive exists yet (spec Assumptions). Future primitives get models (FR-019). | N/A | N/A |
 | IV. Isolation | No change to sandboxes or NetworkPolicies. Proofs run in CI, not in sandboxes. | PASS | PASS |

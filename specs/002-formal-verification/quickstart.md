@@ -35,9 +35,10 @@ Expected: exit 1. The output names the trace, the step `stop` on a final run, th
 ## Scenario 4: a function-level proof finds a leaking input (US3)
 
 1. In a scratch branch, remove the `sk-ant-` rule from `telemetry::redact`.
-2. Run `task telemetry:kani`.
+2. Run `task verify:exhaustive` (or `cargo test --lib exhaustive` in `libs/telemetry`).
 
-Expected: exit 1, with a concrete input of at most 12 bytes whose output still contains `sk-ant-`.
+Expected: exit 1, with a failing input as escaped hex bytes whose output still contains `sk-ant-`.
+Kani does not fit the budget of `redact`; a bounded exhaustive test checks it (FR-007).
 
 ## Scenario 5: the replay histories are paths of the model (US2)
 

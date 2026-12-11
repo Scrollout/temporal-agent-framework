@@ -54,7 +54,10 @@ Notes:
 | `mutants/kani.yaml` | The Kani mutants: `#[cfg(kani_mutant = "<id>")]` variants and the harness each must fail (FR-015). |
 | `release_clean.sh` | `task verify:release-clean`: no release binary holds a mutant name or a harness name (FR-015a). |
 | `tests/` | pytest tests of the Python tools: `task verify:test`. |
-| `results/` | One JSON file and one log per check. Git ignores it. CI uploads it as `verification-results` (30 days). |
+| `exhaustive.yaml` | The bounded exhaustive tests: slice, test, bound key, alphabet (spec FR-007). |
+| `exhaustive_check.py` | Runs one bounded exhaustive test, or their mutants (`task verify:exhaustive`, `task verify:mutants`). |
+| `mutants/exhaustive.yaml` | The mutants of the bounded exhaustive tests: `#[cfg(kani_mutant = "<id>")]` variants (FR-015). |
+| `results/` | One JSON file and one log per check. Git ignores it. CI uploads it as `verification-results-<part>` (30 days), one per job of `verify`. |
 
 ## Verification levels
 
@@ -68,7 +71,7 @@ The check kinds of each column are in backticks in its header.
 - A property may name a level only if the table gives the kind of one of its checks to that level.
 
 <!-- levels-table:start -->
-| Level | Proofs (`model_safety`, `model_liveness`, `function_proof`) | Mutants (`mutation`) | Conformance (`conformance`) | History validation (`history_trace`) | Invariant probes (`invariant_probe`) | Dependency health (`dependency_health`) | Synthetic runs |
+| Level | Proofs (`model_safety`, `model_liveness`, `function_proof`, `bounded_test`) | Mutants (`mutation`) | Conformance (`conformance`) | History validation (`history_trace`) | Invariant probes (`invariant_probe`) | Dependency health (`dependency_health`) | Synthetic runs |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `local` | PR bounds | model + Kani | yes | committed histories | — | — | — |
 | `pr` | PR bounds | model + Kani | yes (≥ 1,000 traces) | committed histories | — | — | — |
@@ -180,14 +183,30 @@ Blocked checks (`kani.yaml` `blocked`, measured 2026-12-11 with Kani 0.68.0):
 | `kani-sanitize-reason` | P-FN-02 | Over 5 min at a 1-byte input (`split_whitespace`, `join`, `format!`). |
 | `kani-token-format` | P-FN-03 (token format) | Over 5 min with 3 symbolic bytes (base64 engine). |
 
-- A blocked check does not run. `task verify:kani` leaves it out. Its mutants are listed as blocked.
-- Its property stays `not_covered`, so `task verify:coverage` reports it.
+- A blocked check does not run. `task verify:kani` leaves it out.
+- A bounded exhaustive test replaces it (`kani.yaml` `replaced_by`; see "Bounded exhaustive tests").
 - `proptest` and the fuzz target of `redact` (`libs/telemetry/fuzz/`) still sample these functions. Sampling is not a proof.
+
+## Bounded exhaustive tests (spec FR-007)
+
+Kani does not fit the budget of `redact`, `sanitize_reason`, and `format_token`, even at a 1-byte input.
+A plain Rust unit test in each slice checks the property of the Kani harness instead.
+
+- The test enumerates every input up to a length over a small alphabet (`exhaustive.yaml`).
+- The alphabet: the characters of the markers, one other letter, a digit, a space, a non-ASCII character, and each marker as one symbol.
+- Bound: `bounds.yaml` `exhaustive_length` (symbols; `token_format`: random bytes that take every value). `full` is larger than `pr`.
+- `task verify:exhaustive PROFILE=pr` runs each test through `run_check.py` (kind `bounded_test`). The test reads its bound as `EXHAUSTIVE_LENGTH_<KEY>`.
+- Without the variable, `cargo test` in the slice runs the test at the `pr` bound (constitution IX).
+- The property status is `bounded`, not `proved`: the test covers only the inputs over its alphabet.
+- A failing input is printed as escaped hex bytes, never as raw text (FR-016a).
+- Mutants: `mutants/exhaustive.yaml`. `exhaustive_check.py` builds the unit test binary with
+  `cargo rustc --lib --profile test -- --cfg kani_mutant="<id>"`. Only the slice crate gets the cfg; the dependencies stay cached.
+  The test must fail with a failed assertion (mutant killed). A mutant that no longer compiles fails the task.
 
 ## Coverage: current state
 
-User Story 1 set 14 properties to `proved`. P-AUDIT-03 and P-FN-01 to P-FN-04 are `not_covered`.
+User Story 1 set 14 properties to `proved`. User Story 3 set P-FN-01 to P-FN-04 to `bounded` (2026-12-11). P-AUDIT-03 is `not_covered`.
 Properties with level dev, test, or prod also need a runtime check (probe or history validation).
 Until each story adds its checks, `task verify:coverage` fails (test-first, T008).
-Until then, `task verify:ci` reports the coverage result but does not fail on it.
+Until then, `task verify:ci` (part `ci-tools`) reports the coverage result but does not fail on it.
 The last story removes this exception (see the comment in `Taskfile.yml`).

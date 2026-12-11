@@ -31,6 +31,12 @@ profiles:
       token_validation: 8
       header_extraction: 8
       token_format: 3
+    # Bounded exhaustive tests (exhaustive.yaml; spec FR-007: where Kani does not fit). The length of each input
+    # in symbols of the test alphabet (token_format: the random bytes that take every value). full is larger.
+    exhaustive_length:
+      redact: 5
+      sanitize_reason: 4
+      token_format: 2
     conformance_traces: 1000   # per component (SC-003)
     time_budget:
       total: 10m
@@ -56,6 +62,11 @@ profiles:
       kani-token-validation: 3m
       kani-header-extraction: 2m
       kani-mutants: 8m
+      # Bounded exhaustive tests (exhaustive_check.py). Each check includes the cargo build of the unit test binary.
+      exhaustive-redact: 2m
+      exhaustive-sanitize-reason: 4m
+      exhaustive-token-format: 4m
+      exhaustive-mutants: 6m
     memory_budget:
       default: 4GiB
   full:
@@ -70,6 +81,10 @@ profiles:
       token_validation: 16
       header_extraction: 16
       token_format: 32
+    exhaustive_length:
+      redact: 6
+      sanitize_reason: 5
+      token_format: 3
     conformance_traces: 10000  # per component
     time_budget:
       total: 2h
