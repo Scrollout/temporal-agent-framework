@@ -9,7 +9,8 @@ export default defineConfig({
       provider: "v8",
       include: ["src/**"],
       exclude: ["**/*.test.ts", "src/api/gen/**"],
-      reporter: ["text-summary"],
+      // html: coverage/index.html; json-summary: the CI job summary (tools/coverage-summary.py).
+      reporter: ["text-summary", "html", "json-summary"],
       thresholds: { lines: 96 },
     },
   },

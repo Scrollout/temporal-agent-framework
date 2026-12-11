@@ -124,6 +124,21 @@ jobs:
       # Lint and test. The Taskfile starts PostgreSQL (control-api, credential-broker) and sets up the
       # Temporal dev server (agent-runtime) where the tests need them.
       - run: task ci
+      # Coverage on the run page: totals in the job summary, the HTML report as artifact coverage-<component>.
+      - name: Coverage report
+        id: coverage
+        if: ${{ !cancelled() }}
+        env:
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          task --silent coverage-report >> "$GITHUB_STEP_SUMMARY"
+          echo "name=coverage-${COMPONENT//\//-}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.coverage.outcome == 'success' }}
+        with:
+          name: ${{ steps.coverage.outputs.name }}
+          path: ${{ matrix.component }}/target/llvm-cov/html/
+          retention-days: 14
 
   # Contract fuzzing of the public API: control-api in process on PostgreSQL, Schemathesis against openapi.yaml.
   api-fuzz:
@@ -185,6 +200,21 @@ jobs:
           checksum: ${{ env.TASK_SHA256 }}
       # npm ci, lint, test; for apps/ui also the check that the generated API client is up to date.
       - run: task ci
+      # Coverage on the run page: totals in the job summary, the HTML report as artifact coverage-<component>.
+      - name: Coverage report
+        id: coverage
+        if: ${{ !cancelled() }}
+        env:
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          python3 "$GITHUB_WORKSPACE/tools/coverage-summary.py" vitest "$COMPONENT" < coverage/coverage-summary.json >> "$GITHUB_STEP_SUMMARY"
+          echo "name=coverage-${COMPONENT//\//-}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.coverage.outcome == 'success' }}
+        with:
+          name: ${{ steps.coverage.outputs.name }}
+          path: ${{ matrix.component }}/coverage/
+          retention-days: 14
 
   contracts:
     name: internal-contracts

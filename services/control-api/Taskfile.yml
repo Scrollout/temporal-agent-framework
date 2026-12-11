@@ -42,6 +42,12 @@ tasks:
       - rustup component add llvm-tools-preview
       - ../../tools/with-postgres.sh CONTROL_API_TEST_DATABASE_URL cargo llvm-cov --summary-only --fail-under-lines 83
 
+  coverage-report:
+    desc: After the coverage task, write the HTML report to target/llvm-cov/html/ and print the totals as Markdown
+    cmds:
+      - cargo llvm-cov report --html
+      - cargo llvm-cov report --json --summary-only | python3 {{.TASKFILE_DIR}}/../../tools/coverage-summary.py llvm services/control-api
+
   ci:
     desc: Everything CI runs for this component
     cmds:

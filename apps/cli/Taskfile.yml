@@ -51,6 +51,12 @@ tasks:
       - rustup toolchain install {{.FUZZ_TOOLCHAIN}} --profile minimal
       - cargo +{{.FUZZ_TOOLCHAIN}} fuzz run sse_parser -- -max_total_time={{.FUZZ_SECONDS | default 60}}
 
+  coverage-report:
+    desc: After the coverage task, write the HTML report to target/llvm-cov/html/ and print the totals as Markdown
+    cmds:
+      - cargo llvm-cov report --html --ignore-filename-regex '/src/gen/'
+      - cargo llvm-cov report --json --summary-only --ignore-filename-regex '/src/gen/' | python3 {{.TASKFILE_DIR}}/../../tools/coverage-summary.py llvm apps/cli
+
   ci:
     desc: Everything CI runs for this component
     cmds:

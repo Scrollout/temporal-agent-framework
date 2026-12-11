@@ -37,6 +37,12 @@ tasks:
       - rustup toolchain install {{.FUZZ_TOOLCHAIN}} --profile minimal
       - cargo +{{.FUZZ_TOOLCHAIN}} fuzz run redact -- -max_total_time={{.FUZZ_SECONDS | default 60}}
 
+  coverage-report:
+    desc: After the coverage task, write the HTML report to target/llvm-cov/html/ and print the totals as Markdown
+    cmds:
+      - cargo llvm-cov report --html
+      - cargo llvm-cov report --json --summary-only | python3 {{.TASKFILE_DIR}}/../../tools/coverage-summary.py llvm libs/telemetry
+
   ci:
     desc: Everything CI runs for this component
     cmds:

@@ -35,6 +35,7 @@ Run `task --list` from the repo root. It lists every task with a description, e.
 - Each component has its own `Taskfile.yml`. In a component directory, `task <name>` works too.
 - `task <component>:ci` runs exactly what CI runs for that component. CI calls the same tasks.
 - Coverage: `task <rust-component>:coverage` (cargo-llvm-cov) and `npm test` (vitest) fail below a line minimum. `task <component>:ci` runs them.
+  Reports: the CI run page shows the totals; artifacts `coverage-<component>` hold the HTML. Local HTML: `task <rust-component>:coverage-report` → `target/llvm-cov/html/`; vitest → `coverage/index.html`.
 - To change a build, lint, or test command: edit the Taskfile, not `ci.yml` or this file.
 - `task checks` runs the repository checks: contracts, knowledge, no SQL in Rust code, config rollout, network API address, promote gating, CI change detection, shellcheck, known vulnerabilities (`task vulns`), committed secrets (`task secrets`).
   Static analysis: Kubernetes manifests (`task k8s-manifests`), Containerfiles (`task containerfiles`), workflows (`task workflows`), Semgrep (`task sast`), Rust dependency policy (`task deps-policy`).
