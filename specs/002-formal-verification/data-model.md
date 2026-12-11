@@ -119,6 +119,7 @@ Each service has one `SECURITY DEFINER` function `invariant_violations()`, owned
 | max_run_age_seconds | configuration `INVARIANT_MAX_RUN_AGE_SECONDS` (control-api) | Default 5400: the 60 min bound of `executeInSandbox` plus 30 min margin. |
 | max_pending_age_seconds | configuration `INVARIANT_MAX_PENDING_AGE_SECONDS` (credential-broker) | Default 900. |
 | statement_timeout | fixed | 1 s per probe run. |
+| checked_at | timestamp | Time of the last finished probe run; a property of the service's probe result, not of a row. |
 
 | Service | property_id | Count of |
 | --- | --- | --- |
