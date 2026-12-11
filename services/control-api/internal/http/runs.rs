@@ -71,6 +71,10 @@ pub(crate) fn validate_prompt(prompt: &str, max_chars: usize) -> Result<(), Stri
     if prompt.trim().is_empty() {
         return Err("The prompt is empty. Enter a prompt.".to_owned());
     }
+    // PostgreSQL text cannot hold NUL; without this check the insert fails with a 500.
+    if prompt.contains('\0') {
+        return Err("The prompt contains a NUL character. Remove it.".to_owned());
+    }
     let chars = prompt.chars().count();
     if chars > max_chars {
         return Err(format!(
@@ -198,6 +202,12 @@ mod tests {
             assert!(validate_prompt(prompt, 10).is_err(), "{prompt:?}");
         }
         assert!(validate_prompt(" a ", 10).is_ok());
+    }
+
+    #[test]
+    fn prompt_must_not_contain_nul() {
+        // Found by Schemathesis: PostgreSQL text cannot hold NUL, so the insert gave a 500.
+        assert!(validate_prompt("a\0b", 10).is_err());
     }
 
     #[test]

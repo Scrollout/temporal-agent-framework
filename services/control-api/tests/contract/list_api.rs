@@ -504,6 +504,7 @@ async fn invalid_limit_or_cursor_gives_400() {
         "?limit=-1",
         "?limit=x",
         "?limit=2.5",
+        "?limit=2147483648", // above the declared int32
         "?cursor=not-a-cursor",
         "?cursor=",
     ] {

@@ -35,6 +35,7 @@ env:
   ZIZMOR_VERSION: 1.33.1
   ZIZMOR_SHA256: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43 # zizmor-x86_64-unknown-linux-gnu.tar.gz
   SEMGREP_VERSION: 1.189.0
+  SCHEMATHESIS_VERSION: 4.35.3
   # gitleaks pin. The checksum is the SHA256 of gitleaks_<version>_linux_x64.tar.gz of that release.
   GITLEAKS_VERSION: 8.30.1
   GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
@@ -111,6 +112,39 @@ jobs:
       # Lint and test. The Taskfile starts PostgreSQL (control-api, credential-broker) and sets up the
       # Temporal dev server (agent-runtime) where the tests need them.
       - run: task ci
+
+  # Contract fuzzing of the public API: control-api in process on PostgreSQL, Schemathesis against openapi.yaml.
+  api-fuzz:
+    name: api-fuzz
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/control-api
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Allow cargo to fetch the private telemetry tag
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"
+          echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
+      - name: Install protoc (the Temporal SDK build needs it)
+        run: for i in 1 2 3; do sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev && break; sleep 10; done; command -v protoc
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - run: python -m pip install "schemathesis==${SCHEMATHESIS_VERSION}"
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: ${{ env.TASK_VERSION }}
+          checksum: ${{ env.TASK_SHA256 }}
+      - run: task api-fuzz
 
   node:
     name: node-${{ matrix.component }}
@@ -317,7 +351,7 @@ jobs:
     # Each matrix entry needs its Containerfile: a missing one fails the job (T093, T197).
     # mock-model is test-only: deploy it in dev and test, never in prod.
     name: image-${{ matrix.name }}
-    needs: [changes, rust, node]
+    needs: [changes, rust, node, api-fuzz]
     if: github.event_name == 'push' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     permissions:

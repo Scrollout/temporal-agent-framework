@@ -32,6 +32,10 @@ tasks:
     desc: Run all tests. Starts a throwaway PostgreSQL unless CONTROL_API_TEST_DATABASE_URL is set; the starter test uses the Temporal CLI dev server
     cmd: ../../tools/with-postgres.sh CONTROL_API_TEST_DATABASE_URL cargo test
 
+  api-fuzz:
+    desc: Fuzz the public API against openapi.yaml with Schemathesis (accepted gaps in api/v1/schemathesis.toml). Needs schemathesis 4.35.3
+    cmd: ../../tools/with-postgres.sh CONTROL_API_TEST_DATABASE_URL cargo test --test api_fuzz -- --ignored --nocapture
+
   ci:
     desc: Everything CI runs for this component
     cmds:

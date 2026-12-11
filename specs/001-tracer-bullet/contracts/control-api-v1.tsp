@@ -80,7 +80,7 @@ interface Runs {
   // FR-007a: newest first
   @summary("List runs, newest first")
   @get list(@query cursor?: string, @query @minValue(1) limit?: int32): RunPage | {
-    @statusCode _: 400; // limit below 1 or not a whole number, or cursor not a run id
+    @statusCode _: 400; // limit below 1, above int32, or not a whole number, or cursor not a run id
     @body problem: Problem;
   } | {
     @statusCode _: 500; // the runs could not be read; try again

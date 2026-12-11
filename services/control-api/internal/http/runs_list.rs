@@ -7,7 +7,7 @@
 //! - Keyset paging: `nextCursor` is the id of the last run of the page, set only if older runs
 //!   follow. The next page holds the runs older than it, so a new run does not shift it.
 //! - `limit` defaults to, and is capped at, the configured maximum page size.
-//! - A `limit` below 1 or not a whole number, or a `cursor` that is not a run id: `400`
+//! - A `limit` below 1, above the int32 range, or not a whole number, or a `cursor` that is not a run id: `400`
 //!   Problem, as declared in the contract.
 //! - The store fails: `500` Problem, as declared in the contract.
 
@@ -92,6 +92,13 @@ pub(crate) async fn list(
     let max = state.config.max_page_size;
     let limit = match limit {
         None => max,
+        // The contract declares an int32: a larger whole number is not valid.
+        Some(n) if n > i64::from(i32::MAX) => {
+            return problem(
+                StatusCode::BAD_REQUEST,
+                "The query parameter \"limit\" must be 2147483647 or less.",
+            );
+        }
         Some(n) if n >= 1 => u32::try_from(n).unwrap_or(u32::MAX).min(max),
         Some(_) => {
             return problem(

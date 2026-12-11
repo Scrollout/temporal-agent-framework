@@ -1,0 +1,22 @@
+# Schemathesis config for `task control-api:api-fuzz` (tests/contract/api_fuzz.rs).
+# Each entry is an accepted gap between the contract and the API, with its reason.
+
+# The maximum prompt length is configuration (CONTROL_API_MAX_PROMPT_CHARS), not contract.
+# A prompt of only whitespace also gives 400; a contract `pattern` needs a regex crate in the CLI.
+[[operations]]
+include-path = "/v1/runs"
+include-method = "POST"
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401", "403", "404", "409", "429", "5xx"]
+
+# A cursor is opaque: only a nextCursor of an earlier page is valid. Any other string gives 400.
+[[operations]]
+include-path = "/v1/runs"
+include-method = "GET"
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401", "403", "404", "409", "429", "5xx"]
+
+# OpenAPI 3.0 cannot describe SSE events; the body is declared as a plain string, so every event
+# fails the schema check. Schemathesis 4.35 selects checks for the whole run, not per operation,
+# so the operation is left out. tests/contract/runs_api.rs and events_reconnect.rs cover it.
+[[operations]]
+include-operation-id = "Runs_events"
+enabled = false
