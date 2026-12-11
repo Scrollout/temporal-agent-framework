@@ -16,7 +16,7 @@ Formal verification proves that a property holds for **all** cases inside a stat
 This feature adds formal verification to the framework.
 It covers the properties whose failure is most expensive:
 
-- the credential never reaches an agent (constitution I);
+- the credential never reaches an agent (constitution I; a later feature, see User Story 4);
 - a run survives failures and always cleans up (constitution II);
 - the run lifecycle, the run limit, the run token, and the credential audit keep their rules.
 
@@ -24,6 +24,15 @@ A **property** is one rule that the system must keep, e.g. "a final run state ne
 A **model** is a precise, executable description of one part of the system.
 A **check** is one automatic run that proves a property, or shows a counterexample.
 A **counterexample** is a step-by-step sequence of events that breaks a property.
+
+## Clarifications
+
+### Session 2026-12-11
+
+- Q: Which user stories must the first release deliver before this feature counts as done? → A: User Story 1, User Story 2, and User Story 3. User Story 4 moves to a later feature.
+- Q: Should formal verification become a rule in the project constitution, or stay a rule of this feature only? → A: Amend the constitution (MINOR): Principle VII requires formal checks for protocol and credential properties.
+- Q: How large must the proof bounds be on each pull request for the lifecycle protocol model? → A: 3 runs, a run limit of 2, 2 worker restarts, and 2 retries per step. The weekly run doubles each bound.
+- Q: If no planted defect can make a property fail, should CI block the merge, or only report a warning? → A: Block the merge. Each property needs at least one seeded defect that makes its check fail.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -117,7 +126,9 @@ The check fails and gives the input that leaks the value.
 
 ---
 
-### User Story 4 - Prove the credential cannot reach the sandbox (Priority: P3)
+### User Story 4 - Prove the credential cannot reach the sandbox (Priority: P3, deferred)
+
+**Deferred**: this story is not in the first release. A later feature delivers it.
 
 A security reviewer needs evidence for constitution I that does not depend on test cases.
 A model of the deployed system shows each place that holds the credential and each flow between components.
@@ -160,18 +171,20 @@ The check fails and shows the path from the credential to the log.
 - **FR-005**: Each modelled component MUST have a conformance check. The check MUST drive the real component with event sequences from the model and compare each observed state with the model.
 - **FR-006**: The run store state rules and the run token rules MUST have a conformance check in the first release. The run workflow MUST have a conformance check that includes a worker restart.
 - **FR-007**: The project MUST have function-level proofs for the functions in User Story 3: telemetry redaction, the run token check, and broker request handling. Each proof MUST state its input bound.
-- **FR-008**: The project MUST have an information-flow model of the credential (User Story 4). It MUST cover each component, data store, log, trace, and network path in the dev environment configuration.
+- **FR-008**: Deferred with User Story 4. A later feature MUST add an information-flow model of the credential. It MUST cover each component, data store, log, trace, and network path in the dev environment configuration.
 - **FR-009**: Each model MUST list its assumptions about the platform (Temporal, the database, Kubernetes) and its fairness assumptions, each with a link to the documented guarantee.
 - **FR-010**: The project MUST keep a coverage list of properties. For each property, it MUST give its source, its check, its bounds, and its status: proved, conformance-checked, or not covered.
 - **FR-011**: CI MUST run the model checks, the conformance checks, and the function-level proofs on each pull request that changes a model or the code that a model describes. A failed check MUST block the merge.
 - **FR-012**: CI MUST run each check with its full bounds at least once a week, and on demand.
+- **FR-012a**: The pull request bounds of the lifecycle protocol model MUST be at least 3 runs, a run limit of 2, 2 worker restarts, and 2 retries per step. The weekly full bounds MUST be at least double each pull request bound: 6 runs, a run limit of 4, 4 worker restarts, and 4 retries per step.
 - **FR-013**: Each check MUST have a time budget. A check that exceeds its budget MUST fail.
 - **FR-014**: Each check MUST be reproducible: the same inputs and versions MUST give the same result.
-- **FR-015**: Each model and each property MUST have a seeded-defect test that proves the check can fail (mutation check). A property that no seeded defect can break MUST be reported as suspect.
+- **FR-015**: Each property MUST have at least one seeded-defect test that makes its check fail (mutation check). If a property has no seeded defect, or no seeded defect makes its check fail: CI MUST block the merge. A seeded defect MUST be added together with its property.
 - **FR-016**: The models and checks MUST NOT need a live model call, a cluster, or a credential (constitution VII).
 - **FR-017**: Each component MUST stay buildable, testable, and deployable on its own (constitution IX). A model of a cross-slice protocol MUST use only the published contracts of the slices.
 - **FR-018**: The architecture documentation MUST record the decision to add formal verification, the chosen methods, and the place of the models, as an architecture decision.
 - **FR-019**: Each spec from now on MUST say which of its properties need a formal check. A plan that changes a modelled protocol MUST update the model first (test-first, constitution VII).
+- **FR-020**: This feature MUST amend the constitution (MINOR version). Principle VII MUST require a formal check for each protocol property and each credential property that a spec lists. The amendment MUST follow the constitution's amendment rules: a Sync Impact Report, a migration plan, maintainer approval, and an architecture decision.
 
 ### Key Entities
 
@@ -195,8 +208,8 @@ The check fails and shows the path from the credential to the log.
 
 ## Assumptions
 
-- **Scope**: the first release covers the existing tracer-bullet behaviour (`specs/001-tracer-bullet`). Multi-agent primitives (handoff, transfer, subagent) get models when their features exist.
-- **Bounded proofs are acceptable**: properties are proved for a stated number of runs, events, and restarts. Unbounded proofs are not required.
+- **Scope**: the first release delivers User Story 1, User Story 2, and User Story 3 for the existing tracer-bullet behaviour (`specs/001-tracer-bullet`). User Story 4 (credential information flow) is a later feature; until then, the constitution I test is the evidence. Multi-agent primitives (handoff, transfer, subagent) get models when their features exist.
+- **Bounded proofs are acceptable**: properties are proved for a stated number of runs, events, and restarts (FR-012a). Unbounded proofs are not required.
 - **Platform guarantees are trusted**: Temporal, the database, and Kubernetes behave as their documentation says. The project does not verify them.
 - **The UI is out of scope** for proofs. Its behaviour is covered by its existing browser tests.
 - **Methods are chosen in the plan**: this spec does not select a language or a tool. The plan selects the methods per story and records them as an architecture decision (FR-018).
