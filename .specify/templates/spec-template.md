@@ -108,7 +108,7 @@
 <!--
   Constitution 3.1.0, Principle VII: each protocol property and each credential property that a
   spec lists has a formal check, with at least one seeded defect that makes the check fail.
-  Effective once the 3.1.0 amendment is approved. Until then, this section is optional.
+  In force since constitution 3.1.0 (2026-12-12).
 
   List each property of the feature that a protocol or the credential depends on.
   - Kind: safety (a bad state never happens), liveness (a good state eventually happens),

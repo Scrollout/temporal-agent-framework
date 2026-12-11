@@ -32,7 +32,7 @@ sources:
     title: "ADR-0013: debug exporter only, no telemetry backend"
   - id: adr-0021
     resource: /architecture/decisions/adr-0021-formal-verification.md
-    title: "ADR-0021 (draft): formal verification; quint-connect 0.1.x risk; trusted platform guarantees; state on 2026-12-11"
+    title: "ADR-0021 (accepted): formal verification; quint-connect 0.1.x risk; trusted platform guarantees; state on 2026-12-11"
   - id: verify-readme
     resource: "https://github.com/Scrollout/temporal-agent-framework/blob/37a281cecb2510d06bdfa912119a68084fcf92e4/tools/verification/README.md"
     title: "tools/verification README at 37a281c: reductions (1 run, random search at 3 runs, liveness without chunks), memchr stub, blocked Kani checks"
@@ -123,7 +123,7 @@ The owner has not set the order of the debts. They are listed by their effect on
 [^network-policies]: network-policies.yaml DNS decision: sandbox-dns rule may leak data; fix with hostAliases
 [^access-rules]: test/network/access.yaml and prod/network/access.yaml: no TLS; TLS with the sign-in feature
 [^adr-0013]: ADR-0013: debug exporter only, no telemetry backend
-[^adr-0021]: ADR-0021 (draft): formal verification; quint-connect 0.1.x risk; trusted platform guarantees; state on 2026-12-11
+[^adr-0021]: ADR-0021 (accepted): formal verification; quint-connect 0.1.x risk; trusted platform guarantees; state on 2026-12-11
 [^verify-readme]: tools/verification README at 37a281c: reductions (1 run, random search at 3 runs, liveness without chunks), memchr stub, blocked Kani checks
 [^bounds]: bounds.yaml at 37a281c: Kani run id and header bounds lowered 16 to 8 bytes, with measured times
 [^verify-tasks]: spec 002 tasks.md: US2 conformance (T026-T034), runtime levels (T055-T060), weekly (T061-T063)

@@ -3249,7 +3249,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "969cde0349344dbbf58b5f9badbfb8f806db13969364eb8007c057ef687007d9"
 dependencies = [
  "annotate-snippets",
- "base64 0.23.1",
+ "base64 0.22.1",
  "encoding_rs_io",
  "granit-parser",
  "nohash-hasher",
@@ -3620,8 +3620,8 @@ dependencies = [
 
 [[package]]
 name = "telemetry"
-version = "0.2.2"
-source = "git+https://github.com/Scrollout/temporal-agent-framework.git?tag=telemetry-v0.2.2#14ec9b33363101f678f7940eee596577680d06d8"
+version = "0.2.3"
+source = "git+https://github.com/Scrollout/temporal-agent-framework.git?tag=telemetry-v0.2.3#16798254935ede13c1db5d5615661472a5e7c4f9"
 dependencies = [
  "opentelemetry",
  "opentelemetry-appender-tracing",

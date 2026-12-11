@@ -3,8 +3,7 @@ type: Architecture Decision
 title: "ADR-0021: Formal verification with Quint models, model-based conformance, Kani proofs, and environment levels"
 description: "Quint models checked with TLC prove the run lifecycle and run-token protocol at stated bounds, model-based tests link the models to the code, Kani proves small Rust functions with bounded exhaustive tests where Kani does not fit, and each environment runs runtime checks scaled to its role; this supersedes ADR-0016."
 tags: [adr, verification, quint, tlc, kani, conformance, security, testing]
-status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T19:25:43Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T22:14:30Z" }
 sources:
   - id: spec
     resource: "https://github.com/Scrollout/temporal-agent-framework/blob/581b302f8230f025fce7194e6446b4505f2407fe/specs/002-formal-verification/spec.md"
@@ -66,9 +65,13 @@ sources:
   - id: adr-0017
     resource: /architecture/decisions/adr-0017-data-ownership-rls-cls.md
     title: "ADR-0017 (proposed): runtime role NOBYPASSRLS, forced RLS on owner_id, SECURITY DEFINER consume_run_token"
+  - id: owner-acceptance
+    resource: "https://github.com/Scrollout/temporal-agent-framework/pull/2"
+    title: "Pull request #2, merged by the project owner 2026-12-11T22:12:21Z (merge commit 1679825): its body asked to approve ADR-0021 and constitution 3.1.0; the merge is that approval"
+    last_modified: "2026-12-11T22:12:21Z"
   - id: adr-log
     resource: /log.md
-    title: "Bundle log 2026-12-11: ADR-0021 added as draft (proposed); ADR-0016 superseded"
+    title: "Bundle log 2026-12-11: ADR-0021 added as draft (proposed), then accepted; ADR-0016 superseded"
 ---
 
 # Formal verification with Quint models, model-based conformance, Kani proofs, and environment levels
@@ -79,7 +82,7 @@ exhaustive tests replace Kani where it does not fit its budget. Each environment
 checks of the same properties, scaled to its role. This supersedes
 [ADR-0016](adr-0016-verus-formal-verification.md).
 
-**Status:** proposed · **Date:** 2026-12-11 · **Decision-makers:** project owner[^adr-log]
+**Status:** accepted · **Date:** 2026-12-11 (proposed 2026-12-11) · **Decision-makers:** project owner[^owner-acceptance][^adr-log]
 
 ## Context and Problem Statement
 
@@ -302,7 +305,8 @@ owners above the run limit.[^research]
 * Records the exception to [ADR-0017](adr-0017-data-ownership-rls-cls.md) for the invariant
   probe functions.[^migration-0004]
 * The constitution amendment 3.1.0 (Principle VII: a formal check for each protocol and credential
-  property) depends on this ADR.[^research]
+  property) depends on this ADR.[^research] The owner approved both with the merge of pull
+  request #2 on 2026-12-11; constitution 3.1.0 is in force.[^owner-acceptance]
 * The owner confirmed on 2026-12-11: Kani replaces Verus, the two services get invariant probes,
   and the prod gate and probe are built and tested offline only, because prod is
   undeployed.[^plan]
@@ -340,4 +344,5 @@ owners above the run limit.[^research]
 [^ended-at-fix]: commit 96ac798: set_final_state.sql sets ended_at = clock_timestamp(), fixing a P-CHUNK-01 probe false positive
 [^adr-0016]: ADR-0016 (proposed): Verus for pure, synchronous security-boundary Rust functions
 [^adr-0017]: ADR-0017 (proposed): runtime role NOBYPASSRLS, forced RLS on owner_id, SECURITY DEFINER consume_run_token
-[^adr-log]: Bundle log 2026-12-11: ADR-0021 added as draft (proposed); ADR-0016 superseded
+[^owner-acceptance]: Pull request #2, merged by the project owner 2026-12-11T22:12:21Z (merge commit 1679825): its body asked to approve ADR-0021 and constitution 3.1.0; the merge is that approval
+[^adr-log]: Bundle log 2026-12-11: ADR-0021 added as draft (proposed), then accepted; ADR-0016 superseded

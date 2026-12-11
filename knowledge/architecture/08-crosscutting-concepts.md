@@ -15,7 +15,7 @@ sources:
     title: "ADR-0013: one Collector with debug exporter, no backend; bounded metric attributes"
   - id: adr-0021
     resource: /architecture/decisions/adr-0021-formal-verification.md
-    title: "ADR-0021 (draft): Quint models with TLC, model-based conformance, Kani, bounded exhaustive tests, environment levels"
+    title: "ADR-0021 (accepted): Quint models with TLC, model-based conformance, Kani, bounded exhaustive tests, environment levels"
   - id: verify-readme
     resource: "https://github.com/Scrollout/temporal-agent-framework/blob/37a281cecb2510d06bdfa912119a68084fcf92e4/tools/verification/README.md"
     title: "tools/verification README at 37a281c: tasks, levels table, memory budget, blocked Kani checks, reductions"
@@ -307,7 +307,7 @@ Source: ADR-0021.[^adr-0021]
 
 [^constitution-v3-0-1]: constitution v3.0.1 I, VII, VIII, Governance: audited credential use, test-first, no secrets in telemetry, one artifact
 [^adr-0013]: ADR-0013: one Collector with debug exporter, no backend; bounded metric attributes
-[^adr-0021]: ADR-0021 (draft): Quint models with TLC, model-based conformance, Kani, bounded exhaustive tests, environment levels
+[^adr-0021]: ADR-0021 (accepted): Quint models with TLC, model-based conformance, Kani, bounded exhaustive tests, environment levels
 [^verify-readme]: tools/verification README at 37a281c: tasks, levels table, memory budget, blocked Kani checks, reductions
 [^verify-wip]: Working tree 2026-12-11 (uncommitted, in progress): bounded exhaustive tests; verify job split into parallel parts
 [^adr-0017]: ADR-0017: database per service, migrator and runtime roles, RLS on owner_id, column grants

@@ -19,7 +19,7 @@ ignored = ["chrono", "progenitor-client", "regress", "temporalio-workflow"]
 
 [dependencies]
 opentelemetry = { version = "=0.33.1", default-features = false, features = ["metrics"] }
-telemetry = { version = "0.2.2", git = "https://github.com/Scrollout/temporal-agent-framework.git", tag = "telemetry-v0.2.2" }
+telemetry = { version = "0.2.3", git = "https://github.com/Scrollout/temporal-agent-framework.git", tag = "telemetry-v0.2.3" }
 temporalio-client = "1.4.0"
 temporalio-common = "1.4.0"
 temporalio-macros = "1.4.0"
