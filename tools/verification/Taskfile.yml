@@ -1,0 +1,108 @@
+# Formal verification (spec 002). Contract: specs/002-formal-verification/contracts/check-cli.md.
+# Levels, setup, and exit codes: README.md. Included in the root Taskfile as `verify`, e.g. `task verify:coverage`.
+# CI calls the same tasks (.github/workflows/ci.yml, job `verify`).
+# Exit codes: 0 pass, 1 property failure, 2 time budget exceeded, 3 usage or environment error.
+# A task that prints "not implemented yet" exits 3. Its spec 002 task (T0xx) implements it.
+version: "3"
+
+vars:
+  CACHE:
+    sh: echo "${VERIFY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/temporal-verify}"
+  # The cache venv of `task verify:setup`, else python3 (e.g. with requirements.txt installed by hand).
+  PYTHON:
+    sh: p="${VERIFY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/temporal-verify}/venv/bin/python"; if [ -x "$p" ]; then echo "$p"; else echo python3; fi
+  BIN: '{{.CACHE}}/bin'
+  PROFILE: '{{.PROFILE | default "pr"}}'
+
+# Task ignores PATH in `env:`. run_check.py puts VERIFY_BIN first on the PATH of each check.
+# Outside run_check.py, call a pinned tool as {{.BIN}}/<tool>.
+env:
+  VERIFY_BIN: '{{.BIN}}'
+  QUINT_HOME: '{{.CACHE}}/quint-home'
+  KANI_HOME: '{{.CACHE}}/kani-home'
+
+tasks:
+  default:
+    desc: "Local level: the same checks as verify:ci (task verify)"
+    cmds:
+      - task: ci
+
+  ci:
+    desc: PR level. All pull request checks at profile pr
+    # Gate: each check that exists. Phase 2 (T014): the Python tool tests and the secret guard.
+    # Coverage runs and reports, but does not fail the task yet: all 19 properties are not_covered by design
+    # (test-first, T008). Each user story adds its check tasks here (model, mutants, kani, conformance, history).
+    # The last story (T043) removes `ignore_error` below, so a coverage gap then blocks the merge (FR-011).
+    cmds:
+      - task: test
+      - cmd: '{{.PYTHON}} coverage.py'
+        ignore_error: true
+      - task: secret-guard
+
+  full:
+    desc: Weekly level. All checks at profile full, plus code-mutants (T062)
+    cmds: [{task: todo, vars: {NAME: full, BY: T062}}]
+
+  coverage:
+    desc: Check properties.yaml against the levels table; each property needs a check, a mutant, a level, and code (FR-010, FR-021)
+    cmd: '{{.PYTHON}} coverage.py'
+
+  model:
+    desc: "Quint safety (Apalache) and liveness (TLC) on all models, e.g. task verify:model PROFILE=pr (T023)"
+    cmds: [{task: todo, vars: {NAME: model, BY: "T023"}}]
+
+  mutants:
+    desc: Each model mutant and each Kani mutant must fail its check (T018, T041)
+    cmds: [{task: todo, vars: {NAME: mutants, BY: "T018, T041"}}]
+
+  kani:
+    desc: "All Kani harnesses, e.g. task verify:kani PROFILE=pr (T041)"
+    cmds: [{task: todo, vars: {NAME: kani, BY: "T041"}}]
+
+  conformance:
+    desc: "Model-based conformance tests of control-api, credential-broker, agent-runtime, e.g. task verify:conformance PROFILE=pr (T031)"
+    cmds: [{task: todo, vars: {NAME: conformance, BY: "T031"}}]
+
+  history:
+    desc: "History trace validation; default DIR: the committed replay histories, e.g. task verify:history DIR=<path> (T033)"
+    cmds: [{task: todo, vars: {NAME: history, BY: "T033"}}]
+
+  code-mutants:
+    desc: Weekly. cargo-mutants on the covered files, with the conformance tests (T061)
+    cmds: [{task: todo, vars: {NAME: code-mutants, BY: "T061"}}]
+
+  code-defects:
+    desc: Each seeded code defect must fail its conformance driver (T026)
+    cmds: [{task: todo, vars: {NAME: code-defects, BY: "T026"}}]
+
+  release-clean:
+    desc: No release build contains a seeded defect (T042)
+    cmds: [{task: todo, vars: {NAME: release-clean, BY: "T042"}}]
+
+  probe:
+    desc: "Read the invariant and health endpoints, e.g. task verify:probe -- --context <ctx> --environment <env> (T056)"
+    cmds: [{task: todo, vars: {NAME: probe, BY: "T056"}}]
+
+  runtime:
+    desc: "dev and test: probe, e2e runs, history validation; refuses prod, e.g. task verify:runtime -- --context <ctx> --environment dev (T056)"
+    cmds: [{task: todo, vars: {NAME: runtime, BY: "T056"}}]
+
+  secret-guard:
+    desc: Fail on rtk_ or sk-ant- in any file in results/ (FR-016a). Standard library only
+    cmd: python3 secret_guard.py scan results
+
+  test:
+    desc: Run the pytest tests of the Python verification tools
+    cmd: '{{.PYTHON}} -m pytest -q tests'
+
+  setup:
+    desc: Fetch each pinned tool once (pins in .github/workflows/ci.yml), check its SHA-256, install into the cache (FR-016)
+    cmd: ./setup.sh install
+
+  tools-check:
+    desc: Exit 3 if an installed tool differs from its pin (no network)
+    cmd: ./setup.sh check
+
+  todo:
+    internal: true
+    cmd: 'echo "verify:{{.NAME}}: not implemented yet ({{.BY}}, specs/002-formal-verification/tasks.md)" >&2; exit 3'

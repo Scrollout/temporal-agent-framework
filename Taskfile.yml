@@ -29,6 +29,9 @@ includes:
   evals:
     taskfile: ./tools/evals
     dir: ./tools/evals
+  verify:
+    taskfile: ./tools/verification
+    dir: ./tools/verification
 
 tasks:
   contracts:
@@ -117,7 +120,7 @@ tasks:
 
   shellcheck:
     desc: Lint project shell scripts (not the vendored .specify/)
-    cmd: shellcheck tools/*.sh tools/checks/*.sh tools/e2e/*.sh deploy/environments/*/*.sh services/*/deploy/*.sh
+    cmd: shellcheck tools/*.sh tools/checks/*.sh tools/verification/*.sh tools/e2e/*.sh deploy/environments/*/*.sh services/*/deploy/*.sh
 
   knowledge:
     desc: Validate the OKF knowledge bundle in knowledge/ (warnings fail) and check that docs/knowledge-graph.md is current. Needs PyYAML (tools/knowledge-requirements.txt)

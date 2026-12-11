@@ -1,0 +1,291 @@
+# Coverage list of the formal properties (FR-010). Schema: specs/002-formal-verification/data-model.md, "Property".
+# `task verify:coverage` (coverage.py) checks this file against the levels table in README.md.
+#
+# checks:      one entry per check: id, kind, task, properties (the property ids it covers).
+#              Kinds: model_safety, model_liveness, mutation, conformance, history_trace, function_proof,
+#              invariant_probe, dependency_health.
+# properties:  id, statement, kind, source, checks, code, mutants, bounds, levels, status, notes.
+#              `code` lists the files that the property describes. ci-changes.sh reads it: a change to one of
+#              them runs the CI job `verify` (FR-011). Keep each path on its own `- ` line.
+#
+# Test-first (T008): each property starts as `not_covered`, with no check and no mutant, so the coverage check
+# fails. User Stories 1 to 3 add the checks and the mutants, then set the status.
+checks: []
+
+properties:
+  - id: P-RUN-01
+    statement: A final state (completed, stopped, failed) never changes.
+    kind: safety
+    source: specs/001-tracer-bullet/data-model.md#state-transitions
+    checks: []
+    code:
+      - services/control-api/queries/runs/set_final_state.sql
+      - services/control-api/internal/store/mod.rs
+      - services/control-api/migrations/0002_runs.sql
+    mutants: []
+    levels: [pr, weekly]
+    status: not_covered
+
+  - id: P-RUN-02
+    statement: ended_at is set once, on the first move to a final state.
+    kind: safety
+    source: specs/001-tracer-bullet/data-model.md#state-transitions
+    checks: []
+    code:
+      - services/control-api/queries/runs/set_final_state.sql
+      - services/control-api/internal/store/mod.rs
+      - services/control-api/migrations/0002_runs.sql
+    mutants: []
+    levels: [pr, weekly]
+    status: not_covered
+
+  - id: P-RUN-03
+    statement: A stop on a final run changes nothing.
+    kind: safety
+    source: specs/001-tracer-bullet/spec.md (FR-004, FR-006)
+    checks: []
+    code:
+      - services/control-api/internal/http/stop.rs
+      - services/control-api/queries/runs/set_final_state.sql
+      - services/control-api/internal/store/mod.rs
+    mutants: []
+    levels: [pr, weekly]
+    status: not_covered
+
+  - id: P-LIMIT-01
+    statement: The number of running runs of one owner never exceeds the configured maximum.
+    kind: safety
+    source: specs/001-tracer-bullet/spec.md (FR-007b)
+    checks: []
+    code:
+      - services/control-api/queries/runs/lock_starts.sql
+      - services/control-api/queries/runs/count_running.sql
+      - services/control-api/queries/runs/insert.sql
+      - services/control-api/internal/store/mod.rs
+      - services/control-api/internal/http/runs.rs
+    mutants: []
+    levels: [pr, weekly, dev, test, prod]
+    status: not_covered
+    notes: >-
+      The limit is per owner. With one fixed owner, it equals the limit per environment (spec 001, FR-007b).
+      Runtime form in dev, test, and prod: the control-api invariant probe.
+
+  - id: P-CHUNK-01
+    statement: No chunk is stored after its run is final.
+    kind: safety
+    source: specs/001-tracer-bullet/spec.md (FR-005)
+    checks: []
+    code:
+      - services/control-api/queries/chunks/append.sql
+      - services/control-api/internal/http/ingest.rs
+      - services/control-api/internal/store/mod.rs
+    mutants: []
+    levels: [pr, weekly, dev, test, prod]
+    status: not_covered
+    notes: "Runtime form in dev, test, and prod: the control-api invariant probe."
+
+  - id: P-CHUNK-02
+    statement: Chunk sequence numbers strictly increase per run; a replayed chunk changes nothing.
+    kind: safety
+    source: specs/001-tracer-bullet/data-model.md#outputchunk-owner-control-api
+    checks: []
+    code:
+      - services/control-api/queries/chunks/append.sql
+      - services/control-api/migrations/0003_output_chunks.sql
+      - services/control-api/internal/http/ingest.rs
+      - services/control-api/internal/store/mod.rs
+    mutants: []
+    levels: [pr, weekly, dev, test, prod]
+    status: not_covered
+    notes: "Runtime form in dev, test, and prod: the control-api invariant probe."
+
+  - id: P-TOKEN-01
+    statement: One run has at most one active token.
+    kind: safety
+    source: specs/001-tracer-bullet/data-model.md#runtoken-owner-credential-broker
+    checks: []
+    code:
+      - services/credential-broker/queries/tokens/insert.sql
+      - services/credential-broker/queries/tokens/revoke_active.sql
+      - services/credential-broker/internal/tokens/mod.rs
+    mutants: []
+    levels: [pr, weekly]
+    status: not_covered
+
+  - id: P-TOKEN-02
+    statement: A token never allows more requests than its limit; a revoked or expired token allows none.
+    kind: safety
+    source: specs/001-tracer-bullet/data-model.md#runtoken-owner-credential-broker
+    checks: []
+    code:
+      - services/credential-broker/migrations/0002_run_tokens.sql
+      - services/credential-broker/queries/proxy/consume.sql
+      - services/credential-broker/internal/proxy/mod.rs
+    mutants: []
+    levels: [pr, weekly, dev, test, prod]
+    status: not_covered
+    notes: >-
+      The rule is SQL (consume_run_token), so Kani cannot check it. The run-token model proves it, and the
+      PostgreSQL conformance check links it to the code (research.md R4). Runtime form: the broker invariant probe.
+
+  - id: P-AUDIT-01
+    statement: Each forwarded request has an audit record written before the forward.
+    kind: safety
+    source: specs/001-tracer-bullet/data-model.md#credentialuserecord-owner-credential-broker--audit-fr-014
+    checks: []
+    code:
+      - services/credential-broker/migrations/0004_credential_use_pending.sql
+      - services/credential-broker/queries/proxy/begin_use.sql
+      - services/credential-broker/internal/proxy/mod.rs
+    mutants: []
+    levels: [pr, weekly]
+    status: not_covered
+
+  - id: P-AUDIT-02
+    statement: A final audit outcome never changes.
+    kind: safety
+    source: specs/001-tracer-bullet/data-model.md#credentialuserecord-owner-credential-broker--audit-fr-014
+    checks: []
+    code:
+      - services/credential-broker/migrations/0004_credential_use_pending.sql
+      - services/credential-broker/queries/proxy/complete_use.sql
+      - services/credential-broker/internal/proxy/mod.rs
+    mutants: []
+    levels: [pr, weekly]
+    status: not_covered
+
+  - id: P-AUDIT-03
+    statement: No audit record stays pending longer than the configured age.
+    kind: liveness
+    source: specs/001-tracer-bullet/data-model.md#credentialuserecord-owner-credential-broker--audit-fr-014
+    checks: []
+    code:
+      - services/credential-broker/queries/proxy/begin_use.sql
+      - services/credential-broker/queries/proxy/complete_use.sql
+      - services/credential-broker/internal/proxy/mod.rs
+    mutants: []
+    levels: [dev, test, prod]
+    status: not_covered
+    notes: >-
+      Runtime-only: the broker invariant probe. Its seeded defect is a pending record older than the
+      configured age in the probe test (FR-015).
+
+  - id: P-WF-01
+    statement: >-
+      Each run that ends, on any path and after any worker restart, eventually has its sandbox deleted and
+      its token revoked.
+    kind: liveness
+    source: specs/001-tracer-bullet/spec.md (FR-010, FR-011, FR-012)
+    checks: []
+    code:
+      - services/agent-runtime/internal/workflows/run.rs
+      - services/agent-runtime/internal/activities/sandbox.rs
+      - services/agent-runtime/internal/activities/token.rs
+      - services/agent-runtime/internal/activities/mod.rs
+    mutants: []
+    levels: [pr, weekly, dev, test]
+    status: not_covered
+    notes: >-
+      The model checks a bounded-response form under weak fairness (research.md R2). A history without the
+      delete-sandbox-pod patch marker is checked without the pod-delete clause (data-model.md, "Legacy variants").
+      Runtime form in dev and test: history trace validation.
+
+  - id: P-WF-02
+    statement: No chunk reaches control-api after reportState for the run.
+    kind: safety
+    source: specs/001-tracer-bullet/spec.md (FR-005)
+    checks: []
+    code:
+      - services/agent-runtime/internal/workflows/run.rs
+      - services/agent-runtime/internal/activities/mod.rs
+      - services/control-api/internal/http/ingest.rs
+    mutants: []
+    levels: [pr, weekly, dev, test]
+    status: not_covered
+    notes: "Runtime form in dev and test: history trace validation."
+
+  - id: P-WF-03
+    statement: A replayed workflow step changes nothing (idempotent activities).
+    kind: safety
+    source: .specify/memory/constitution.md (Principle II); specs/001-tracer-bullet/spec.md (FR-010)
+    checks: []
+    code:
+      - services/agent-runtime/internal/workflows/run.rs
+      - services/agent-runtime/internal/activities/mod.rs
+      - services/agent-runtime/internal/activities/sandbox.rs
+      - services/agent-runtime/internal/activities/token.rs
+    mutants: []
+    levels: [pr, weekly]
+    status: not_covered
+
+  - id: P-REC-01
+    statement: Each stored run eventually has a workflow or a final state, and never two workflows.
+    kind: liveness
+    source: specs/001-tracer-bullet/spec.md (FR-010)
+    checks: []
+    code:
+      - services/control-api/internal/reconcile.rs
+      - services/control-api/internal/temporal.rs
+      - services/control-api/queries/runs/list_stale_running.sql
+    mutants: []
+    levels: [pr, weekly, dev, test, prod]
+    status: not_covered
+    notes: >-
+      Platform assumption: a workflow ID has at most one open execution, so the reconciler start is idempotent.
+      Runtime form in dev, test, and prod: the control-api invariant probe (running runs older than the
+      configured maximum run age).
+
+  - id: P-FN-01
+    statement: >-
+      redact output contains no sk-ant- and no rtk_ that is followed by a word character
+      ([A-Za-z0-9_\-+/=.]), for all inputs up to the bound.
+    kind: function
+    source: .specify/memory/constitution.md (Principle I); specs/001-tracer-bullet/spec.md (FR-016)
+    checks: []
+    code:
+      - libs/telemetry/src/lib.rs
+    mutants: []
+    levels: [pr, weekly]
+    status: not_covered
+    notes: "Input bound: research.md R4 (PR 12 bytes, weekly 20 bytes)."
+
+  - id: P-FN-02
+    statement: sanitize_reason output contains no secret marker and is at most 500 characters.
+    kind: function
+    source: .specify/memory/constitution.md (Principle I); specs/001-tracer-bullet/spec.md (FR-016)
+    checks: []
+    code:
+      - services/agent-runtime/internal/workflows/run.rs
+    mutants: []
+    levels: [pr, weekly]
+    status: not_covered
+    notes: "Input bound: research.md R4 (PR 16 bytes, weekly 32 bytes)."
+
+  - id: P-FN-03
+    statement: Token format and runId validation accept only well-formed values.
+    kind: function
+    source: specs/001-tracer-bullet/data-model.md#runtoken-owner-credential-broker
+    checks: []
+    code:
+      - services/credential-broker/internal/tokens/mod.rs
+      - services/credential-broker/internal/proxy/mod.rs
+    mutants: []
+    levels: [pr, weekly]
+    status: not_covered
+    notes: >-
+      T037 moves the pure functions to services/credential-broker/internal/tokens/validate.rs; add that path
+      then. Input bound: research.md R4 (PR 16 bytes, weekly 64 bytes).
+
+  - id: P-FN-04
+    statement: The checked functions never panic, overflow, or read out of bounds, up to the bound.
+    kind: function
+    source: specs/002-formal-verification/spec.md (User Story 3)
+    checks: []
+    code:
+      - libs/telemetry/src/lib.rs
+      - services/agent-runtime/internal/workflows/run.rs
+      - services/credential-broker/internal/tokens/mod.rs
+      - services/credential-broker/internal/proxy/mod.rs
+    mutants: []
+    levels: [pr, weekly]
+    status: not_covered

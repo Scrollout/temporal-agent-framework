@@ -1,0 +1,41 @@
+# Bound profiles of the checks. Schema: specs/002-formal-verification/data-model.md, "BoundProfile".
+# pr: each pull request and local run. full: the weekly run on main.
+# FR-012a: the protocol model bounds of `pr` are at least 3 runs, limit 2, 2 restarts, 2 retries; each one of `full`
+#   is at least double. Kani bounds of `full` are at least those of `pr` (research.md R4). run_check.py checks these
+#   rules, the trace minimums (SC-003), and the totals (SC-004) when it loads the file.
+# FR-013: each check has a time budget. A check that exceeds it fails with exit 2.
+#   time_budget.<check-id>: the budget of one check. time_budget.default: each check without its own entry.
+#   time_budget.total: the budget of all checks of the profile together (SC-004).
+#   The user stories add an entry for each new check. Durations: <n>s, <n>m, or <n>h.
+profiles:
+  pr:
+    runs: 3
+    run_limit: 2
+    worker_restarts: 2
+    retries_per_step: 2
+    # Kani input length in bytes per harness (research.md R4).
+    kani_input_bytes:
+      redact: 12
+      is_sensitive_field: 16
+      sanitize_reason: 16
+      token_validation: 16
+      header_extraction: 16
+    conformance_traces: 1000   # per component (SC-003)
+    time_budget:
+      total: 10m
+      default: 2m
+  full:
+    runs: 6
+    run_limit: 4
+    worker_restarts: 4
+    retries_per_step: 4
+    kani_input_bytes:
+      redact: 20
+      is_sensitive_field: 32
+      sanitize_reason: 32
+      token_validation: 64
+      header_extraction: 32
+    conformance_traces: 10000  # per component
+    time_budget:
+      total: 2h
+      default: 30m
