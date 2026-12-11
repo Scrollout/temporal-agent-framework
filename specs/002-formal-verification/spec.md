@@ -218,9 +218,9 @@ The check fails and shows the path from the credential to the log.
 
 ### Key Entities
 
-- **Property**: one rule the system must keep. Attributes: ID, statement, kind (safety or liveness), source requirement, status.
+- **Property**: one rule the system must keep. Attributes: ID, statement, kind (safety, liveness, or function), source requirement, status.
 - **Model**: a precise description of one part of the system. Attributes: scope, components, events, assumptions, bounds, owner.
-- **Check**: one automatic proof run. Attributes: kind (model check, conformance check, function-level proof, history validation, invariant probe, dependency health check), properties, bounds, time budget, level, result.
+- **Check**: one automatic proof run. Attributes: kind (model check, mutation check, conformance check, function-level proof, history validation, invariant probe, dependency health check), properties, bounds, time budget, level, result.
 - **Counterexample**: the sequence of events and states that breaks a property. Attached to a failed check.
 - **Coverage list**: one entry per property, with its check and status.
 

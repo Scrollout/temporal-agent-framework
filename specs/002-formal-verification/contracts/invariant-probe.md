@@ -25,7 +25,7 @@ Response `200`, `application/json`:
 }
 ```
 
-- `checkedAt`: the time of the last probe on the timer. The endpoint returns the last result. It does not run the queries again, so it costs nothing per call.
+- `checkedAt`: the time of the last probe on the timer. JSON field names use camelCase, data-model fields use snake_case: `checkedAt` in the health response maps to data-model.md `DependencyHealth.checked_at`. The endpoint returns the last result. It does not run the queries again, so it costs nothing per call.
 - `violations`: one entry per property that the service owns. The order is fixed.
 - No field holds a run id, an owner, a prompt, a token, or a hash.
 
