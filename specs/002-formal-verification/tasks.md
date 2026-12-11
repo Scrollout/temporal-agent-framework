@@ -1,0 +1,270 @@
+---
+
+description: "Task list for 002-formal-verification"
+---
+
+# Tasks: Formal Verification of Framework Correctness
+
+**Input**: Design documents from `specs/002-formal-verification/`
+
+**Prerequisites**: plan.md, spec.md, research.md, data-model.md, contracts/, quickstart.md
+
+**Tests**: Included. The constitution (Principle VII) requires tests first. In this feature, the seeded defects (FR-015) are the tests of the models and proofs. Each one MUST exist, and MUST fail its check, before its property is marked `proved` or `conformance_checked`.
+
+**Organization**: Tasks are grouped by user story (US1–US3). User Story 4 is deferred (spec Clarifications) and has no tasks. The environment levels (FR-021 to FR-023) are a cross-cutting phase after the stories.
+
+## Format: `[ID] [P?] [Story] Description`
+
+- **[P]**: Can run in parallel (different files, no dependency on an open task)
+- **[Story]**: User story from spec.md (US1–US3)
+- Paths follow plan.md, "Project Structure" (ADR-0009)
+- "data-model.md `Entity.field`" cites the canonical constraint; the task does not repeat it
+
+## Phase 1: Setup (Shared Infrastructure)
+
+**Purpose**: Tool pins, the root verification tool, and its Taskfile
+
+- [ ] T001 Pin QUINT_VERSION, APALACHE_VERSION, JDK_VERSION, KANI_VERSION, CARGO_MUTANTS_VERSION, and `quint-connect`/`itf` crate versions, each with a SHA-256 checksum where a download is used, in the `env` block of `.github/workflows/ci.yml` (research.md R1, R3, R4, R5, R8)
+- [ ] T002 Create `tools/verification/` with `Taskfile.yml` (tasks from contracts/check-cli.md as stubs that exit 3), `README.md`, `results/.gitkeep`, and add `tools/verification/results/*` to `.gitignore`; include it as `verify` in the root `Taskfile.yml`
+- [ ] T003 Implement `task verify:setup` in `tools/verification/setup.sh`: download each pinned tool from T001, check its SHA-256, install into a cache directory outside the checkout, and exit 3 on a mismatch (FR-016, contracts/check-cli.md)
+- [ ] T004 [P] Write the levels table (local, PR, weekly, dev, test, prod × check kind) as the single source in `tools/verification/README.md`, copied from plan.md "Verification levels" plus the dependency health check (FR-021)
+- [ ] T005 [P] Add the Python requirements for the verification tools (PyYAML, pytest) to `tools/verification/requirements.txt` and a `verify:test` task that runs `pytest tools/verification/tests`
+
+---
+
+## Phase 2: Foundational (Blocking Prerequisites)
+
+**Purpose**: Coverage list, bounds, the common check runner, and the CI job. Every story needs them.
+
+**⚠️ CRITICAL**: No user story work can begin until this phase is complete
+
+- [ ] T006 [P] Write failing tests for the coverage check in `tools/verification/tests/test_coverage.py`: a property without a check, a mutant, a level, or `code` fails; an unknown property in a check fails; a level not in the README table fails; a `CRED` property with status `not_covered` passes
+- [ ] T007 Implement `tools/verification/coverage.py` and `task verify:coverage` so T006 passes; validate data-model.md `Property.id`, `Property.kind`, `Property.checks`, `Property.code`, `Property.mutants`, `Property.bounds`, `Property.levels`, `Property.status` against the levels table of T004
+- [ ] T008 Create `tools/verification/properties.yaml` with all 19 properties of data-model.md "Properties of the first release", status `not_covered`, sources, levels, and `code` paths (data-model.md `Property.*`); `task verify:coverage` fails on it until the stories add checks and mutants (test-first)
+- [ ] T009 [P] Create `tools/verification/bounds.yaml` with the profiles `pr` and `full` and a time budget per check (data-model.md `Bound profile`; spec FR-012a, FR-013)
+- [ ] T010 [P] Write failing tests for the common check runner in `tools/verification/tests/test_run_check.py`: one stdout line per check, one JSON result per check, exit codes 0/1/2/3, a timeout reported as exit 2 apart from property results, seed recorded, `not_run` with a reason
+- [ ] T011 Implement `tools/verification/run_check.py` so T010 passes: it wraps one tool call, enforces the budget from `bounds.yaml`, and writes `tools/verification/results/<check-id>.json` (data-model.md `Check.id`, `Check.kind`, `Check.profile`, `Check.result`; contracts/check-cli.md "Output", "Exit codes")
+- [ ] T012 [P] Implement the secret guard in `tools/verification/secret_guard.py` with tests in `tools/verification/tests/test_secret_guard.py`: fail on `rtk_` or `sk-ant-` in any result, trace, or input file; print byte inputs as escaped hex (FR-016a)
+- [ ] T013 Add a `verify` output to `tools/checks/ci-changes.sh` for `tools/verification/**`, `services/*/verification/**`, `services/*/tests/conformance/**`, and every `code` path in `tools/verification/properties.yaml`; add cases to `tools/checks/test-ci-changes.sh` (FR-011)
+- [ ] T014 Add the CI job `verify` to `.github/workflows/ci.yml`: runs when the `verify` output is true, calls `task verify:setup` then `task verify:ci`, uploads `tools/verification/results/` as artifact `verification-results` (30 days); make the job `image` need `verify` (FR-011, FR-023)
+
+**Checkpoint**: `task verify:coverage` runs and fails on the empty coverage, and CI runs the `verify` job.
+
+---
+
+## Phase 3: User Story 1 - Prove the run lifecycle and run token protocol (Priority: P1) 🎯 MVP
+
+**Goal**: Quint models of the run store, the run tokens and audit, and the run workflow, connected by one protocol model. Each US1 property is proved at the PR bounds, and each has a seeded defect that makes its check fail.
+
+**Independent Test**: `task verify:model PROFILE=pr` passes on `main`; `task verify:mutants` reports each mutant killed; quickstart.md Scenario 2 prints a readable counterexample.
+
+### Tests for User Story 1 (seeded defects first) ⚠️
+
+> Write each mutant before its model action exists or before the property is marked proved. Each mutant MUST fail its check.
+
+- [ ] T015 [P] [US1] Write the model mutants for P-RUN-01, P-RUN-02, P-RUN-03, P-LIMIT-01, P-CHUNK-01, P-CHUNK-02 in `tools/verification/mutants/<property-id>/*.qnt` (e.g. `P-RUN-01/stop-overwrites-final.qnt`, `P-LIMIT-01/count-without-lock.qnt`), each overriding one action of the run store model
+- [ ] T016 [P] [US1] Write the model mutants for P-TOKEN-01, P-TOKEN-02, P-AUDIT-01, P-AUDIT-02 in `tools/verification/mutants/<property-id>/*.qnt` (e.g. `P-TOKEN-02/count-after-check.qnt`, `P-AUDIT-01/forward-before-pending.qnt`)
+- [ ] T017 [P] [US1] Write the model mutants for P-WF-01, P-WF-02, P-WF-03, P-REC-01 in `tools/verification/mutants/<property-id>/*.qnt` (e.g. `P-WF-01/skip-revoke-on-stop.qnt`, `P-WF-02/report-before-cancel-ack.qnt`, `P-REC-01/start-twice.qnt`)
+- [ ] T018 [US1] Implement `task verify:mutants` (model part) in `tools/verification/mutants.py` with tests in `tools/verification/tests/test_mutants.py`: each mutant must make its property's check fail; a surviving or non-applying mutant exits 1 (FR-015, contracts/check-cli.md)
+
+### Implementation for User Story 1
+
+- [ ] T019 [P] [US1] Write the run store model in `services/control-api/verification/run_store.qnt`: actions start (advisory lock, count, insert), append chunks, set final state, stop, reconcile scan; invariants for P-RUN-01..03, P-LIMIT-01 (per owner), P-CHUNK-01..02; header per data-model.md "Model" (platform assumptions, scaled constants, bound profiles)
+- [ ] T020 [P] [US1] Write the run tokens and audit model in `services/credential-broker/verification/run_tokens.qnt`: issue (re-issue revokes in one transaction), consume (conditional update), revoke, expire, begin and complete use; invariants for P-TOKEN-01..02, P-AUDIT-01..02; header per data-model.md "Model"
+- [ ] T021 [P] [US1] Write the run workflow model in `services/agent-runtime/verification/run_workflow.qnt`: issueRunToken, executeInSandbox (ok, retryable error, worker loss, time bound), stop signal at each step, deleteSandboxPod, revokeRunToken, reportState with unbounded retry; legacy variants per patch marker (`delete-sandbox-pod`, `worker-loss-budget`, `execute-time-bound`); invariants P-WF-02, P-WF-03 and the bounded-response form of P-WF-01 (research.md R2; data-model.md "Legacy variants")
+- [ ] T022 [US1] Write the protocol model in `tools/verification/protocol/run_lifecycle.qnt`: import T019–T021 read-only, connect them only through contract actions (start, ingest chunks, report state, issue/revoke token, proxy request), add worker restarts and the unknown start outcome; properties P-WF-01 (liveness, weak fairness) and P-REC-01 (spec FR-001, FR-017; research.md R6)
+- [ ] T023 [US1] Implement `task verify:model PROFILE=<pr|full>` in `tools/verification/Taskfile.yml` through `run_check.py`: `quint verify` with Apalache for each invariant, the Quint TLC backend for the liveness properties, constants from `bounds.yaml` (research.md R1, R2)
+- [ ] T024 [US1] Implement the readable counterexample in `tools/verification/counterexample.py` with a test in `tools/verification/tests/test_counterexample.py`: an ITF trace → a table of step, action, and changed variables per component (FR-004; data-model.md "Counterexample")
+- [ ] T025 [US1] Run `task verify:mutants` and `task verify:model PROFILE=pr`; fix model gaps until each mutant is killed and each property passes; then set status `proved`, `checks`, and `mutants` for the US1 properties in `tools/verification/properties.yaml` (data-model.md `Property.status`)
+
+**Checkpoint**: US1 delivers proofs and counterexamples on its own. The MVP can stop here.
+
+---
+
+## Phase 4: User Story 2 - Keep the model and the code in agreement (Priority: P1)
+
+**Goal**: Model-based conformance tests drive the real run store, the token SQL functions, and `RunWorkflow`. A history checker shows that each replay history is a path of the model.
+
+**Independent Test**: quickstart.md Scenarios 3 and 5. `task verify:conformance PROFILE=pr` passes on `main` with at least 1,000 traces per component; a seeded code defect fails it.
+
+### Tests for User Story 2 (seeded code defects first) ⚠️
+
+- [ ] T026 [P] [US2] List the seeded code defects per driver as patches in `tools/verification/code-mutants/<slice>/*.patch` (e.g. control-api: remove `AND state = 'running'` from `queries/runs/set_final_state.sql`; broker: drop `request_count < request_limit` in `consume_run_token`; agent-runtime: skip `revokeRunToken` on the stop path), and a `verify:code-defects` task that applies each in a temporary worktree and expects the driver to fail (SC-003)
+
+### Implementation for User Story 2
+
+- [ ] T027 [P] [US2] Add `quint-connect` and `itf` as dev-dependencies in `services/control-api/Cargo.toml` and write the driver `services/control-api/tests/conformance/run_store.rs`: replay traces of `run_store.qnt` against `internal/store` on PostgreSQL (`tools/with-postgres.sh`), compare state after each step; add `task control-api:conformance` in `services/control-api/Taskfile.yml`
+- [ ] T028 [P] [US2] Add the dev-dependencies in `services/credential-broker/Cargo.toml` and write `services/credential-broker/tests/conformance/run_tokens.rs`: drive `queries/tokens/*.sql`, `consume_run_token`, `begin_credential_use`, `complete_credential_use` on PostgreSQL with canary tokens only; add `task credential-broker:conformance` in `services/credential-broker/Taskfile.yml` (FR-016)
+- [ ] T029 [P] [US2] Add the dev-dependencies in `services/agent-runtime/Cargo.toml` and write `services/agent-runtime/tests/conformance/run_workflow.rs`: script the fake activities of `tests/support/worker_fakes.rs` per trace step, send stop signals, restart the worker, use time skipping of the local Temporal test server; add `task agent-runtime:conformance` in `services/agent-runtime/Taskfile.yml` (FR-006)
+- [ ] T030 [US2] Make each driver deterministic: serial database access, controlled time, a differing step run again with the same seed before it is reported, no retries; report the failing sequence, its length, and its seed (contracts/check-cli.md "Reproducibility"; spec US2 scenario 2)
+- [ ] T031 [US2] Implement `task verify:conformance PROFILE=<pr|full>` in `tools/verification/Taskfile.yml`: call the three slice tasks with the trace count from `bounds.yaml` (data-model.md `Bound profile`), through `run_check.py`
+- [ ] T032 [P] [US2] Write failing tests for the history checker in `tools/verification/tests/test_history_trace.py`: a committed history maps to an accepted trace; a history without the `delete-sandbox-pod` marker uses the legacy variant; an edited history with a chunk after `reportState` is rejected; a history with `rtk_` fails the secret guard
+- [ ] T033 [US2] Implement `tools/verification/history_trace.py` and `task verify:history DIR=<path>` so T032 passes: map Temporal history events to `run_workflow.qnt` actions, pick the variant from patch markers, check the trace with Quint (research.md R3)
+- [ ] T034 [US2] Run `task verify:code-defects` and `task verify:conformance PROFILE=pr`; fix drivers until each seeded code defect fails and `main` passes; set status `conformance_checked` where a property has no model proof of its code (e.g. the SQL token rule) in `tools/verification/properties.yaml` (data-model.md `Property.status`)
+
+**Checkpoint**: US1 and US2 work on their own; the proofs now validate the code.
+
+---
+
+## Phase 5: User Story 3 - Prove critical functions for all inputs (Priority: P2)
+
+**Goal**: Kani proves redaction, reason sanitizing, and token, `runId`, and header validation for all inputs up to the stated bounds.
+
+**Independent Test**: quickstart.md Scenario 4. `task verify:kani PROFILE=pr` passes; each Kani mutant fails its harness.
+
+### Tests for User Story 3 (seeded defects first) ⚠️
+
+- [ ] T035 [P] [US3] Add Kani mutant variants behind `#[cfg(kani_mutant = "<id>")]` for `redact` (drop the `sk-ant-` rule) and `is_sensitive_field` in `libs/telemetry/src/lib.rs`, registered in `tools/verification/mutants/kani.yaml`
+- [ ] T036 [P] [US3] Add Kani mutant variants for `sanitize_reason` in `services/agent-runtime/internal/workflows/run.rs` and for the token validators in `services/credential-broker/internal/tokens/validate.rs` (after T037), registered in `tools/verification/mutants/kani.yaml`
+
+### Implementation for User Story 3
+
+- [ ] T037 [US3] Extract the pure token-format, `runId`, and `x-api-key` header functions from `services/credential-broker/internal/tokens/mod.rs` and `services/credential-broker/internal/proxy/mod.rs` into `services/credential-broker/internal/tokens/validate.rs`, with no behaviour change; the existing tests stay green (research.md R4)
+- [ ] T038 [P] [US3] Write Kani harnesses for P-FN-01 and P-FN-04 (`redact`, `is_sensitive_field`) in `libs/telemetry/src/kani.rs` under `#[cfg(kani)]`, with symbolic UTF-8 inputs up to the bound from `bounds.yaml`; record the bound and its reason in data-model.md `Property.bounds` of `tools/verification/properties.yaml`
+- [ ] T039 [P] [US3] Write Kani harnesses for P-FN-02 and P-FN-04 (`sanitize_reason`) in `services/agent-runtime/internal/workflows/run.rs` under `#[cfg(kani)]`
+- [ ] T040 [P] [US3] Write Kani harnesses for P-FN-03 and P-FN-04 (token format, `runId`, header extraction) in `services/credential-broker/internal/tokens/validate.rs` under `#[cfg(kani)]`
+- [ ] T041 [US3] Add `task <slice>:kani` to `libs/telemetry/Taskfile.yml`, `services/agent-runtime/Taskfile.yml`, `services/credential-broker/Taskfile.yml`, and `task verify:kani PROFILE=<pr|full>` plus the Kani part of `verify:mutants` in `tools/verification/Taskfile.yml`; failing inputs printed as hex through `secret_guard.py` (FR-016a)
+- [ ] T042 [US3] Implement `task verify:release-clean` in `tools/verification/release_clean.sh`: build each release binary and fail if a `kani_mutant` name or a mutant symbol occurs in it (FR-015a)
+- [ ] T043 [US3] Run `task verify:kani PROFILE=pr` and `task verify:mutants`; lower a bound only with a recorded reason; set P-FN-01..04 to `proved` in `tools/verification/properties.yaml` (data-model.md `Property.status`, `Property.bounds`)
+
+**Checkpoint**: US1–US3 each work on their own. `task verify` runs all PR checks on a developer machine (SC-006).
+
+---
+
+## Phase 6: Environment Levels (Cross-Cutting; FR-021 to FR-023)
+
+**Purpose**: Runtime forms of the properties in dev, test, and prod; light-only checks in prod; promotion gates.
+
+### Tests first ⚠️
+
+- [ ] T044 [P] Write failing integration tests for the control-api probe function in `services/control-api/tests/integration/invariants.rs`: a seeded bad row per property gives count 1; the runtime role sees only `(property_id, violations)`; a session without `app.owner_id` still gets the counts; no owner or run id is returned (data-model.md "Invariant probe")
+- [ ] T045 [P] Write failing integration tests for the broker probe function in `services/credential-broker/tests/integration/invariants.rs`: seeded bad rows for P-TOKEN-02 and P-AUDIT-03 give count 1 (FR-015 runtime-only mutant); counts only
+- [ ] T046 [P] Write failing contract tests for `GET /internal/v1/invariants` and `GET /internal/v1/health` in `services/control-api/tests/contract/invariants_api.rs` and `services/credential-broker/tests/contract/invariants_api.rs`: response shape, the four `503` reason codes, `stale` after 3 intervals, no record values (contracts/invariant-probe.md)
+- [ ] T047 [P] Write a failing NetworkPolicy test in `tools/checks/test-probe-network.sh`: rendered dev, test, and prod overlays allow `/internal/v1/*` only from `agents`; `agents-sandbox` has no path to it (FR-022)
+
+### Implementation
+
+- [ ] T048 [P] Add migration `services/control-api/migrations/0004_invariants.sql` with `invariant_violations(max_running integer, max_run_age_seconds integer)` and query `services/control-api/queries/invariants/violations.sql`; hardening and the ADR-0017 exception per data-model.md "Invariant probe"
+- [ ] T049 [P] Add migration `services/credential-broker/migrations/0005_invariants.sql` with `invariant_violations(max_pending_age_seconds integer)` and query `services/credential-broker/queries/invariants/violations.sql`
+- [ ] T050 Implement the probe timer, gauge, warning logs, and `GET /internal/v1/invariants` in `services/control-api/internal/invariants.rs`; read `INVARIANT_PROBE_INTERVAL_SECONDS` and `INVARIANT_MAX_RUN_AGE_SECONDS` in `services/control-api/internal/config.rs` (data-model.md "Invariant probe" configuration; minimum 60 s, statement timeout 1 s)
+- [ ] T051 Implement the same in `services/credential-broker/internal/invariants.rs` and `services/credential-broker/internal/config.rs` with `INVARIANT_MAX_PENDING_AGE_SECONDS`
+- [ ] T052 [P] Implement `GET /internal/v1/health` in `services/control-api/internal/health.rs` (database, Temporal), `services/credential-broker/internal/health.rs` (database), and `services/agent-runtime/internal/health.rs` (Temporal task-queue polling), on the probe timer, status values only (data-model.md "Dependency health check")
+- [ ] T053 Add the probe configuration keys with the defaults to the base ConfigMaps in `services/control-api/deploy/base/` and `services/credential-broker/deploy/base/`; keep readiness and liveness on TCP; run `task config-rollout` (constitution VIII)
+- [ ] T054 Adjust `deploy/environments/base/network/` and the overlays so T047 passes; run `task k8s-manifests` and `task network-api-address`
+- [ ] T055 Implement `tools/verification/runtime.py` with tests in `tools/verification/tests/test_runtime.py`: `verify:probe` (reads both endpoints of each service, exit 0/1/3, ≤ 1 min) and `verify:runtime` (refuses `prod` with exit 3; probe, e2e runs via `tools/e2e/us1_start_stream.sh`, history export to a temporary directory, `verify:history`, cross-slice token check, delete the directory, ≤ 15 min; `not_run` when the environment is undeployed) (contracts/check-cli.md, FR-022a)
+- [ ] T056 Make `tools/promote.sh dev` print the `task verify:runtime -- --context k3s-apps --environment dev` command; document it as a step in `deploy/environments/dev/README.md`
+- [ ] T057 Add a `verify:runtime` step after the gate in `.github/workflows/evals-test.yml` that checks only the runs the gate started and uploads only results (FR-022a)
+- [ ] T058 Extend `tools/promote.sh prod`: after the `evals-gate-test` check, require a passed `verify-weekly` run on `main` whose commit is the test digests' commit or an ancestor, ended at most 7 days (UTC) before the script runs; no bypass; add cases to `tools/checks/test-promote.sh` (FR-023)
+- [ ] T059 Document the prod post-promotion step (`task verify:probe -- --environment prod`; on exit 1 open an issue and decide about a rollback) in `deploy/environments/prod/README.md` (FR-022b)
+
+**Checkpoint**: Each level runs its checks; prod runs light checks only.
+
+---
+
+## Phase 7: Weekly Full-Bound Run
+
+**Purpose**: Full bounds and code mutation (FR-012, SC-003, SC-004)
+
+- [ ] T060 Implement `task verify:code-mutants` in `tools/verification/Taskfile.yml`: `cargo-mutants` on the `code` files of `tools/verification/properties.yaml` with the conformance tests as the test command; a surviving mutant in a covered line exits 1 (research.md R5)
+- [ ] T061 Implement `task verify:full` (all checks at profile `full`, plus `verify:code-mutants`, ≤ 2 h) in `tools/verification/Taskfile.yml`
+- [ ] T062 Create `.github/workflows/verify-weekly.yml`: schedule Monday on `main` plus `workflow_dispatch`, `timeout-minutes: 120`, calls `task verify:setup` and `task verify:full`, uploads results; job name used by T058; pinned actions as in `ci.yml`; run `task workflows`
+
+---
+
+## Phase 8: Governance, Documentation, and Polish
+
+**Purpose**: ADR, constitution amendment, knowledge bundle, and acceptance
+
+- [ ] T063 [P] Write ADR-0021 with the `okf-generate` skill in `knowledge/architecture/decisions/adr-0021-formal-verification.md`: Quint, model-based conformance, Kani, environment levels, the ADR-0017 exception, the threat model; set ADR-0016 to `superseded` in `knowledge/architecture/decisions/adr-0016-verus-formal-verification.md` (FR-018, research.md R10)
+- [ ] T064 [P] Update arc42 in `knowledge/architecture/08-crosscutting-concepts.md` (verification levels), `10-quality-requirements.md` (properties), `11-risks-and-technical-debt.md` (bounds, trusted assumptions, `quint-connect` 0.1.x risk); run `task knowledge` and `task knowledge-graph`
+- [ ] T065 Amend `.specify/memory/constitution.md` to 3.1.0: the Principle VII formal-check rule, a Sync Impact Report, a migration plan (spec 001 properties → this feature); open it for maintainer approval (FR-020, research.md R9)
+- [ ] T066 [P] Update `AGENTS.md`: `task verify*` commands, the verify tools in Setup (pins in `ci.yml`), the levels table link (FR-018)
+- [ ] T067 [P] Add `verify` to `task checks` description and the tool list in the root `Taskfile.yml`; run `task spelling` and `task workflows`
+- [ ] T068 Run each scenario of `specs/002-formal-verification/quickstart.md` and record the results and timings (SC-004, SC-006, SC-008) in `tools/verification/README.md`
+- [ ] T069 Measure SC-005 once: a maintainer who did not write the model reads one counterexample per model; record the time per model in `tools/verification/README.md`
+- [ ] T070 Create the issue label for verification escapes (SC-007) and describe its use in `tools/verification/README.md`
+
+---
+
+## Dependencies & Execution Order
+
+### Phase Dependencies
+
+- **Setup (Phase 1)**: no dependencies.
+- **Foundational (Phase 2)**: depends on Phase 1. Blocks all stories.
+- **US1 (Phase 3)**: depends on Phase 2.
+- **US2 (Phase 4)**: depends on Phase 2 and on the component models T019–T021 of US1 (it replays their traces). It does not need T022–T025.
+- **US3 (Phase 5)**: depends on Phase 2 only. It can run in parallel with US1 and US2.
+- **Environment levels (Phase 6)**: depends on Phase 2; T055 needs T033 (history checker); T058 needs T062 (weekly job name).
+- **Weekly (Phase 7)**: depends on US1–US3 tasks for `verify:full`.
+- **Polish (Phase 8)**: T063–T067 can start after Phase 2; T068–T070 need all earlier phases.
+
+### Within Each Story
+
+- Seeded defects (mutants) before models or harnesses are marked proved.
+- Component models before the protocol model (T019–T021 → T022).
+- Pure-function extraction before harnesses (T037 → T040, T036).
+- Probe tests (T044–T047) before migrations and endpoints (T048–T054).
+
+### Parallel Opportunities
+
+- Phase 1: T004 and T005.
+- Phase 2: T006, T009, T010, T012 in parallel; then T007, T011.
+- US1: the three mutant sets T015–T017 and the three component models T019–T021.
+- US2: the three drivers T027–T029; T032 with them.
+- US3: T035 and the harnesses T038–T040 (T040 after T037).
+- Phase 6: T044–T047 in parallel; T048 and T049; T052.
+- Phase 8: T063, T064, T066, T067.
+
+## Parallel Example: User Story 1
+
+```text
+Task: "T015 [US1] Run store mutants in tools/verification/mutants/P-RUN-*/, P-LIMIT-01/, P-CHUNK-*/"
+Task: "T016 [US1] Token and audit mutants in tools/verification/mutants/P-TOKEN-*/, P-AUDIT-*/"
+Task: "T017 [US1] Workflow and reconciler mutants in tools/verification/mutants/P-WF-*/, P-REC-01/"
+Task: "T019 [US1] services/control-api/verification/run_store.qnt"
+Task: "T020 [US1] services/credential-broker/verification/run_tokens.qnt"
+Task: "T021 [US1] services/agent-runtime/verification/run_workflow.qnt"
+```
+
+## Parallel Example: User Story 2
+
+```text
+Task: "T027 [US2] services/control-api/tests/conformance/run_store.rs"
+Task: "T028 [US2] services/credential-broker/tests/conformance/run_tokens.rs"
+Task: "T029 [US2] services/agent-runtime/tests/conformance/run_workflow.rs"
+Task: "T032 [US2] tools/verification/tests/test_history_trace.py"
+```
+
+## Parallel Example: User Story 3
+
+```text
+Task: "T038 [US3] libs/telemetry/src/kani.rs"
+Task: "T039 [US3] Kani harness in services/agent-runtime/internal/workflows/run.rs"
+Task: "T035 [US3] Kani mutants in libs/telemetry/src/lib.rs"
+```
+
+## Implementation Strategy
+
+### MVP First (User Story 1 Only)
+
+1. Phase 1 and Phase 2.
+2. Phase 3 (US1): mutants, component models, protocol model.
+3. **Stop and validate**: `task verify:model PROFILE=pr` and `task verify:mutants` pass; quickstart.md Scenario 2.
+4. The PR gate already blocks merges on a broken property.
+
+### Incremental Delivery
+
+1. US1 → proofs of the protocol (MVP).
+2. US2 → the proofs validate the code (the core of the request).
+3. US3 → function proofs (can be built in parallel with US1).
+4. Phase 6 → runtime checks per environment, light-only in prod, promotion gates.
+5. Phase 7 → weekly full bounds and code mutation.
+6. Phase 8 → ADR, constitution 3.1.0, documentation, acceptance measurements.
+
+## Notes
+
+- [P] tasks = different files, no dependency on an open task.
+- Commit after each task or logical group; push only when asked.
+- A seeded defect that no longer applies fails its check: update it with the model.
+- User Story 4 (credential information flow, FR-008) is a later feature; `P-CRED-*` properties stay `not_covered` in the coverage list.
