@@ -79,5 +79,6 @@ CI and image builds pass the workflow token (`github.token`) to git; images get 
 
 ## Changes
 
+- **0.2.3**: `redact` also hides a key marker (`rtk_`, `sk-ant-`) glued to a preceding letter or digit, e.g. `xsk-ant-abc` → `x[REDACTED]` (spec 002, P-FN-01). Kani harnesses and bounded exhaustive tests (`cfg(kani)`, test only). No API change.
 - **0.2.0**: OTLP log export (`/v1/logs`) and metric export (`/v1/metrics`) with the same redaction as spans. New API: `meter`, `RedactingMeter`, `RedactingLoggerProvider`. New dependency: `opentelemetry-appender-tracing`. No new environment variables. `Guard` shuts down all three providers.
 - **0.1.0**: configuration, redacting stdout logs, OTLP trace export.
