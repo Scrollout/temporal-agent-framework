@@ -41,9 +41,10 @@ sources:
     resource: "https://github.com/Scrollout/temporal-agent-framework/commit/37a281cecb2510d06bdfa912119a68084fcf92e4"
     title: "commit 37a281c: Kani proves is_sensitive_field, run id, header extraction; redact, sanitize_reason, format_token blocked in 4 GiB / 5 min"
     last_modified: "2026-12-11T20:53:06+02:00"
-  - id: exhaustive-wip
-    resource: "working tree of branch 002-formal-verification on 2026-12-11, not committed: tools/verification/exhaustive.yaml, exhaustive_check.py, spec FR-007 and research R4 fallback text"
-    title: "Working tree 2026-12-11 (uncommitted, in progress): bounded exhaustive tests replace the blocked Kani checks; status bounded"
+  - id: exhaustive
+    resource: "https://github.com/Scrollout/temporal-agent-framework/commit/c81aae68f7e9306920f0895a934190c838641075"
+    title: "commit c81aae6: bounded exhaustive tests replace the blocked Kani checks (exhaustive.yaml, exhaustive_check.py, spec FR-007, research R4); status bounded; CI verify split into parallel jobs"
+    last_modified: "2026-12-11T21:32:10+02:00"
   - id: memory-incident
     resource: "Claude Code session of 2026-12-11, relayed to the agent that wrote this change: the WSL VM of the developer machine crashed from memory exhaustion during a model check; not stored in the repository"
     title: "Session note 2026-12-11: local VM crash from memory exhaustion led to the memory budget per check"
@@ -170,7 +171,7 @@ code.[^plan][^research]
 * `redact`, `sanitize_reason`, and `format_token` do not fit 4 GiB and 5 minutes even at a 1-byte
   input.[^us3-commit] A bounded exhaustive Rust test checks the same property for every input up
   to a stated length over a stated alphabet. The property status is `bounded`, not
-  `proved`.[^exhaustive-wip]
+  `proved`.[^exhaustive]
 * The token check rule (`consume_run_token`) is SQL. The run-token model proves it, and the
   PostgreSQL conformance check links it to the code.[^research]
 * Kani mutants live behind `#[cfg(kani_mutant = "<id>")]`. `task verify:release-clean` fails if a
@@ -248,7 +249,7 @@ owners above the run limit.[^research]
 * Bad, because the proofs hold only within their bounds and reductions. Protocol safety at 3 runs
   is a random simulation, not a proof.[^verify-readme]
 * Bad, because `redact`, `sanitize_reason`, and `format_token` have no proof, only a bounded
-  exhaustive test over a small alphabet.[^exhaustive-wip]
+  exhaustive test over a small alphabet.[^exhaustive]
 * Bad, because the project adds two tool families: Quint with a JVM, and Kani with its own Rust
   nightly.[^plan][^verify-readme]
 * Bad, because `quint-connect` is at 0.1.x and its API can change. Fallback: a small driver on the
@@ -316,9 +317,9 @@ owners above the run limit.[^research]
 * Built: the four Quint models and their mutants (User Story 1), the Kani proofs and Kani mutants,
   the release-clean check, and the probes and health endpoints of control-api and
   credential-broker.[^us1-commit][^us3-commit][^ended-at-fix]
-* In progress: the bounded exhaustive tests; the split of the CI job `verify` into parallel jobs
-  to fit 10 minutes.[^exhaustive-wip]
-* Not built: the conformance drivers and the history checker (User Story 2), `verify:runtime`,
+* Built: the bounded exhaustive tests; the split of the CI job `verify` into parallel jobs
+  to fit 10 minutes.[^exhaustive]
+* Built after this ADR was written (commits f7396a4, 03e448a, 9a51ad4): the conformance drivers and the history checker (User Story 2), `verify:runtime`,
   the prod gate in `promote.sh`, and the weekly workflow.[^plan]
 
 ### When to revisit
@@ -337,7 +338,7 @@ owners above the run limit.[^research]
 [^ci-verify]: ci.yml at 37a281c: job verify; job image needs verify
 [^us1-commit]: commit 1a42783: three component models and the protocol model, TLC at pr bounds 143 s, 19 model mutants killed, memory budget per check
 [^us3-commit]: commit 37a281c: Kani proves is_sensitive_field, run id, header extraction; redact, sanitize_reason, format_token blocked in 4 GiB / 5 min
-[^exhaustive-wip]: Working tree 2026-12-11 (uncommitted, in progress): bounded exhaustive tests replace the blocked Kani checks; status bounded
+[^exhaustive]: commit c81aae6: bounded exhaustive tests replace the blocked Kani checks (exhaustive.yaml, exhaustive_check.py, spec FR-007, research R4); status bounded; CI verify split into parallel jobs
 [^memory-incident]: Session note 2026-12-11: local VM crash from memory exhaustion led to the memory budget per check
 [^migration-0004]: control-api migration 0004 header: invariant_violations() counts only, SECURITY DEFINER, two SELECT policies for the migrator role, exception to ADR-0017
 [^migration-0005]: credential-broker migration 0005 header: invariant_violations() counts only, SECURITY DEFINER as table owner, no RLS on broker tables

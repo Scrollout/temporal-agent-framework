@@ -59,9 +59,10 @@ sources:
     resource: "https://github.com/Scrollout/temporal-agent-framework/blob/37a281cecb2510d06bdfa912119a68084fcf92e4/tools/verification/properties.yaml"
     title: "properties.yaml at 37a281c: 19 properties of spec 002 with source, checks, levels, status; 14 proved at pr bounds"
     last_modified: "2026-12-11T20:53:06+02:00"
-  - id: properties-wip
-    resource: "working tree of branch 002-formal-verification on 2026-12-11, not committed: tools/verification/properties.yaml"
-    title: "Working tree 2026-12-11 (uncommitted, in progress): P-FN-01 to P-FN-04 status bounded"
+  - id: properties-bounded
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/c81aae68f7e9306920f0895a934190c838641075/tools/verification/properties.yaml"
+    title: "properties.yaml at c81aae6: P-FN-01 to P-FN-04 status bounded"
+    last_modified: "2026-12-11T21:32:10+02:00"
   - id: us1-commit
     resource: "https://github.com/Scrollout/temporal-agent-framework/commit/1a427839260467caabc77a3806677d6410dcc7c8"
     title: "commit 1a42783: Quint models checked with TLC at pr bounds (143 s), 19 model mutants killed"
@@ -170,7 +171,7 @@ Status `proved` holds only within the bounds of its check; `bounded` is a bounde
 | P-FN-03 | Token format and `runId` validation accept only well-formed values. | function | bounded |
 | P-FN-04 | The checked functions never panic, overflow, or read out of bounds. | function | bounded |
 
-Sources: the coverage list at commit `37a281c`[^properties] and, for P-FN-01 to P-FN-04, the working tree of 2026-12-11.[^properties-wip]
+Sources: the coverage list at commit `37a281c`[^properties] and, for P-FN-01 to P-FN-04, the coverage list at commit `c81aae6`.[^properties-bounded]
 
 * PR bounds: 3 runs, a run limit of 2, 2 worker restarts, 2 retries per step; weekly bounds double each.[^spec-002]
 * The bounds, reductions, and trusted assumptions are risks: [Risks and Technical Debts](11-risks-and-technical-debt.md).
@@ -190,6 +191,6 @@ Sources: the coverage list at commit `37a281c`[^properties] and, for P-FN-01 to 
 [^test-readme-t084]: test README.md: T084 e2e record (37 passed, retries 33.4/5.9/5.4 s, Playwright 7/7)
 [^plan]: plan.md Constitution Check IX: own Cargo projects, libs/telemetry by version tag
 [^properties]: properties.yaml at 37a281c: 19 properties of spec 002 with source, checks, levels, status; 14 proved at pr bounds
-[^properties-wip]: Working tree 2026-12-11 (uncommitted, in progress): P-FN-01 to P-FN-04 status bounded
+[^properties-bounded]: properties.yaml at c81aae6: P-FN-01 to P-FN-04 status bounded
 [^spec-002]: spec 002 SC-001 to SC-004: properties proved or conformance-checked, seeded defects, PR checks under 10 min
 [^us1-commit]: commit 1a42783: Quint models checked with TLC at pr bounds (143 s), 19 model mutants killed

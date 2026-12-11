@@ -108,12 +108,14 @@
 <!--
   Constitution 3.1.0, Principle VII: each protocol property and each credential property that a
   spec lists has a formal check, with at least one seeded defect that makes the check fail.
-  In force since constitution 3.1.0 (2026-12-12).
+  In force since constitution 3.1.0 (2026-12-11).
 
   List each property of the feature that a protocol or the credential depends on.
   - Kind: safety (a bad state never happens), liveness (a good state eventually happens),
     or function (a rule of one function for all inputs up to a bound).
   - Formal check: "yes" for each protocol or credential property. "no" needs a reason.
+    A "no" on a protocol or credential property is a deviation from Principle VII:
+    record it in Complexity Tracking of the plan, with the simpler alternative and why it was rejected.
   - Reuse an existing ID of tools/verification/properties.yaml if the property already exists.
   - If the feature changes a modelled protocol: the plan updates the model first.
   - If the feature has no protocol or credential property: write "None" and the reason.

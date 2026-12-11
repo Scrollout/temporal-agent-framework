@@ -1,3 +1,44 @@
+<!--
+Sync Impact Report (amendment 3.1.0; approved)
+
+- Status: APPROVED. In force since 2026-12-11: the maintainer approved it by the merge of PR #2
+  (Governance, Amendments). The project owner asked for this amendment on 2026-12-11 (spec 002, FR-020; research.md R9).
+- Version change: 3.0.1 → 3.1.0.
+- Bump rationale: MINOR. Principle VII gets a new rule (formal checks); guidance is materially expanded.
+  No principle or governance rule is removed or redefined.
+- Modified principles: VII. Test-First and Observable (title unchanged; one rule and its definition added).
+- Added sections: none. Removed sections: none.
+- Architecture decision: ADR-0021 (knowledge/architecture/decisions/adr-0021-formal-verification.md),
+  status accepted. It supersedes ADR-0016.
+- Templates and guidance:
+  - .specify/templates/spec-template.md: DONE. Section "Formal properties" (task T067).
+  - .specify/templates/plan-template.md: NO CHANGE. Its Constitution Check gates come from this file.
+  - .specify/templates/tasks-template.md: NO CHANGE. Seeded defects are tasks of the features that add properties.
+  - AGENTS.md: DONE. The verify commands and tools (task T068).
+- Migration plan (affected code and documentation):
+  1. Spec 001 (tracer bullet) lists protocol properties of the run lifecycle, the run token, and the audit.
+     Spec 002 takes them over: tools/verification/properties.yaml is the coverage list.
+     - Run lifecycle (spec 001 data-model.md state transitions; FR-004, FR-005, FR-006, FR-007b):
+       P-RUN-01, P-RUN-02, P-RUN-03, P-LIMIT-01, P-CHUNK-01, P-CHUNK-02.
+     - Run token and audit (spec 001 data-model.md RunToken, CredentialUseRecord):
+       P-TOKEN-01, P-TOKEN-02, P-AUDIT-01, P-AUDIT-02, P-AUDIT-03.
+     - Workflow and reconciler (spec 001 FR-005, FR-010, FR-011, FR-012; Principle II): P-WF-01, P-WF-02, P-WF-03, P-REC-01.
+     - Credential functions (spec 001 FR-016, run-token format; Principle I): P-FN-01, P-FN-02, P-FN-03;
+       P-FN-04 (no panic, overflow, or out-of-bounds read) comes from spec 002 User Story 3.
+  2. State on 2026-12-11: 14 properties proved by Quint models at the pull request bounds;
+     P-FN-01 to P-FN-04 checked by Kani proofs and bounded exhaustive tests (status bounded);
+     each covered property has a seeded defect that makes its check fail.
+  3. Open gaps, owned by spec 002 or a later feature:
+     - P-AUDIT-03 is a runtime-only property: an invariant probe, no formal check (status not_covered).
+     - The credential information flow of spec 001 (Principle I: an agent cannot read the credential)
+       has no formal model yet. Spec 002 User Story 4 is deferred to a later feature (FR-008).
+       Until then, the credential probe test stays the evidence; the coverage list shows P-CRED-* as not covered.
+     - Conformance between the models and the code (spec 002 User Story 2) is not built yet.
+  4. Each new spec states its properties and which need a formal check (spec template, T067).
+     A plan that changes a modelled protocol updates the model first (spec 002 FR-019).
+  5. Existing features with an open gap record it in Complexity Tracking of their plan until it is closed.
+- Follow-up TODOs: none open for this amendment.
+-->
 # Temporal Agent Framework Constitution
 
 ## Core Principles

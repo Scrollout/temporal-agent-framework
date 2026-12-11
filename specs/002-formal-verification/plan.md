@@ -9,7 +9,7 @@
 Add formal verification for the tracer-bullet behaviour (spec 001) at three layers.
 Then map each check to a verification level: local, PR, weekly, dev, test, or prod.
 
-1. **Protocol proofs (US1)**: Quint models of the run store, the run tokens and audit, and the run workflow. One protocol model connects them. Apalache checks the safety properties and TLC checks the liveness properties, at the PR bounds (3 runs, limit 2, 2 restarts, 2 retries) and at double bounds each week.
+1. **Protocol proofs (US1)**: Quint models of the run store, the run tokens and audit, and the run workflow. One protocol model connects them. TLC (`quint verify --backend tlc`) checks the safety and the liveness properties, at the PR bounds (3 runs, limit 2, 2 restarts, 2 retries) and at double bounds each week.
 2. **Conformance (US2)**: model-based tests replay Quint traces against the real code (PostgreSQL store, SQL token functions, `RunWorkflow` on a local Temporal test server). A history checker shows that each replay history is a path of the model.
 3. **Function proofs (US3)**: Kani harnesses prove the `runId`, header, and sensitive-name rules for all inputs up to a stated size. Where Kani does not fit its budget (redaction, reason sanitizing, token format), bounded exhaustive tests check the same properties (spec FR-007, research.md R4).
 4. **Environment mapping (plan input)**: proofs run on the commit in CI, and promotion carries them to each environment. dev and test run heavy runtime checks: e2e runs, history validation, and probes. prod runs only light, read-only invariant probes (counts per property), next to the existing health checks.
@@ -22,7 +22,8 @@ Each property has a seeded defect that must make its check fail. Otherwise CI bl
 
 **Primary Dependencies**:
 
-- Quint CLI (npm), Apalache and TLC (JVM; a JDK is pinned at T001).
+- Quint CLI (npm), TLC (JVM; a JDK is pinned at T001). TLC runs from the pinned Apalache jar.
+  Tool decision: TLC checks safety and liveness. Apalache was too slow: run store, 3 runs, 8 steps took 164 s (2026-12-11; `tools/verification/README.md`, Model checks).
 - `quint-connect` and `itf` Rust crates (dev-dependencies only).
 - Kani (`cargo kani`); cargo-mutants (weekly only).
 - Existing: sqlx 0.9, temporalio-sdk 1.4 with the `testing` feature, proptest.
@@ -173,3 +174,4 @@ Checklist review (2026-12-11; the owner delegated these choices):
 | Kani instead of Verus (ADR-0016, proposed) | Proofs on unchanged code, bounded by input size as the spec asks, with `str` support. | Verus: needs a rewrite inside `verus!` and has weak `str` support. ADR-0021 records the change. |
 | New runtime code in two services (probes and dependency health in control-api and credential-broker) although the spec adds "checks only" | The plan input asks for light checks in prod; the proofs alone cannot see platform or configuration drift. | Probe through direct SQL from an operator script: needs a database role that bypasses RLS and reads row data in prod. |
 | Root protocol model imports slice models | No duplicated state machine, so no drift between models. | A copy per level: two models of one component drift (the risk that US2 exists to remove). |
+| Slice tasks use files outside the slice (FR-017, Constitution IX): `conformance` and `test` call `../../tools/with-postgres.sh`; `conformance` and `kani` take Quint and cargo-kani from the verify cache of `task verify:setup` (`VERIFY_CACHE`, outside the checkout). Accepted 2026-12-12 (T092). | The script is test tooling, not slice code: it starts a throwaway PostgreSQL at the single pin (ADR-0011). The cache holds pinned, checksummed tools once per machine (FR-016). Each task also accepts its own input: a set `*_TEST_DATABASE_URL` skips the script; `quint` or `cargo kani` on `PATH` replaces the cache. A moved slice keeps its build, tests, and deploy; it supplies the database URL and the tools. | A copy of the script and of the tool setup in each slice: three copies of one pin and one checksum list drift. A tool install inside each slice: three downloads of the same JDK, Quint, and Kani. |
