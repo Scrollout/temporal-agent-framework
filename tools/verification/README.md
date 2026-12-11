@@ -60,6 +60,8 @@ Notes:
 | `history_trace.py` | `task verify:history DIR=<path>`: each Temporal history must be a path of `run_workflow.qnt` (User Story 2). |
 | `code_defects.py` | `task verify:code-defects`: applies each seeded code defect, then runs the conformance test of its slice. |
 | `code-mutants/<slice>/*.patch` | One seeded code defect per file; its conformance driver must fail (SC-003). |
+| `code_mutants.py` | `task verify:code-mutants` (weekly): cargo-mutants on the Rust code files, with the conformance tests. |
+| `mutants/code.yaml` | The code mutant scope per slice, the excluded files, and the allowed survivors, each with a reason. |
 | `runtime.py` | `task verify:probe` and `task verify:runtime`: the runtime checks of dev, test, and prod (FR-022, FR-022a). |
 | `results/` | One JSON file and one log per check. Git ignores it. CI uploads it as `verification-results-<part>` (30 days), one per job of `verify`. |
 
@@ -238,6 +240,28 @@ A plain Rust unit test in each slice checks the property of the Kani harness ins
 - On a difference: the test prints `FAIL seed=<seed> trace=<n>`, the steps, and both states.
   It runs the same trace again before the report. Run it again: `QUINT_SEED=<seed> task conformance` in the slice.
 - `task verify:code-defects`: each patch in `code-mutants/` must make its slice test fail.
+
+## Weekly run (verify:full)
+
+`task verify:full` runs each check at profile `full`, one after the other, plus `verify:code-mutants`.
+`.github/workflows/verify-weekly.yml` runs it on `main` each Monday, and on demand (`gh workflow run verify-weekly.yml --ref main`).
+`tools/promote.sh prod` needs a passed job `verify-weekly` of at most 7 days (FR-023).
+
+- Each task runs on after a failure. The exit code is the worst result (1, else 2, else 3).
+- If all checks pass, but the total is above `time_budget.total` (2 h): exit 2.
+- The workflow uploads only `results/*.json`, after the secret guard.
+
+Code mutants (`task verify:code-mutants`; one slice: `-- --only control-api`):
+
+- `code_mutants.py` runs cargo-mutants per slice of `mutants/code.yaml`, one mutant at a time (`--jobs 1`).
+- The test command is the conformance test of the slice, with `code_mutant_traces` traces (bounds.yaml).
+- Each Rust file in a `code` list of `properties.yaml` must be mutated or excluded with a reason. Else: exit 3.
+- If a mutant survives and no `allow` entry with a reason matches it: exit 1.
+- Report: `results/code-mutants-report.json`. Logs: `results/code-mutants-<slice>.log`.
+- cargo-mutants copies the slice to `<verify cache>/code-mutants-tmp` (`CODE_MUTANTS_TMPDIR`), not `/tmp`.
+  A tmpfs `/tmp` holds the build in memory. Measured 2026-12-11: the copy filled an 8 GiB tmpfs.
+- Smoke run 2026-12-11 (control-api, 3 mutants, 100 traces): 207 s, peak 3.0 GiB.
+  Cold baseline: 134 s build, 20 s test. Each mutant: 6 s build, then the test.
 
 ## Escapes
 

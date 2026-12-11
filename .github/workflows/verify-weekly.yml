@@ -1,0 +1,69 @@
+# Weekly formal verification (spec 002, T063; FR-012, SC-003, SC-004): `task verify:full` on main, each Monday
+# and on demand. All checks at the full bounds, plus the code mutants (cargo-mutants), one after the other.
+# Commands: tools/verification/Taskfile.yml. Pins: the env block of ci.yml (tools/verification/setup.sh reads it).
+# tools/promote.sh prod needs a passed job `verify-weekly` on main, on the gate commit or an ancestor, at most
+# 7 days old (FR-023). Keep the job name. If it failed or is too old: `gh workflow run verify-weekly.yml --ref main`.
+# The workflow token (read-only) fetches the private telemetry git dependency. Only the result files (*.json)
+# leave the runner, after the secret guard (FR-016a).
+name: verify-weekly
+
+on:
+  schedule:
+    - cron: "41 1 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A second start waits for the running one: a cancelled run gives no weekly result.
+concurrency:
+  group: verify-weekly
+  cancel-in-progress: false
+
+env:
+  # Task pin: the same as ci.yml (TASK_VERSION, TASK_SHA256).
+  TASK_VERSION: 3.55.0
+  TASK_SHA256: 82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03
+
+jobs:
+  verify-weekly:
+    # tools/promote.sh looks for this job name (WEEKLY_JOB).
+    name: verify-weekly
+    runs-on: ubuntu-latest
+    # SC-004: the full run takes 2 h or less (bounds.yaml profile full, time_budget.total).
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The checks build credential-broker and agent-runtime, which use the private telemetry git tag.
+      - name: Allow cargo to fetch the private telemetry tag
+        run: |
+          git config --global url."https://x-access-token:${{ github.token }}@github.com/".insteadOf "https://github.com/"
+          echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
+      - name: Install protoc (the Temporal SDK build needs it)
+        run: for _ in 1 2 3; do sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev && break; sleep 10; done; command -v protoc
+      # One runner builds all three slices, the Kani targets, the seeded defects, and the cargo-mutants copies.
+      - name: Free disk space (preinstalled SDKs the checks do not use)
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h /
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: ${{ env.TASK_VERSION }}
+          checksum: ${{ env.TASK_SHA256 }}
+      # Fetches each pinned tool (ci.yml env block) and checks its SHA-256 (exit 3 on a mismatch).
+      - run: task verify:setup
+      - run: task -x verify:full
+      # FR-016a: no result leaves the runner with a secret marker. Runs also if a check failed.
+      - name: Secret guard on the results
+        id: guard
+        if: ${{ !cancelled() }}
+        run: task verify:secret-guard
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.guard.outcome == 'success' }}
+        with:
+          name: verification-results-weekly
+          path: tools/verification/results/*.json
+          retention-days: 30

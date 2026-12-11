@@ -166,9 +166,9 @@ description: "Task list for 002-formal-verification"
 
 **Purpose**: Full bounds and code mutation (FR-012, SC-003, SC-004)
 
-- [ ] T061 Implement `task verify:code-mutants` in `tools/verification/Taskfile.yml`: `cargo-mutants` on the `code` files of `tools/verification/properties.yaml` with the conformance tests as the test command; a surviving mutant in a covered line exits 1 (research.md R5)
-- [ ] T062 Implement `task verify:full` (all checks at profile `full`, plus `verify:code-mutants`, ≤ 2 h) in `tools/verification/Taskfile.yml`
-- [ ] T063 Create `.github/workflows/verify-weekly.yml`: schedule Monday on `main` plus `workflow_dispatch`, `timeout-minutes: 120`, calls `task verify:setup` and `task verify:full`, uploads results; job name used by T059; pinned actions as in `ci.yml`; run `task workflows`
+- [X] T061 Implement `task verify:code-mutants` in `tools/verification/Taskfile.yml`: `cargo-mutants` on the `code` files of `tools/verification/properties.yaml` with the conformance tests as the test command; a surviving mutant in a covered line exits 1 (research.md R5)
+- [X] T062 Implement `task verify:full` (all checks at profile `full`, plus `verify:code-mutants`, ≤ 2 h) in `tools/verification/Taskfile.yml`
+- [X] T063 Create `.github/workflows/verify-weekly.yml`: schedule Monday on `main` plus `workflow_dispatch`, `timeout-minutes: 120`, calls `task verify:setup` and `task verify:full`, uploads results; job name used by T059; pinned actions as in `ci.yml`; run `task workflows`
 
 ---
 

@@ -138,7 +138,7 @@ tasks:
     cmd: python3 tools/knowledge-graph.py knowledge
 
   checks:
-    desc: All repository-level checks (light). Formal checks run apart: task verify (tools from task verify:setup)
+    desc: "All repository-level checks (light). Formal checks run apart: task verify (tools from task verify:setup)"
     cmds:
       - task: contracts
       - task: knowledge

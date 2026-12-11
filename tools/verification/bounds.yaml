@@ -98,8 +98,14 @@ profiles:
       sanitize_reason: 5
       token_format: 3
     conformance_traces: 10000  # per component
+    # Code mutants (code_mutants.py, verify:code-mutants): the traces of each conformance test run per mutant.
+    # A killed mutant stops at its first failing trace; only a survivor runs them all. 1,000: the SC-003 minimum.
+    code_mutant_traces: 1000
     time_budget:
       total: 2h
       default: 30m
+      # cargo-mutants, one mutant at a time: control-api 83 mutants, agent-runtime 18 (mutants/code.yaml).
+      # Each mutant: an incremental build of the conformance test, then the test until its first failure.
+      code-mutants: 60m
     memory_budget:
       default: 6GiB

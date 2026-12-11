@@ -108,6 +108,20 @@ def test_timeout_exits_2_as_environment_result(env):
     assert r["budget_seconds"] == 1
 
 
+def test_timeout_kills_each_process_of_the_session(env, tmp_path):
+    # cargo-mutants starts cargo in its own process group: killing the group of the check alone left it running.
+    pid_file = tmp_path / "grandchild.pid"
+    code = ("import subprocess, sys, time; "
+            "p = subprocess.Popen(['sleep', '120'], process_group=0); "
+            f"open({str(pid_file)!r}, 'w').write(str(p.pid)); time.sleep(30)")
+    out = run(env, "--budget", "1s", *py(code))
+    assert out.returncode == 2
+    pid = int(pid_file.read_text())
+    time.sleep(0.2)
+    stat = Path(f"/proc/{pid}/stat")
+    assert not stat.exists() or stat.read_text().rsplit(")", 1)[1].split()[0] == "Z"
+
+
 def test_budget_option_overrides_bounds(env):
     out = run(env, "--budget", "1s", *py("import time; time.sleep(30)"))
     assert out.returncode == 2

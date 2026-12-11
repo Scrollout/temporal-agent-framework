@@ -113,9 +113,9 @@ def available_memory() -> int | None:
     return None
 
 
-def session_rss(sid: int) -> int:
-    """The resident memory in bytes of all processes of session sid."""
-    total = 0
+def session_processes(sid: int) -> list[tuple[int, int]]:
+    """(pid, resident memory in bytes) of each process of session sid."""
+    found = []
     for entry in os.scandir("/proc"):
         if not entry.name.isdigit():
             continue
@@ -126,8 +126,23 @@ def session_rss(sid: int) -> int:
             continue
         # After the command name: state ppid pgrp session ... rss is the 22nd field.
         if int(fields[3]) == sid:
-            total += int(fields[21]) * PAGE_SIZE
-    return total
+            found.append((int(entry.name), int(fields[21]) * PAGE_SIZE))
+    return found
+
+
+def session_rss(sid: int) -> int:
+    """The resident memory in bytes of all processes of session sid."""
+    return sum(rss for _, rss in session_processes(sid))
+
+
+def kill_session(sid: int) -> None:
+    """SIGKILL each process of session sid. A tool can start its children in their own process group
+    (e.g. cargo-mutants), so killing the process group of the check alone can leave them running."""
+    for pid, _ in [(sid, 0), *session_processes(sid)]:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
 
 
 def load_bounds(path: Path) -> dict:
@@ -278,7 +293,7 @@ def run_command(
             peak = max(peak, rss)
             over_memory = memory is not None and rss > memory
             if over_memory or (deadline is not None and time.monotonic() > deadline):
-                os.killpg(proc.pid, signal.SIGKILL)
+                kill_session(proc.pid)
                 proc.wait()
                 if over_memory:
                     reason = f"exceeded the memory budget of {memory // 1024**2} MiB (RSS {rss // 1024**2} MiB)"
@@ -287,10 +302,7 @@ def run_command(
     # A short check can end before the first sample: take the largest single process too (ru_maxrss is in KiB).
     peak = max(peak, resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * 1024)
     # Kill what the check left behind in its session (e.g. a JVM server of Quint).
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+    kill_session(proc.pid)
     if code == 0:
         return "pass", code, None, None, peak
     if code == 3:

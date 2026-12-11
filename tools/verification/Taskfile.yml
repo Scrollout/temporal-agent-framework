@@ -103,8 +103,27 @@ tasks:
       - task: code-defects
 
   full:
-    desc: Weekly level. All checks at profile full, plus code-mutants (T062)
-    cmds: [{task: todo, vars: {NAME: full, BY: T062}}]
+    desc: "Weekly level. All checks at profile full, plus code-mutants, one after the other; total 2 h or less (T062, SC-004)"
+    # .github/workflows/verify-weekly.yml runs it on main each Monday (job `verify-weekly`; tools/promote.sh prod
+    # needs it). One heavy check at a time (README.md "Memory budget"). Each task runs on after a failure, so the
+    # weekly report has each result. Exit: the worst result (1, else 2, else 3, as verify:model). Each check has
+    # its time budget (bounds.yaml profile full); a total above time_budget.total exits 2 if all else passed.
+    vars:
+      TOTAL:
+        sh: >-
+          {{.PYTHON}} -c "import yaml; from run_check import parse_duration;
+          print(parse_duration(yaml.safe_load(open('bounds.yaml'))['profiles']['full']['time_budget']['total']))"
+    cmd: |
+      rc=0; start=$(date +%s)
+      for t in ci-tools model history model-mutants kani kani-mutants exhaustive exhaustive-mutants conformance \
+        code-defects code-mutants; do
+        echo "verify:full: $t"
+        task -x -t Taskfile.yml "$t" PROFILE=full || { c=$?; case "$rc$c" in 0*|21|31|32) rc=$c;; esac; }
+      done
+      took=$(( $(date +%s) - start ))
+      echo "verify:full: ${took} s of {{.TOTAL}} s (time_budget.total), exit $rc"
+      if [ "$rc" = 0 ] && [ "$took" -gt {{.TOTAL}} ]; then rc=2; fi
+      exit $rc
 
   coverage:
     desc: Check properties.yaml against the levels table; each property needs a check, a mutant, a level, and code (FR-010, FR-021)
@@ -211,8 +230,13 @@ tasks:
       -- {{.PYTHON}} history_trace.py check "{{.DIR}}"
 
   code-mutants:
-    desc: Weekly. cargo-mutants on the covered files, with the conformance tests (T061)
-    cmds: [{task: todo, vars: {NAME: code-mutants, BY: "T061"}}]
+    desc: "Weekly. cargo-mutants on the Rust code files of properties.yaml, with the conformance tests; a survivor outside the allow list exits 1 (T061)"
+    # Always profile full (bounds.yaml: code_mutant_traces, time and memory budget). code_mutants.py runs
+    # cargo-mutants per slice of mutants/code.yaml, one mutant at a time (--jobs 1, CARGO_BUILD_JOBS=4).
+    # Report: results/code-mutants-report.json. One slice: task verify:code-mutants -- --only control-api.
+    cmd: >-
+      {{.PYTHON}} run_check.py --id code-mutants --kind mutation --task "task verify:code-mutants" --profile full
+      -- {{.PYTHON}} code_mutants.py {{.CLI_ARGS}}
 
   code-defects:
     desc: Each seeded code defect (code-mutants/<slice>/*.patch) must fail its conformance driver (T026, SC-003)
