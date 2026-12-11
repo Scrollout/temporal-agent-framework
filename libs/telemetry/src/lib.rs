@@ -243,6 +243,19 @@ impl<'a> Scanner<'a> {
         if b.get(k) != Some(&b'"') {
             return None;
         }
+        // The name can hold a key or token too, e.g. `"rtk_…_token":"…"` (found by fuzzing).
+        let mut w = i + 1;
+        while w < j {
+            if is_word(b[w]) {
+                let ws = w;
+                while w < j && is_word(b[w]) {
+                    w += 1;
+                }
+                w = self.word(ws, w).max(w);
+            } else {
+                w += 1;
+            }
+        }
         let vs = k + 1;
         let mut ve = vs;
         while ve < b.len() && b[ve] != b'"' {
@@ -273,7 +286,12 @@ impl<'a> Scanner<'a> {
                 }
                 return end;
             }
-            return self.word_value(start + eq + 1, end);
+            let next = self.word_value(start + eq + 1, end);
+            // `a=b.api_token: value`: the value part ends in a sensitive name (found by fuzzing).
+            if self.bytes().get(end) == Some(&b':') && is_sensitive_field(&w[eq + 1..]) {
+                return self.redact_value(end + 1, true, 1).max(end);
+            }
+            return next;
         }
         if w.eq_ignore_ascii_case("bearer") && self.bytes().get(end) == Some(&b' ') {
             return self.redact_value(end, false, 8).max(end);
@@ -289,12 +307,22 @@ impl<'a> Scanner<'a> {
         let mut s = start;
         while s <= end {
             let e = self.src[s..end].find('.').map_or(end, |p| s + p);
-            let seg = &self.src[s..e];
-            if seg.starts_with("sk-ant-")
-                || (seg.starts_with(RUN_TOKEN_PREFIX) && seg.len() > RUN_TOKEN_PREFIX.len())
-                || is_generic_secret(seg)
-            {
-                self.replace(s, e);
+            // A segment can hold more `name=value` pairs, e.g. `a=b.c=rtk_…`: if the whole
+            // segment does not match, try the part after each `=` (found by fuzzing).
+            let mut v = s;
+            loop {
+                let seg = &self.src[v..e];
+                if seg.starts_with("sk-ant-")
+                    || (seg.starts_with(RUN_TOKEN_PREFIX) && seg.len() > RUN_TOKEN_PREFIX.len())
+                    || is_generic_secret(seg)
+                {
+                    self.replace(v, e);
+                    break;
+                }
+                match seg.find('=') {
+                    Some(p) => v += p + 1,
+                    None => break,
+                }
             }
             s = e + 1;
         }

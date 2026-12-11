@@ -98,3 +98,29 @@ fn whitespace_between_json_name_colon_and_value_is_skipped() {
     let out = redact("{\"password\" :  \"hunter22\"}");
     assert!(!out.contains("hunter22"), "{out}");
 }
+
+/// Found by fuzzing (`fuzz/`): a token after a second `name=` in one value segment.
+#[test]
+fn a_token_after_a_nested_name_is_redacted() {
+    let token = format!("rtk_{}", "A".repeat(43));
+    let out = redact(&format!("q=a.b={token}.c")).into_owned();
+    assert_eq!(out, "q=a.b=[REDACTED].c");
+    assert_eq!(redact(&out), out);
+}
+
+/// Found by fuzzing: a sensitive `name:` at the end of a `name=value` word.
+#[test]
+fn a_sensitive_name_after_a_value_is_redacted() {
+    let out = redact("q=a.api_token: s3cret").into_owned();
+    assert_eq!(out, "q=a.api_token: [REDACTED]");
+    assert_eq!(redact(&out), out);
+}
+
+/// Found by fuzzing: a run token inside a sensitive JSON name.
+#[test]
+fn a_token_inside_a_sensitive_json_name_is_redacted() {
+    let token = format!("rtk_{}", "A".repeat(43));
+    let out = redact(&format!(r#"{{"{token}/token":"v"}}"#)).into_owned();
+    assert_eq!(out, r#"{"[REDACTED]":"[REDACTED]"}"#);
+    assert_eq!(redact(&out), out);
+}
