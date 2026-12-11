@@ -1,7 +1,8 @@
 //! control-api library.
 //!
 //! Store (T050), public API (T051–T052), ingest API (T053), configuration and Temporal
-//! starter (T055), stop (T064), list (T070). Entry point: `cmd/control-api/main.rs`.
+//! starter (T055), stop (T064), list (T070), invariant probe and dependency health (spec 002,
+//! `invariants`, `health`). Entry point: `cmd/control-api/main.rs`.
 //! Contracts: `api/v1/main.tsp` (public), `api/v1/internal.md` (ingest).
 
 use std::future::Future;
@@ -9,7 +10,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 pub mod config;
+pub mod health;
 pub mod http;
+pub mod invariants;
 pub mod reconcile;
 pub mod store;
 pub mod temporal;
@@ -131,6 +134,17 @@ pub trait WorkflowStarter: Send + Sync + 'static {
 pub struct Routers {
     pub public: axum::Router,
     pub ingest: axum::Router,
+}
+
+impl Routers {
+    /// Adds `GET /internal/v1/invariants` and `GET /internal/v1/health` (spec 002, FR-022) to the
+    /// internal (ingest) router only. The public router never serves them.
+    pub fn with_probes(self, probes: Arc<invariants::Probes>) -> Self {
+        Self {
+            public: self.public,
+            ingest: self.ingest.merge(invariants::router(probes)),
+        }
+    }
 }
 
 /// Builds both routers. They share one state. `pool` connects as `control_api_runtime`.

@@ -1,0 +1,1 @@
+INSERT INTO runs (id, owner_id, prompt, state, created_at, ended_at, last_seq) VALUES ($1::uuid, $2, 'secret prompt', $3, now() - make_interval(secs => $4::float8), CASE WHEN $3 = 'running' THEN NULL ELSE now() - make_interval(secs => $5::float8) END, $6::int)

@@ -21,6 +21,13 @@ Related: [agent-runtime workflow](../../../agent-runtime/api/v1/README.md) (the 
   control-api sets it as `app.owner_id` for row-level security.
 - Authentication: a service credential from configuration.
 
+## Probe endpoints (spec 002)
+
+- `GET /internal/v1/invariants` and `GET /internal/v1/health` on the same port, no authentication.
+- Callers: namespace `agents` and an operator through `kubectl port-forward`; never `agents-sandbox`.
+- Contract: `specs/002-formal-verification/contracts/invariant-probe.md`.
+  Network check: `task probe-network`.
+
 ## Source and change rule
 
 - **Source**: `specs/001-tracer-bullet/contracts/internal-contracts.md` §2.

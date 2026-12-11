@@ -54,6 +54,10 @@ tasks:
     desc: Render the dev, test and prod network overlays offline; the API server address patch must apply (T189)
     cmd: tools/checks/network-api-address.py
 
+  probe-network:
+    desc: Test the probe network check, then render the dev, test and prod overlays offline; /internal/v1 probe endpoints reachable from agents only, never from agents-sandbox or an edge (spec 002, FR-022)
+    cmd: tools/checks/test-probe-network.sh
+
   promote:
     desc: Test the prod gating of tools/promote.sh offline (fake gh, temp Git repository; T179)
     cmd: tools/checks/test-promote.sh
@@ -141,6 +145,7 @@ tasks:
       - task: no-sql-in-code
       - task: config-rollout
       - task: network-api-address
+      - task: probe-network
       - task: promote
       - task: ci-changes
       - task: shellcheck

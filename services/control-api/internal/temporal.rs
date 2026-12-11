@@ -25,6 +25,7 @@ use temporalio_client::{
 };
 use temporalio_common::{HasWorkflowDefinition, SignalDefinition, WorkflowDefinition};
 
+use crate::health::{CHECK_TIMEOUT, DependencyStatus, HealthFuture, TemporalHealth};
 use crate::store::{FinalState, RunState};
 use crate::{
     DescribeFuture, RunWorkflowInput, StartError, StartFuture, Started, StopFuture, Stopped,
@@ -279,6 +280,76 @@ impl WorkflowStarter for TemporalStarter {
 
     fn describe_run(&self, run_id: String) -> DescribeFuture<'_> {
         Box::pin(self.describe(run_id))
+    }
+}
+
+/// Temporal side of `GET /internal/v1/health` (spec 002, data-model.md "DependencyHealth"):
+/// a describe call on the namespace, and a describe call on the run task queue
+/// `<prefix>.runs` that must show at least one poller (agent-runtime has no HTTP listener).
+/// Each call is bounded by [`CHECK_TIMEOUT`]. Raw gRPC calls: the client has no typed method.
+pub struct TemporalHealthCheck {
+    client: Client,
+    namespace: String,
+    task_queue: String,
+}
+
+impl TemporalHealthCheck {
+    /// `task_queue_prefix` is the agent-runtime prefix; the queue is `<prefix>.runs`.
+    pub fn new(client: Client, namespace: &str, task_queue_prefix: &str) -> Self {
+        Self {
+            client,
+            namespace: namespace.to_owned(),
+            task_queue: task_queue_name(task_queue_prefix),
+        }
+    }
+
+    async fn namespace_status(&self) -> DependencyStatus {
+        use temporalio_common::protos::temporal::api::workflowservice::v1::DescribeNamespaceRequest;
+        let mut service = self.client.connection().workflow_service();
+        let request = DescribeNamespaceRequest {
+            namespace: self.namespace.clone(),
+            ..Default::default()
+        };
+        let call = service.describe_namespace(tonic::Request::new(request));
+        match tokio::time::timeout(CHECK_TIMEOUT, call).await {
+            Ok(Ok(_)) => DependencyStatus::Ok,
+            Ok(Err(_)) => DependencyStatus::Unreachable,
+            Err(_) => DependencyStatus::Timeout,
+        }
+    }
+
+    async fn worker_status(&self) -> DependencyStatus {
+        use temporalio_common::protos::temporal::api::enums::v1::{TaskQueueKind, TaskQueueType};
+        use temporalio_common::protos::temporal::api::taskqueue::v1::TaskQueue;
+        use temporalio_common::protos::temporal::api::workflowservice::v1::DescribeTaskQueueRequest;
+        let mut service = self.client.connection().workflow_service();
+        let request = DescribeTaskQueueRequest {
+            namespace: self.namespace.clone(),
+            task_queue: Some(TaskQueue {
+                name: self.task_queue.clone(),
+                kind: TaskQueueKind::Normal as i32,
+                ..Default::default()
+            }),
+            task_queue_type: TaskQueueType::Workflow as i32,
+            ..Default::default()
+        };
+        let call = service.describe_task_queue(tonic::Request::new(request));
+        match tokio::time::timeout(CHECK_TIMEOUT, call).await {
+            Ok(Ok(response)) if !response.get_ref().pollers.is_empty() => DependencyStatus::Ok,
+            // No poller: no agent-runtime worker serves the run task queue.
+            Ok(_) => DependencyStatus::Unreachable,
+            Err(_) => DependencyStatus::Timeout,
+        }
+    }
+}
+
+impl TemporalHealth for TemporalHealthCheck {
+    fn temporal(&self) -> HealthFuture<'_> {
+        Box::pin(self.namespace_status())
+    }
+
+    fn worker(&self) -> HealthFuture<'_> {
+        Box::pin(self.worker_status())
     }
 }
 

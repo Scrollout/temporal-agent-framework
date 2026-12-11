@@ -11,6 +11,10 @@
 #                    (/internal/v1 ingest API, agent-runtime only, no edge; T190).
 #                    credential-broker also listens on TCP 8081
 #                    (/internal/v1 token API, agent-runtime only; T188).
+#                    Both 8081 ports also serve GET /internal/v1/invariants and
+#                    /internal/v1/health (spec 002, FR-022). Callers: namespace agents and an
+#                    operator port-forward only; never agents-sandbox and never an edge.
+#                    `task probe-network` (tools/checks/probe-network.py) checks it.
 #   agents-sandbox   One pod per run (named run-<runId>). Pod label sandbox="true".
 #                    Created by agent-runtime. No service account token.
 #

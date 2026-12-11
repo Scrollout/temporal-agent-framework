@@ -84,3 +84,11 @@ path = "tests/contract/ingest_port.rs"
 [[test]]
 name = "api_fuzz"
 path = "tests/contract/api_fuzz.rs"
+
+[[test]]
+name = "invariants"
+path = "tests/integration/invariants.rs"
+
+[[test]]
+name = "invariants_api"
+path = "tests/contract/invariants_api.rs"
