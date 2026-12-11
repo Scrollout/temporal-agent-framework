@@ -339,6 +339,24 @@ Peak memory: `peak_memory_bytes` of `results/<check-id>.json` (the highest check
 - Quickstart text changed: scenario 1 (status `bounded`; the 10 min limit is per part),
   scenario 2 (summary lines, the counterexample command), scenario 3 (run the seeded patch), scenario 6 (`--context` on the prod refusal).
 
+## Dev results (T055, T083)
+
+Date: 2026-12-12. dev runs CI run 48886736266 (commit 1679825), promoted in 8c73e0c.
+
+| Check | Result | Time |
+| --- | --- | --- |
+| `task verify:probe -- --context k3s-apps --environment dev` | pass (4 checks) | 0.1-0.2 s each (SC-008: ≤ 1 min) |
+| `task verify:runtime -- --context k3s-apps --environment dev` | pass (e2e 40/40, history export, history trace, token revoked) | 133 s (SC-008: ≤ 15 min) |
+| `task evals:measure` + `task evals:check` (with `--node-exec`, quiet stack) | pass | idle CPU 0.1-0.4 m per service; TTFO p90 5.9 s |
+
+- **Probe timers on vs off:** the off values are `dev-latest.json` before this promotion (images without probes).
+  Idle CPU stays at 0.1-1 m in both. Idle memory stays within budget (control-api 19.7 MiB of 24).
+  The probe runs 3 small queries per 5 min. No budget change is needed.
+- **Measure on a quiet stack.** Two earlier measures failed: each started its idle samples right after another measure's runs,
+  and the node was busy (TTFO 10-11 s). Wait 2 minutes after a rollout, an e2e test or a measure.
+  `evals.py measure_idle` does not wait for the metrics to settle (follow-up).
+- **`verify:runtime` needs `cargo` on `PATH`** for the e2e credential probe test (`export PATH=$HOME/.cargo/bin:$PATH`).
+
 ## Escapes
 
 An escape is a defect in a property that a check claims to cover.
