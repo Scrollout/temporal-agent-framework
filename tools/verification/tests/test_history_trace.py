@@ -40,6 +40,38 @@ def check(paths, tmp_path) -> list[history_trace.Result]:
     return history_trace.check_files(list(paths), quint=QUINT, gen_dir=tmp_path / "gen")
 
 
+def to_cli_json(doc: dict) -> dict:
+    """A committed history in the shape of `temporal workflow show --output json`: camelCase keys,
+    EVENT_TYPE_ names, and 64-bit ids as strings (protobuf JSON)."""
+    import re
+
+    def camel(k: str) -> str:
+        return re.sub(r"_([a-z])", lambda m: m[1].upper(), k)
+
+    def conv(v, key=""):
+        if isinstance(v, dict):
+            return {camel(k): conv(x, k) for k, x in v.items()}
+        if isinstance(v, list):
+            return [conv(x, key) for x in v]
+        if isinstance(v, int) and not isinstance(v, bool) and key.endswith("_id"):
+            return str(v)
+        return v
+
+    events = []
+    for e in doc["events"]:
+        key, attrs = next(iter(e["attributes"].items()))
+        name = re.sub(r"(?<!^)(?=[A-Z])", "_", key.removesuffix("EventAttributes")).upper()
+        events.append({"eventId": str(e["event_id"]), "eventType": f"EVENT_TYPE_{name}",
+                       key[0].lower() + key[1:]: conv(attrs)})
+    return {"events": events}
+
+
+def test_cli_json_history_with_string_ids_maps_like_the_committed_one():
+    for path in sorted(HISTORIES.glob("*.json")):
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        assert history_trace.to_trace(to_cli_json(doc)) == history_trace.to_trace(doc), path.name
+
+
 # ---- mapping (no Quint) ----
 
 
