@@ -82,6 +82,10 @@ sources:
     resource: "https://github.com/Scrollout/temporal-agent-framework/commit/2751df3c4eeba3efebaab724944ef9519bcb5800"
     title: "cargo-mutants on libs/telemetry, 2026-12-11: 205 mutants, 138 caught, 36 missed; tests added for the gaps"
     last_modified: "2026-12-11T04:22:16+02:00"
+  - id: mutation-broker
+    resource: "https://github.com/Scrollout/temporal-agent-framework/commit/9ca56042103a4b22dd0eaba7ed15eecc0ff3a1f1"
+    title: "cargo-mutants on credential-broker, 2026-12-11: 129 mutants, 99 caught, 21 missed; config boundary test added"
+    last_modified: "2026-12-11T04:35:57+02:00"
   - id: cli-client
     resource: https://github.com/Scrollout/temporal-agent-framework/tree/35623a2f9501dffe1ceb6b001cb367febe6bb894/apps
     title: "apps/cli/src/client.rs and apps/ui/scripts/gen-api.ts: clients generated from OpenAPI, check-gen-api"
@@ -186,7 +190,7 @@ Sources: the plan[^plan] and the replay tests.[^replay]
 
 * Contract fuzzing runs control-api in process on PostgreSQL with a fake workflow starter. Accepted gaps between contract and API are listed with reasons in `api/v1/schemathesis.toml`.[^api-fuzz]
 * It found two bugs, both fixed: a NUL character in a prompt gave 500, and a `limit` above int32 was accepted.[^validation-spike]
-* Mutation testing (`cargo-mutants`) is a manual check, not part of CI. A first run on `libs/telemetry` caught 138 of 205 mutants; tests were added for the gaps that matter.[^mutation-run]
+* Mutation testing (`cargo-mutants`) is a manual check, not part of CI. A first run on `libs/telemetry` caught 138 of 205 mutants[^mutation-run] and on credential-broker 99 of 129;[^mutation-broker] tests were added for the gaps that matter.
 
 ## Static Analysis and Supply Chain
 
@@ -232,4 +236,5 @@ Detail: [ADR-0016](decisions/adr-0016-verus-formal-verification.md).
 [^api-fuzz]: control-api tests/contract/api_fuzz.rs and api/v1/schemathesis.toml: Schemathesis against openapi.yaml, accepted gaps
 [^validation-spike]: Code validation spike: gitleaks, Schemathesis and CodeQL results; NUL prompt and int32 limit fixed
 [^mutation-run]: cargo-mutants on libs/telemetry, 2026-12-11: 205 mutants, 138 caught, 36 missed; tests added for the gaps
+[^mutation-broker]: cargo-mutants on credential-broker, 2026-12-11: 129 mutants, 99 caught, 21 missed; config boundary test added
 [^cli-client]: apps/cli/src/client.rs and apps/ui/scripts/gen-api.ts: clients generated from OpenAPI, check-gen-api
