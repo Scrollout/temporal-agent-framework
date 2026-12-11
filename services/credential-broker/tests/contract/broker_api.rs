@@ -1425,7 +1425,10 @@ async fn proxy_emits_request_and_upstream_duration_metrics() {
         metrics.exporter.get_finished_metrics().expect("metrics")
     );
     for secret in ["run-metrics", token.as_str(), env.credential.as_str()] {
-        assert!(!dump.contains(secret), "metrics carry {secret}");
+        assert!(
+            !dump.contains(secret),
+            "metrics carry a run id, run token, or credential"
+        );
     }
     env.finish().await;
 }
@@ -1546,7 +1549,10 @@ async fn token_api_emits_operation_metrics() {
         second.as_str(),
         env.credential.as_str(),
     ] {
-        assert!(!dump.contains(secret), "metrics carry {secret}");
+        assert!(
+            !dump.contains(secret),
+            "metrics carry a run id, run token, or credential"
+        );
     }
     env.finish().await;
 }
