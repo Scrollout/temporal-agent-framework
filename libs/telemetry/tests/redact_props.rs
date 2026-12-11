@@ -71,3 +71,30 @@ fn an_unclosed_sensitive_json_value_is_redacted() {
     let out = redact("{\"password\":\"aAAAa00A\n");
     assert!(!out.contains("aAAAa00A"), "{out}");
 }
+
+// Boundary cases from mutation testing (cargo-mutants): each pins one comparison in `redact`.
+
+#[test]
+fn a_bare_run_token_prefix_is_not_a_secret() {
+    assert_eq!(redact("see rtk_ here"), "see rtk_ here");
+    assert_eq!(redact("see rtk_x here"), "see [REDACTED] here");
+}
+
+#[test]
+fn a_sensitive_name_with_an_empty_value_is_kept() {
+    assert_eq!(redact("token= next"), "token= next");
+    assert_eq!(redact("token=x next"), "token=[REDACTED] next");
+}
+
+#[test]
+fn a_json_name_longer_than_64_bytes_is_not_a_sensitive_field() {
+    let name = format!("{}token", "a".repeat(70));
+    let input = format!("{{\"{name}\":\"value\"}}");
+    assert_eq!(redact(&input), input.as_str());
+}
+
+#[test]
+fn whitespace_between_json_name_colon_and_value_is_skipped() {
+    let out = redact("{\"password\" :  \"hunter22\"}");
+    assert!(!out.contains("hunter22"), "{out}");
+}

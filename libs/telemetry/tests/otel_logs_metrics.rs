@@ -96,11 +96,25 @@ fn log_record_redacts_nested_values() {
         AnyValue::Bytes(Box::new(API_KEY.as_bytes().to_vec())),
     );
     logger.emit(rec);
-    let dump = format!("{:?}", mem.get_emitted_logs().unwrap());
+    let logs = mem.get_emitted_logs().unwrap();
+    let dump = format!("{logs:?}");
     for secret in [API_KEY, RUN_TOKEN, "hunter2"] {
         assert!(!dump.contains(secret), "leaked {secret}");
     }
     assert!(dump.contains(REDACTED));
+    // Debug prints bytes as numbers, so the dump cannot show a leak in `raw`: check its text.
+    let raw = logs[0]
+        .record
+        .attributes_iter()
+        .find(|(k, _)| k.as_str() == "raw")
+        .map(|(_, v)| v.clone());
+    match raw {
+        Some(AnyValue::Bytes(b)) => {
+            let text = String::from_utf8_lossy(&b);
+            assert!(!text.contains(API_KEY), "leaked in bytes: {text}");
+        }
+        other => panic!("raw attribute missing or changed type: {other:?}"),
+    }
 }
 
 fn collected_attrs(exporter: &InMemoryMetricExporter) -> Vec<KeyValue> {

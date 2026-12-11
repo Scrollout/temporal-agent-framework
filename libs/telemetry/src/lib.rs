@@ -804,3 +804,30 @@ pub fn init(config: &Config) -> Result<Guard, InitError> {
         meter: meter_provider,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::is_export_path_target;
+
+    #[test]
+    fn export_path_targets_are_the_exporter_crates_and_their_modules() {
+        for target in [
+            "opentelemetry",
+            "opentelemetry_sdk",
+            "hyper::client",
+            "h2",
+            "rustls::conn",
+        ] {
+            assert!(is_export_path_target(target), "{target}");
+        }
+        for target in [
+            "control_api",
+            "control_api::http",
+            "hyperlocal",
+            "towers",
+            "app::reqwest",
+        ] {
+            assert!(!is_export_path_target(target), "{target}");
+        }
+    }
+}

@@ -70,3 +70,33 @@ fn redact_edge_cases() {
     let kebab = "a-very-long-kebab-case-identifier-name-here";
     assert_eq!(redact(kebab), kebab);
 }
+
+#[test]
+fn exported_span_string_arrays_drop_secrets() {
+    use opentelemetry::Array;
+    use opentelemetry::trace::{Span as _, Tracer as _};
+    let mem = InMemorySpanExporter::default();
+    let provider = SdkTracerProvider::builder()
+        .with_simple_exporter(RedactingExporter::new(mem.clone()))
+        .build();
+    let mut span = provider.tracer("test").start("array");
+    span.set_attribute(KeyValue::new(
+        "values",
+        Value::Array(Array::String(vec![API_KEY.into(), "plain".into()])),
+    ));
+    span.end();
+    provider.force_flush().unwrap();
+    let spans = mem.get_finished_spans().unwrap();
+    let values = spans[0]
+        .attributes
+        .iter()
+        .find(|kv| kv.key.as_str() == "values")
+        .map(|kv| kv.value.clone());
+    match values {
+        Some(Value::Array(Array::String(items))) => {
+            let items: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
+            assert_eq!(items, [REDACTED, "plain"]);
+        }
+        other => panic!("values attribute missing or changed type: {other:?}"),
+    }
+}
