@@ -1,0 +1,9 @@
+# gitleaks config for `task secrets`: the default rules plus allowlists for test fixtures.
+# Each allowlist names the rule, the path, and why the value is not a secret.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Fake JWT in the redaction test: the test checks that telemetry removes it."
+targetRules = ["jwt"]
+paths = ['''^libs/telemetry/tests/telemetry\.rs$''']

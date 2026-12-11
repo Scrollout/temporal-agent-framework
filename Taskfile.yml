@@ -63,6 +63,10 @@ tasks:
     desc: Scan all lockfiles for known vulnerabilities (OSV-Scanner; ignores with expiry in osv-scanner.toml). Needs osv-scanner 2.7.1
     cmd: osv-scanner scan source --recursive --config osv-scanner.toml .
 
+  secrets:
+    desc: Scan the full Git history for committed secrets (gitleaks; allowlists in .gitleaks.toml). Needs gitleaks 8.30.1
+    cmd: gitleaks git . --config .gitleaks.toml --redact --no-banner
+
   shellcheck:
     desc: Lint project shell scripts (not the vendored .specify/)
     cmd: shellcheck tools/*.sh tools/checks/*.sh tools/e2e/*.sh deploy/environments/*/*.sh services/*/deploy/*.sh
@@ -90,3 +94,4 @@ tasks:
       - task: ci-changes
       - task: shellcheck
       - task: vulns
+      - task: secrets
