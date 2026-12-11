@@ -4,7 +4,7 @@ title: "9. Architecture Decisions"
 description: "arc42 section 9: important, expensive, large-scale, or risky architecture decisions with their rationales."
 tags: [arc42, architecture, arc42-section-09]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T22:39:31Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T19:25:43Z" }
 sources:
   - id: adr-status
     resource: /architecture/decisions/index.md
@@ -91,11 +91,12 @@ The list is in the order of the decisions. The dates come from the bundle log.[^
 | [ADR-0013](decisions/adr-0013-telemetry-export-and-collector.md) | Telemetry export and OpenTelemetry Collector. | accepted 2026-12-11 (proposed 2026-12-09) |
 | [ADR-0014](decisions/adr-0014-prompt-delivery-as-env-var.md) | Prompt delivery to the sandbox as an environment variable. | accepted 2026-12-11 (proposed 2026-12-09) |
 | [ADR-0015](decisions/adr-0015-runner-backends-per-environment.md) | Sandbox runner with two model backends. | accepted 2026-12-11 (proposed 2026-12-09) |
-| [ADR-0016](decisions/adr-0016-verus-formal-verification.md) | Verus for formal verification of security-critical Rust logic. | proposed 2026-12-09 |
+| [ADR-0016](decisions/adr-0016-verus-formal-verification.md) | Verus for formal verification of security-critical Rust logic. | proposed 2026-12-09; superseded 2026-12-11 by ADR-0021 |
 | [ADR-0017](decisions/adr-0017-data-ownership-rls-cls.md) | Data ownership, row-level security, and column-level security. | proposed 2026-12-09 |
 | [ADR-0018](decisions/adr-0018-components-and-telemetry-scope.md) | Components and the scope of telemetry. | accepted 2026-12-10 (proposed 2026-12-09) |
 | [ADR-0019](decisions/adr-0019-dev-on-k3s-apps-via-argocd.md) | dev on k3s-apps through ArgoCD; test and prod undeployed. | proposed 2026-12-10 |
 | [ADR-0020](decisions/adr-0020-osv-scanner-vulnerability-checks.md) | OSV-Scanner for vulnerability checks in CI. | accepted 2026-12-11 (proposed 2026-12-11) |
+| [ADR-0021](decisions/adr-0021-formal-verification.md) | Formal verification with Quint models, model-based conformance, Kani proofs, and environment levels. | proposed 2026-12-11 |
 
 [^adr-status]: Decisions index: the ADRs, each with its OKF status in frontmatter
 [^arc42-docs-section-9]: arc42 docs section 9: ADR structures listed at adr.github.io

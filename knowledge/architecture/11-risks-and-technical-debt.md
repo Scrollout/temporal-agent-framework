@@ -4,7 +4,7 @@ title: "11. Risks and Technical Debts"
 description: "arc42 section 11: identified technical risks and technical debts, ordered by priority."
 tags: [arc42, architecture, arc42-section-11]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T21:06:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T19:25:43Z" }
 sources:
   - id: agent-sdk-overview
     resource: https://code.claude.com/docs/en/agent-sdk/overview
@@ -30,9 +30,21 @@ sources:
   - id: adr-0013
     resource: /architecture/decisions/adr-0013-telemetry-export-and-collector.md
     title: "ADR-0013: debug exporter only, no telemetry backend"
-  - id: adr-0016
-    resource: /architecture/decisions/adr-0016-verus-formal-verification.md
-    title: "ADR-0016: Verus for security-critical Rust functions, opt in per crate"
+  - id: adr-0021
+    resource: /architecture/decisions/adr-0021-formal-verification.md
+    title: "ADR-0021 (draft): formal verification; quint-connect 0.1.x risk; trusted platform guarantees; state on 2026-12-11"
+  - id: verify-readme
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/37a281cecb2510d06bdfa912119a68084fcf92e4/tools/verification/README.md"
+    title: "tools/verification README at 37a281c: reductions (1 run, random search at 3 runs, liveness without chunks), memchr stub, blocked Kani checks"
+    last_modified: "2026-12-11T20:53:06+02:00"
+  - id: bounds
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/37a281cecb2510d06bdfa912119a68084fcf92e4/tools/verification/bounds.yaml"
+    title: "bounds.yaml at 37a281c: Kani run id and header bounds lowered 16 to 8 bytes, with measured times"
+    last_modified: "2026-12-11T20:53:06+02:00"
+  - id: verify-tasks
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/581b302f8230f025fce7194e6446b4505f2407fe/specs/002-formal-verification/tasks.md"
+    title: "spec 002 tasks.md: US2 conformance (T026-T034), runtime levels (T055-T060), weekly (T061-T063)"
+    last_modified: "2026-12-11T16:25:15+02:00"
   - id: test-readme
     resource: https://github.com/Scrollout/temporal-agent-framework/blob/d08a30f9a4b467f52f579f66cf689b2c93ef862e/deploy/environments/test/README.md
     title: "test README.md: undeployed, redeploy steps; services via ArgoCD; mock-model upstream, random key"
@@ -83,8 +95,12 @@ The project owner set the priority of risks 1 to 4: 1 is the highest.[^owner-dec
 | 4 | Visibility volume in prod | Temporal recommends Elasticsearch or OpenSearch as the visibility store for high-volume production. | Planned fallback: OpenSearch, triggered by the budget evals ([ADR-0011](decisions/adr-0011-postgresql-and-pinned-versions.md)). |
 | 5 | DNS from the sandbox | A sandbox may query CoreDNS, so it can resolve the broker name. DNS queries can leak data.[^network-policies] | Inject the broker address through `hostAliases` and delete the `sandbox-dns` rule.[^network-policies] |
 | 6 | No sign-in and no TLS | The tracer bullet serves one user without sign-in ([Introduction and Goals](01-introduction-and-goals.md)). Network rules are the only access control, and traffic is plain HTTP.[^access-rules] | Add sign-in and TLS in a later feature.[^access-rules] |
+| 7 | Bounds hide a defect | A formal check proves a property only within its bounds and reductions. Per-run properties are checked with 1 run. Protocol safety at 3 runs is a random simulation of 2,000 traces, not a proof; the exhaustive search covers 1 run. Liveness is checked with 1 run and no output chunks.[^verify-readme] The Kani bounds of the run id and header rules are 8 bytes, lowered from 16.[^bounds] | Each bound has a recorded reason; the weekly run doubles the bounds; each property has a seeded defect that its check must find ([ADR-0021](decisions/adr-0021-formal-verification.md)).[^adr-0021] |
+| 8 | Trusted assumptions in the models | The models trust the documented guarantees of Temporal, PostgreSQL, and Kubernetes, weak fairness on the system steps, and scaled-down retry constants. The Kani harnesses may replace `memchr` with a plain loop.[^verify-readme] | Each model header lists its assumptions with links; a harness proves that the `memchr` stub and the original agree. Runtime checks in dev and test watch for platform drift.[^verify-readme][^adr-0021] |
+| 9 | `quint-connect` 0.1.x API changes | The conformance drivers depend on the `quint-connect` crate at 0.1.x; its API can change.[^adr-0021] | Pinned in `ci.yml`. Fallback: a small driver on the `itf` crate that reads ITF JSON directly.[^adr-0021] |
+| 10 | No proof for three security functions | Kani does not fit `redact`, `sanitize_reason`, and `format_token` in 4 GiB and 5 minutes. A bounded exhaustive test over a small alphabet checks them instead; it is not a proof.[^verify-readme][^adr-0021] | Property tests and weekly fuzzing of `redact` stay. Retry Kani with each new Kani release.[^adr-0021] |
 
-**Assumption:** the order of risks 5 and 6 is not set by the owner.
+**Assumption:** the order of risks 5 to 10 is not set by the owner.
 
 ## Technical Debts
 
@@ -98,7 +114,7 @@ The owner has not set the order of the debts. They are listed by their effect on
 | Run limit counts per owner, not per environment | FR-007b limits the running runs per environment ([Introduction and Goals](01-introduction-and-goals.md)). control-api counts the running runs under row-level security for `app.owner_id` and locks starts per owner, so the limit applies per owner.[^run-limit-queries] Until sign-in, one fixed owner from configuration owns all runs, so per owner equals per environment.[^adr-0017] The owner decided to keep the limit per owner until sign-in.[^owner-decision-run-limit] | With the sign-in feature: count across owners (e.g. a `SECURITY DEFINER` count function and one start lock), or restate FR-007b per owner. |
 | Real provider path first runs in prod | The constitution gives test an Anthropic API key ([Architecture Constraints](02-architecture-constraints.md)). The test broker sends the upstream to the mock model, with a random credential ([Deployment View](07-deployment-view.md)). The `x-api-key` path to the provider was not tested live.[^research-r4] So a fault in that path (header, upstream URL, key) shows first in prod. Recorded as a deviation in plan.md Complexity Tracking (task T191, option b).[^plan-test-credential] | Revisit before the first prod deploy: an opt-in live check in test (one short run through `api.anthropic.com` with the test API key, outside the default e2e path).[^plan-test-credential] |
 | No telemetry backend | The collector prints telemetry with a debug exporter. There is no backend and no retention.[^adr-0013] | Choose a backend in a later decision. |
-| Formal verification not built | ADR-0016 decides Verus for security-critical Rust functions. No crate has Verus configuration yet.[^adr-0016] | Opt in the first crate when the owner approves ADR-0016. |
+| Formal verification partly built | The models, the Kani proofs, and the invariant probes are built ([ADR-0021](decisions/adr-0021-formal-verification.md)). Not built: the conformance drivers and the history checker, so no proof is linked to the code yet; `verify:runtime`; the weekly full-bound run; and the prod gate on it. P-AUDIT-03 has no check.[^adr-0021][^verify-tasks] | Finish the open tasks of spec 002 before a property counts as `conformance_checked` or the prod gate applies.[^verify-tasks] |
 
 [^agent-sdk-overview]: Agent SDK overview: third parties may not offer claude.ai login or rate limits
 [^constitution-extract]: constitution-extract.md header: extracted rules of draft v2.1.0 are not in force
@@ -107,7 +123,10 @@ The owner has not set the order of the debts. They are listed by their effect on
 [^network-policies]: network-policies.yaml DNS decision: sandbox-dns rule may leak data; fix with hostAliases
 [^access-rules]: test/network/access.yaml and prod/network/access.yaml: no TLS; TLS with the sign-in feature
 [^adr-0013]: ADR-0013: debug exporter only, no telemetry backend
-[^adr-0016]: ADR-0016: Verus for security-critical Rust functions, opt in per crate
+[^adr-0021]: ADR-0021 (draft): formal verification; quint-connect 0.1.x risk; trusted platform guarantees; state on 2026-12-11
+[^verify-readme]: tools/verification README at 37a281c: reductions (1 run, random search at 3 runs, liveness without chunks), memchr stub, blocked Kani checks
+[^bounds]: bounds.yaml at 37a281c: Kani run id and header bounds lowered 16 to 8 bytes, with measured times
+[^verify-tasks]: spec 002 tasks.md: US2 conformance (T026-T034), runtime levels (T055-T060), weekly (T061-T063)
 [^test-readme]: test README.md: undeployed, redeploy steps; services via ArgoCD; mock-model upstream, random key
 [^prod-readme]: prod README.md: move or undeploy dev first; Services steps (promote, Secrets, Applications)
 [^run-limit-queries]: queries/runs count_running.sql and lock_starts.sql: count under RLS, lock per owner

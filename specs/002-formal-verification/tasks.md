@@ -176,8 +176,8 @@ description: "Task list for 002-formal-verification"
 
 **Purpose**: ADR, constitution amendment, knowledge bundle, and acceptance
 
-- [ ] T064 [P] Write ADR-0021 with the `okf-generate` skill in `knowledge/architecture/decisions/adr-0021-formal-verification.md`: Quint, model-based conformance, Kani, environment levels, the ADR-0017 exception, the threat model; set ADR-0016 to `superseded` in `knowledge/architecture/decisions/adr-0016-verus-formal-verification.md` (FR-018, research.md R10)
-- [ ] T065 [P] Update arc42 in `knowledge/architecture/08-crosscutting-concepts.md` (verification levels), `10-quality-requirements.md` (properties), `11-risks-and-technical-debt.md` (bounds, trusted assumptions, `quint-connect` 0.1.x risk); run `task knowledge` and `task knowledge-graph`
+- [X] T064 [P] Write ADR-0021 with the `okf-generate` skill in `knowledge/architecture/decisions/adr-0021-formal-verification.md`: Quint, model-based conformance, Kani, environment levels, the ADR-0017 exception, the threat model; set ADR-0016 to `superseded` in `knowledge/architecture/decisions/adr-0016-verus-formal-verification.md` (FR-018, research.md R10)
+- [X] T065 [P] Update arc42 in `knowledge/architecture/08-crosscutting-concepts.md` (verification levels), `10-quality-requirements.md` (properties), `11-risks-and-technical-debt.md` (bounds, trusted assumptions, `quint-connect` 0.1.x risk); run `task knowledge` and `task knowledge-graph`
 - [ ] T066 Amend `.specify/memory/constitution.md` to 3.1.0: the Principle VII formal-check rule, a Sync Impact Report, a migration plan (spec 001 properties → this feature); open it for maintainer approval (FR-020, research.md R9)
 - [ ] T067 Add a "Formal properties" section to `.specify/templates/spec-template.md`: each protocol or credential property, its kind (safety, liveness, function), and whether it needs a formal check; effective once T066 is approved (FR-019)
 - [ ] T068 [P] Update `AGENTS.md`: `task verify*` commands, the verify tools in Setup (pins in `ci.yml`), the levels table link (FR-018)

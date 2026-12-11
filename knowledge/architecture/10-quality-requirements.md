@@ -4,7 +4,7 @@ title: "10. Quality Requirements"
 description: "arc42 section 10: all relevant quality requirements, refining the top quality goals with concrete scenarios."
 tags: [arc42, architecture, arc42-section-10]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T11:05:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T19:25:43Z" }
 sources:
   - id: constitution-v3-0-1
     resource: https://github.com/Scrollout/temporal-agent-framework/blob/1efef05c48e0b73284ecb5a3b0fb65e0b790ddf5/.specify/memory/constitution.md
@@ -55,6 +55,21 @@ sources:
     resource: "https://github.com/Scrollout/temporal-agent-framework/blob/35623a2f9501dffe1ceb6b001cb367febe6bb894/specs/001-tracer-bullet/plan.md?plain=1#L64"
     title: "plan.md Constitution Check IX: own Cargo projects, libs/telemetry by version tag"
     last_modified: "2026-12-09T22:43:42+02:00"
+  - id: properties
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/37a281cecb2510d06bdfa912119a68084fcf92e4/tools/verification/properties.yaml"
+    title: "properties.yaml at 37a281c: 19 properties of spec 002 with source, checks, levels, status; 14 proved at pr bounds"
+    last_modified: "2026-12-11T20:53:06+02:00"
+  - id: properties-wip
+    resource: "working tree of branch 002-formal-verification on 2026-12-11, not committed: tools/verification/properties.yaml"
+    title: "Working tree 2026-12-11 (uncommitted, in progress): P-FN-01 to P-FN-04 status bounded"
+  - id: us1-commit
+    resource: "https://github.com/Scrollout/temporal-agent-framework/commit/1a427839260467caabc77a3806677d6410dcc7c8"
+    title: "commit 1a42783: Quint models checked with TLC at pr bounds (143 s), 19 model mutants killed"
+    last_modified: "2026-12-11T18:51:12+02:00"
+  - id: spec-002
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/581b302f8230f025fce7194e6446b4505f2407fe/specs/002-formal-verification/spec.md"
+    title: "spec 002 SC-001 to SC-004: properties proved or conformance-checked, seeded defects, PR checks under 10 min"
+    last_modified: "2026-12-11T16:20:36+02:00"
 ---
 
 This section refines the quality goals into measurable requirements and scenarios.
@@ -73,6 +88,7 @@ section only references them. It adds the requirements of lower priority and the
 | Security: accountability | Each use of the credential has an audit record with the run and the time.[^spec] | — |
 | Interaction capability: user error protection | An empty prompt is rejected before a run starts. A failure has a readable reason.[^spec] | — |
 | Compatibility: interoperability | The CLI offers machine-readable output (JSON lines).[^spec] | — |
+| Functional suitability: functional correctness | The run lifecycle, run-token, and audit rules hold for all cases within stated bounds; each property has a formal check and a seeded defect ([ADR-0021](decisions/adr-0021-formal-verification.md)).[^spec-002] | QS-12 |
 | Maintainability: testability | Test-first; no live model calls by default.[^constitution-v3-0-1] Property tests, contract fuzzing, line coverage minimums, and static analysis run in CI; fuzzing runs weekly ([Crosscutting Concepts](08-crosscutting-concepts.md)). | — |
 | Flexibility: portability | One build runs in dev, test, and prod; only configuration differs.[^spec] | QS-9 |
 | Maintainability: modularity | Each slice builds, tests, and deploys on its own and can move to its own repository.[^constitution-v3-0-1] | QS-10 |
@@ -125,6 +141,40 @@ Status "verified in dev" or "verified in test" means a recorded test result on t
 | QS-9 | One build is promoted from dev to test (change scenario). | It runs without change; only configuration differs. | The end-to-end scenarios pass in test without rebuild (SC-007).[^spec] | Verified in dev and test (2026-12-10): both run the images of CI run `48578016966` (commit `1b3c9d5`, task T189); `us1`–`us4`, `telemetry_check.sh`, and the Playwright suite passed in each.[^test-readme] |
 | QS-10 | A slice moves to its own repository (change scenario). | It builds without code changes. | No code change; each Rust component is its own Cargo project and uses `libs/telemetry` by version tag.[^plan] | Not tested. |
 | QS-11 | A user pauses an agent at depth 3 of the agent tree. | The agent pauses; the pause survives a worker restart. | Within the control-latency budget.[^constitution-v3-0-1] | Not built: the tracer bullet has no pause and no agent tree. |
+| QS-12 | A change breaks a rule of the run lifecycle protocol (e.g. a stop changes a `completed` run). | The PR check fails and prints a counterexample; CI blocks the merge. | Each seeded defect fails its check; PR checks under 10 minutes (SC-002, SC-004).[^spec-002] | Verified locally at the PR bounds: 19 model mutants killed; `verify:model` 143 s ([Formal Properties](#formal-properties)).[^us1-commit] |
+
+## Formal Properties
+
+The coverage list `tools/verification/properties.yaml` holds each formal property, its source, checks, bounds, levels, and status.[^properties]
+Status `proved` holds only within the bounds of its check; `bounded` is a bounded exhaustive test, not a proof.
+
+| ID | Property | Kind | Status |
+| --- | --- | --- | --- |
+| P-RUN-01 | A final state never changes. | safety | proved |
+| P-RUN-02 | `ended_at` is set once, on the first move to a final state. | safety | proved |
+| P-RUN-03 | A stop on a final run changes nothing. | safety | proved |
+| P-LIMIT-01 | The running runs of one owner never exceed the maximum. | safety | proved |
+| P-CHUNK-01 | No chunk is stored after its run is final. | safety | proved |
+| P-CHUNK-02 | Chunk sequence numbers strictly increase; a replayed chunk changes nothing. | safety | proved |
+| P-TOKEN-01 | One run has at most one active token. | safety | proved |
+| P-TOKEN-02 | A token never allows more requests than its limit; a revoked or expired token allows none. | safety | proved |
+| P-AUDIT-01 | Each forwarded request has an audit record written before the forward. | safety | proved |
+| P-AUDIT-02 | A final audit outcome never changes. | safety | proved |
+| P-AUDIT-03 | No audit record stays `pending` longer than the configured age. | liveness | not covered (runtime probe only) |
+| P-WF-01 | Each run that ends eventually has its sandbox deleted and its token revoked. | liveness | proved |
+| P-WF-02 | No chunk reaches control-api after `reportState`. | safety | proved |
+| P-WF-03 | A replayed workflow step changes nothing. | safety | proved |
+| P-REC-01 | Each stored run eventually has a workflow or a final state, never two workflows. | liveness | proved |
+| P-FN-01 | `redact` output holds no `sk-ant-` and no `rtk_` value. | function | bounded |
+| P-FN-02 | `sanitize_reason` output holds no secret marker and is at most 500 characters. | function | bounded |
+| P-FN-03 | Token format and `runId` validation accept only well-formed values. | function | bounded |
+| P-FN-04 | The checked functions never panic, overflow, or read out of bounds. | function | bounded |
+
+Sources: the coverage list at commit `37a281c`[^properties] and, for P-FN-01 to P-FN-04, the working tree of 2026-12-11.[^properties-wip]
+
+* PR bounds: 3 runs, a run limit of 2, 2 worker restarts, 2 retries per step; weekly bounds double each.[^spec-002]
+* The bounds, reductions, and trusted assumptions are risks: [Risks and Technical Debts](11-risks-and-technical-debt.md).
+* No property is `conformance_checked` yet: the conformance drivers (User Story 2) are not built.[^properties]
 
 [^constitution-v3-0-1]: constitution v3.0.1 principles I, IV, V, VI, VII, IX: credential test, sandbox, control, budgets, test-first, slices
 [^owner-decisions]: Owner decisions 2026-12-08: evals-based budgets; agent work in microVMs
@@ -139,3 +189,7 @@ Status "verified in dev" or "verified in test" means a recorded test result on t
 [^test-readme]: test README.md: T189 record, dev and test on images of CI run 48578016966
 [^test-readme-t084]: test README.md: T084 e2e record (37 passed, retries 33.4/5.9/5.4 s, Playwright 7/7)
 [^plan]: plan.md Constitution Check IX: own Cargo projects, libs/telemetry by version tag
+[^properties]: properties.yaml at 37a281c: 19 properties of spec 002 with source, checks, levels, status; 14 proved at pr bounds
+[^properties-wip]: Working tree 2026-12-11 (uncommitted, in progress): P-FN-01 to P-FN-04 status bounded
+[^spec-002]: spec 002 SC-001 to SC-004: properties proved or conformance-checked, seeded defects, PR checks under 10 min
+[^us1-commit]: commit 1a42783: Quint models checked with TLC at pr bounds (143 s), 19 model mutants killed
