@@ -249,7 +249,9 @@ impl<'a> Scanner<'a> {
             ve += if b[ve] == b'\\' { 2 } else { 1 };
         }
         if ve >= b.len() {
-            return None;
+            // No closing quote, e.g. a log line cut inside the value: redact to the end.
+            self.replace(vs, b.len());
+            return Some(b.len());
         }
         self.replace(vs, ve);
         Some(ve)

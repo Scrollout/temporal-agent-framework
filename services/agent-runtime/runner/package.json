@@ -17,6 +17,7 @@
   },
   "devDependencies": {
     "@types/node": "^24",
+    "fast-check": "^4.11.0",
     "oxlint": "1.97.0",
     "oxlint-tsgolint": "7.0.2009",
     "prettier": "^3",

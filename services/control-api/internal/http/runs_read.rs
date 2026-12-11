@@ -299,6 +299,27 @@ mod tests {
         assert_eq!(last_event_id(&headers("-99999999999999999999")), 0);
     }
 
+    proptest::proptest! {
+        #[test]
+        fn last_event_id_resumes_after_any_whole_number(
+            seq in 0..=i64::MAX,
+            lead in "[ \t]{0,3}",
+            trail in "[ \t]{0,3}",
+        ) {
+            proptest::prop_assert_eq!(last_event_id(&headers(&format!("{lead}{seq}{trail}"))), seq);
+        }
+
+        #[test]
+        fn last_event_id_replays_from_the_start_for_a_negative_number(seq in i64::MIN..0) {
+            proptest::prop_assert_eq!(last_event_id(&headers(&seq.to_string())), 0);
+        }
+
+        #[test]
+        fn last_event_id_is_never_negative(value in "[ -~]{0,40}") {
+            proptest::prop_assert!(last_event_id(&headers(&value)) >= 0);
+        }
+    }
+
     #[test]
     fn state_data_leaves_out_an_absent_reason() {
         let completed = StateBody {

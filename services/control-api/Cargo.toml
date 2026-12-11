@@ -39,6 +39,7 @@ jsonschema = { version = "0.61", default-features = false }
 serde_yaml = "0.9"
 temporalio-sdk = { version = "1.4.0", features = ["testing"] }
 base64 = "0.22"
+proptest = "1"
 
 [[test]]
 name = "access_control"

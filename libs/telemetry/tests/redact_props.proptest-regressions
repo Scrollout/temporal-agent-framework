@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc bf24d210924f0004a33f7ee20ef975d5a8b9bfd2931a22ade031cc5fc59cba04 # shrinks to prefix = "Bearer ", value = "aa_AA0", after = "\n"
+cc d120d767df12a9338c728a00cf8e6329fef55e36481ac5f126295d213a968c49 # shrinks to prefix = "\"password\":\"", value = "aAAAa00A", after = "\n"

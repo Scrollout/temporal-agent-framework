@@ -1,0 +1,73 @@
+//! Property tests of `redact`: generated secrets in generated text never survive.
+
+use proptest::prelude::*;
+use telemetry::redact;
+
+/// A credential-shaped value: an API key, a run token, or a generic token (32+ characters).
+fn secret() -> impl Strategy<Value = String> {
+    prop_oneof![
+        "[A-Za-z0-9_-]{16,64}".prop_map(|s| format!("sk-ant-api03-{s}")),
+        "[A-Za-z0-9_-]{8,64}".prop_map(|s| format!("rtk_{s}")),
+        ("[A-Za-z]{16,32}", "[0-9]{16,32}").prop_map(|(a, d)| format!("{a}{d}")),
+    ]
+}
+
+/// A character that ends a word, so the secret is its own word.
+fn separator() -> impl Strategy<Value = &'static str> {
+    prop::sample::select(vec![
+        " ", "\n", "\t", ",", ";", "(", ")", "[", "]", "'", "\"", "<", ">",
+    ])
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(512))]
+
+    #[test]
+    fn a_secret_never_survives(
+        before in any::<String>(),
+        open in separator(),
+        secret in secret(),
+        close in separator(),
+        after in any::<String>(),
+    ) {
+        let input = format!("{before}{open}{secret}{close}{after}");
+        let out = redact(&input);
+        prop_assert!(!out.contains(&secret), "secret kept in: {out:?}");
+    }
+
+    #[test]
+    fn a_secret_after_a_header_or_bearer_never_survives(
+        prefix in prop::sample::select(vec![
+            "Authorization: Bearer ", "authorization: ", "x-api-key: ", "X-Api-Key:",
+            "Bearer ", "api_key=", "token=", "\"password\":\"", "\"api_key\": \"",
+        ]),
+        // A bare `Bearer <value>` needs 8+ characters, so prose like "bearer bonds" stays.
+        value in "[A-Za-z0-9_-]{8,40}",
+        after in "[ ,;\n]{1}[a-z ]{0,20}",
+    ) {
+        let input = format!("{prefix}{value}{after}");
+        let out = redact(&input);
+        prop_assert!(!out.contains(&value), "value kept in: {out:?}");
+    }
+
+    #[test]
+    fn redaction_is_idempotent(input in any::<String>()) {
+        let once = redact(&input).into_owned();
+        let twice = redact(&once).into_owned();
+        prop_assert_eq!(once, twice);
+    }
+
+    #[test]
+    fn plain_prose_is_unchanged(input in "[a-z ,.!?]{0,200}") {
+        prop_assume!(!input.contains("bearer"));
+        let out = redact(&input);
+        prop_assert_eq!(out.as_ref(), input.as_str());
+    }
+}
+
+/// Found by `a_secret_after_a_header_or_bearer_never_survives`: a JSON value with no closing quote.
+#[test]
+fn an_unclosed_sensitive_json_value_is_redacted() {
+    let out = redact("{\"password\":\"aAAAa00A\n");
+    assert!(!out.contains("aAAAa00A"), "{out}");
+}
