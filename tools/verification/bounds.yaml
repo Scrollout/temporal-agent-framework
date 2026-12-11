@@ -5,7 +5,10 @@
 #   rules, the trace minimums (SC-003), and the totals (SC-004) when it loads the file.
 # FR-013: each check has a time budget. A check that exceeds it fails with exit 2.
 #   time_budget.<check-id>: the budget of one check. time_budget.default: each check without its own entry.
-#   time_budget.total: the budget of all checks of the profile together (SC-004).
+#   time_budget.total: pr: the budget of all checks of the profile together (SC-004). full: the limit of each weekly
+#     part, one CI job each (SC-004: each weekly job 2 h or less); not of a local run of all parts in sequence.
+# part_budget.<part> (full only): the budget of one weekly part (task verify:full-<part>, one job of
+#   .github/workflows/verify-weekly.yml). Each is at most time_budget.total. Above it, the part exits 2.
 #   The user stories add an entry for each new check. Durations: <n>s, <n>m, or <n>h.
 # Memory: each check has a memory budget. If the check processes together use more resident memory: the check
 #   fails with exit 2, limit "memory" (run_check.py). memory_budget.default: each check without its own entry.
@@ -102,10 +105,28 @@ profiles:
     # A killed mutant stops at its first failing trace; only a survivor runs them all. 1,000: the SC-003 minimum.
     code_mutant_traces: 1000
     time_budget:
-      total: 2h
+      total: 2h       # per weekly part (one CI job), not the sum of the parts
       default: 30m
+      # Conformance at 10,000 traces: pr took 177 s for 1,000 (mbt-run-store), so about 30 min, plus a cold build.
+      mbt-run-store: 45m
       # cargo-mutants, one mutant at a time: control-api 83 mutants, agent-runtime 18 (mutants/code.yaml).
       # Each mutant: an incremental build of the conformance test, then the test until its first failure.
-      code-mutants: 60m
+      # One check per slice (task verify:code-mutants SLICE=<slice>). code-mutants: both slices in one check.
+      code-mutants: 2h
+      code-mutants-control-api: 100m
+      code-mutants-agent-runtime: 40m
+    # The weekly parts (Taskfile.yml FULL_PARTS; one CI job each). The estimate of all parts in sequence is 150 to
+    # 170 min, above 2 h: so the parts run in parallel jobs. Each budget is at most time_budget.total (2 h); the
+    # job timeout (verify-weekly.yml) adds about 15 min for the setup and the cold build.
+    part_budget:
+      models: 60m                       # ci-tools, model, history, model-mutants
+      kani: 90m                         # kani, kani-mutants
+      exhaustive: 60m                   # exhaustive, exhaustive-mutants
+      conformance-control-api: 50m      # mbt-run-store
+      conformance-credential-broker: 40m  # mbt-run-tokens
+      conformance-agent-runtime: 40m    # mbt-run-workflow
+      code-defects: 45m
+      code-mutants-control-api: 105m
+      code-mutants-agent-runtime: 45m
     memory_budget:
       default: 6GiB

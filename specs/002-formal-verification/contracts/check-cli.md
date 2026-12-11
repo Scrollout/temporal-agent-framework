@@ -11,15 +11,16 @@ CI calls the same tasks (AGENTS.md: edit the Taskfile, not `ci.yml`).
 | --- | --- | --- | --- |
 | `task verify` | local | `verify:ci` | Node 24, JDK, Rust, Docker (PostgreSQL), Kani |
 | `task verify:ci` | PR | `coverage`, `model`, `mutants`, `kani`, `exhaustive`, `conformance`, `history` at profile `pr`; in parts `ci-tools`, `ci-models`, `ci-kani`, `ci-kani-mutants`, `ci-exhaustive` (CI runs each part as a parallel job, SC-004) | same |
-| `task verify:full` | weekly | the same at profile `full`, plus `code-mutants` | same |
+| `task verify:full` | weekly | the same at profile `full`, plus `code-mutants`; in parts `full-<part>` (CI runs each part as a parallel job of at most 2 h, SC-004; locally the parts run in sequence, with no total limit) | same |
+| `task verify:full-<part>` | weekly | one weekly part at profile `full`, under its `part_budget` (bounds.yaml): `models`, `kani`, `exhaustive`, `conformance-<slice>`, `code-defects`, `code-mutants-<slice>` | same |
 | `task verify:coverage` | PR | checks `properties.yaml` (each property has a check, a mutant, and a level) | Python 3 |
 | `task verify:model PROFILE=pr` | PR | Quint safety (Apalache) and liveness (TLC) on all models | Quint, JDK |
 | `task verify:mutants` | PR | each model mutant, each Kani mutant, and each mutant of the bounded exhaustive tests must fail its check | Quint, JDK, Kani, Rust |
 | `task verify:kani PROFILE=pr` | PR | all Kani harnesses in `libs/telemetry`, `services/agent-runtime`, `services/credential-broker` | Kani |
 | `task verify:exhaustive PROFILE=pr` | PR | the bounded exhaustive tests where Kani does not fit (FR-007): `redact`, `sanitize_reason`, `format_token` | Rust |
-| `task verify:conformance PROFILE=pr` | PR | `task <slice>:conformance` for control-api, credential-broker, agent-runtime | Quint, Docker, Temporal test server |
+| `task verify:conformance PROFILE=pr` | PR | `task <slice>:conformance` for control-api, credential-broker, agent-runtime; `SLICE=<slice>`: one slice | Quint, Docker, Temporal test server |
 | `task verify:history DIR=<path>` | PR, dev, test | history trace validation; default `DIR` = the committed replay histories | Quint, Python 3 |
-| `task verify:code-mutants` | weekly | `cargo-mutants` on the covered files, with the conformance tests | cargo-mutants |
+| `task verify:code-mutants` | weekly | `cargo-mutants` on the covered files, with the conformance tests; `SLICE=<slice>`: one slice | cargo-mutants |
 | `task verify:probe -- --context <ctx> --environment <env>` | dev, test, prod | reads `GET /internal/v1/invariants` and `GET /internal/v1/health` of each service | kubectl |
 | `task verify:runtime -- --context <ctx> --environment <env>` | dev, test | `probe`, e2e runs with history export, `history`, cross-slice token check; refuses `prod`; ≤ 15 min in dev | kubectl, temporal CLI |
 | `task verify:test` | local, PR | runs `pytest tools/verification/tests` (the Python tools) | Python 3 |

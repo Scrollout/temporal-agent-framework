@@ -219,3 +219,7 @@ def test_only_runs_one_slice(tmp_path, monkeypatch):
     monkeypatch.setattr(code_mutants, "run_slice", run)
     assert code_mutants.main(["--config", str(cfg), "--results-dir", str(tmp_path), "--only", "agent-runtime"]) == 0
     assert ran == ["agent-runtime"]
+    # A weekly part runs one slice: its report has the slice name.
+    report = json.loads((tmp_path / "code-mutants-report-agent-runtime.json").read_text(encoding="utf-8"))
+    assert [s["slice"] for s in report["slices"]] == ["agent-runtime"]
+    assert not (tmp_path / "code-mutants-report.json").exists()

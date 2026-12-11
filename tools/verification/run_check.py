@@ -186,6 +186,14 @@ def load_bounds(path: Path) -> dict:
                 errors.append(f"{name}.time_budget.total is above {MAX_TOTAL[name]} s (SC-004)")
         except ValueError as e:
             errors.append(f"{name}.time_budget: {e}")
+        # Weekly parts (one CI job each): each part budget is at most time_budget.total (SC-004, per job).
+        try:
+            limit = parse_duration(budget.get("total", "0s"))
+            for part, value in (profile.get("part_budget") or {}).items():
+                if parse_duration(value) > limit:
+                    errors.append(f"{name}.part_budget.{part} is above time_budget.total (SC-004)")
+        except ValueError as e:
+            errors.append(f"{name}.part_budget: {e}")
         memory = profile.get("memory_budget") or {}
         try:
             for value in memory.values():

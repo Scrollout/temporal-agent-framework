@@ -232,7 +232,7 @@ The check fails and shows the path from the credential to the log.
 - **SC-001**: 100% of the properties listed in User Story 1 have a check with status "proved" or "conformance-checked" on `main`.
 - **SC-002**: 100% of the seeded defects (at least one per property) make their check fail.
 - **SC-003**: Each conformance check runs at least 1,000 event sequences per pull request run. On each pull request, each conformance check finds each of its listed seeded code defects. Each week, code mutation of the files in the coverage list leaves no surviving defect in a line that a property covers.
-- **SC-004**: The pull request checks finish in under 10 minutes. The weekly full checks finish in under 2 hours.
+- **SC-004**: The pull request checks finish in under 10 minutes. Each weekly job of the full checks finishes in under 2 hours.
 - **SC-005**: A maintainer who did not write a model can read a counterexample and find the defect in under 15 minutes. Measured once at acceptance, with one counterexample per model.
 - **SC-006**: A maintainer can run all checks on a developer machine with one command, without a cluster or a credential.
 - **SC-007**: Each defect in the run lifecycle, the token rules, or the credential flow that reaches `main` after this feature gets a new property or a new seeded defect within one release. Such defects are tracked as issues with one label, and each issue links its property or seeded defect.

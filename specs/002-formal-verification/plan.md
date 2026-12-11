@@ -35,7 +35,7 @@ Each property has a seeded defect that must make its check fail. Otherwise CI bl
 
 **Project Type**: verification tooling plus small additions to existing services (Rust web services, Temporal worker).
 
-**Performance Goals**: PR checks ≤ 10 min in total; weekly ≤ 2 h (SC-004); each probe query ≤ 1 s; ≥ 1,000 conformance traces per component per PR run (SC-003).
+**Performance Goals**: PR checks ≤ 10 min in total; weekly ≤ 2 h per job (SC-004); each probe query ≤ 1 s; ≥ 1,000 conformance traces per component per PR run (SC-003).
 
 **Constraints**: no live model call, no cluster, and no credential for proofs (FR-016). Slices stay independent (FR-017, IX). No code branches on an environment name (VIII). Probes return counts only (constitution I, VII).
 
@@ -131,7 +131,7 @@ services/agent-runtime/
 libs/telemetry/src/kani.rs            # #[cfg(kani)] harnesses for redact, is_sensitive_field
 
 .github/workflows/ci.yml              # Job verify; image needs verify; tool pins
-.github/workflows/verify-weekly.yml   # Schedule + dispatch: task verify:full
+.github/workflows/verify-weekly.yml   # Schedule + dispatch: task verify:full-<part>, one parallel job per part
 .github/workflows/evals-test.yml      # Adds: task verify:runtime on k3s-ci
 tools/checks/ci-changes.sh            # verify output for model and covered-code paths
 tools/promote.sh                      # prod: evals gate, then a passed verify-weekly run (≤ 7 days); dev: prints verify:runtime

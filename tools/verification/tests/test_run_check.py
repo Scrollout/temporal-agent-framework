@@ -27,6 +27,7 @@ BOUNDS = {
             "runs": 6, "run_limit": 4, "worker_restarts": 4, "retries_per_step": 4,
             "kani_input_bytes": {"redact": 20}, "exhaustive_length": {"redact": 6}, "conformance_traces": 10000,
             "time_budget": {"total": "2h", "default": "30m"},
+            "part_budget": {"models": "1h"},
             "memory_budget": {"default": "6GiB"},
         },
     }
@@ -252,6 +253,8 @@ def test_committed_bounds_file_is_valid():
         (("full", "kani_input_bytes", "redact"), 8),  # below pr
         (("full", "exhaustive_length", "redact"), 4),  # below pr
         (("pr", "exhaustive_length", "redact"), 0),  # not a positive integer
+        (("full", "part_budget", "models"), "121m"),  # a weekly part above time_budget.total (SC-004, per job)
+        (("full", "part_budget", "models"), "1 hour"),  # not a duration
     ],
 )
 def test_bounds_rules(env, path, value):

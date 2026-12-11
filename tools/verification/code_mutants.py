@@ -14,7 +14,7 @@ reason. A timeout counts as killed (the test did not pass). Unviable mutants (no
 
 Output: one line per surviving mutant; the cargo-mutants log in results/code-mutants-<slice>.log; its
 outcome files in results/code-mutants/<slice>/mutants.out/; the report results/code-mutants-report.json
-(counts, failing and allowed survivors per slice).
+(counts, failing and allowed survivors per slice); with --only: results/code-mutants-report-<slice>.json.
 
 Usage:
   code_mutants.py [--only <slice>] [--config mutants/code.yaml] [--results-dir results]
@@ -241,7 +241,9 @@ def main(argv: list[str]) -> int:
             print(f"  note: allow entry {pattern!r} matched no survivor; remove it if the mutant is killed now")
         if failing:
             rc = 1
-    (args.results_dir / "code-mutants-report.json").write_text(
+    # One slice (a weekly part): its own report, so the parts of a local verify:full keep each report.
+    report = f"code-mutants-report-{args.only}.json" if args.only else "code-mutants-report.json"
+    (args.results_dir / report).write_text(
         json.dumps({"traces": env["CONFORMANCE_TRACES"], "slices": reports}, indent=2) + "\n", encoding="utf-8")
     return rc
 

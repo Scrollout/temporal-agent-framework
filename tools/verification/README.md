@@ -243,25 +243,54 @@ A plain Rust unit test in each slice checks the property of the Kani harness ins
 
 ## Weekly run (verify:full)
 
-`task verify:full` runs each check at profile `full`, one after the other, plus `verify:code-mutants`.
-`.github/workflows/verify-weekly.yml` runs it on `main` each Monday, and on demand (`gh workflow run verify-weekly.yml --ref main`).
-`tools/promote.sh prod` needs a passed job `verify-weekly` of at most 7 days (FR-023).
+`task verify:full` runs each weekly part at profile `full`, one after the other. The parts include `verify:code-mutants`.
+All parts in sequence take an estimated 150 to 170 min: above the 2 h limit of SC-004.
+So the 2 h limit applies to each part (one CI job), not to a local run of all parts.
 
-- Each task runs on after a failure. The exit code is the worst result (1, else 2, else 3).
-- If all checks pass, but the total is above `time_budget.total` (2 h): exit 2.
-- The workflow uploads only `results/*.json`, after the secret guard.
+| Part (`task verify:full-<part>`) | Tasks | `part_budget` | Job timeout |
+| --- | --- | --- | --- |
+| `models` | `ci-tools`, `model`, `history`, `model-mutants` | 60 min | 75 min |
+| `kani` | `kani`, `kani-mutants` | 90 min | 105 min |
+| `exhaustive` | `exhaustive`, `exhaustive-mutants` | 60 min | 75 min |
+| `conformance-control-api` | `conformance SLICE=control-api` | 50 min | 65 min |
+| `conformance-credential-broker` | `conformance SLICE=credential-broker` | 40 min | 55 min |
+| `conformance-agent-runtime` | `conformance SLICE=agent-runtime` | 40 min | 55 min |
+| `code-defects` | `code-defects` | 45 min | 60 min |
+| `code-mutants-control-api` | `code-mutants SLICE=control-api` | 105 min | 120 min |
+| `code-mutants-agent-runtime` | `code-mutants SLICE=agent-runtime` | 45 min | 60 min |
 
-Code mutants (`task verify:code-mutants`; one slice: `-- --only control-api`):
+- `.github/workflows/verify-weekly.yml` runs each part as a parallel job on `main` each Monday, and on demand.
+  On demand: `gh workflow run verify-weekly.yml --ref main`.
+- The final job `verify-weekly` passes only if each part passed. `tools/promote.sh prod` needs it, at most 7 days old (FR-023).
+- Budgets: `bounds.yaml` `full.part_budget`, each at most `time_budget.total` (2 h). The job timeout adds about 15 min for the setup.
+- `tests/test_weekly_parts.py` checks that the Taskfile parts, the part budgets, and the workflow matrix match.
+- Each task of a part runs on after a failure. The exit code is the worst result (1, else 2, else 3).
+- If all checks of a part pass, but the part is above its `part_budget`: exit 2.
+- `verify:full` runs the parts in sequence with the worst exit code. It has no total limit.
+- Each job uploads only `results/*.json` (artifact `verification-weekly-<part>`), after the secret guard.
+
+Code mutants (`task verify:code-mutants`; one slice: `SLICE=control-api`):
 
 - `code_mutants.py` runs cargo-mutants per slice of `mutants/code.yaml`, one mutant at a time (`--jobs 1`).
 - The test command is the conformance test of the slice, with `code_mutant_traces` traces (bounds.yaml).
 - Each Rust file in a `code` list of `properties.yaml` must be mutated or excluded with a reason. Else: exit 3.
 - If a mutant survives and no `allow` entry with a reason matches it: exit 1.
-- Report: `results/code-mutants-report.json`. Logs: `results/code-mutants-<slice>.log`.
+- Report: `results/code-mutants-report.json`; one slice: `results/code-mutants-report-<slice>.json`. Logs: `results/code-mutants-<slice>.log`.
 - cargo-mutants copies the slice to `<verify cache>/code-mutants-tmp` (`CODE_MUTANTS_TMPDIR`), not `/tmp`.
   A tmpfs `/tmp` holds the build in memory. Measured 2026-12-11: the copy filled an 8 GiB tmpfs.
 - Smoke run 2026-12-11 (control-api, 3 mutants, 100 traces): 207 s, peak 3.0 GiB.
   Cold baseline: 134 s build, 20 s test. Each mutant: 6 s build, then the test.
+
+## Counterexample reading (SC-005, T071)
+
+**Substitute, not a human measure.** No human maintainer was available. A fresh agent stood in for the reader.
+SC-005 (a maintainer reads a counterexample within 15 minutes) is not measured.
+
+- Date: 2026-12-11. One counterexample: `quint-safety-run-limit` (P-LIMIT-01), 9 steps, from one hidden seeded defect.
+- Reader input: the check output, the ITF trace, the checked model (defect name and header removed), this README, the repository.
+- Hidden from the reader: `mutants/`, `results/`, git history.
+- Result: pass in 12 s (limit 15 min). The reader named the property, the first wrong step (step 2), and the defect: the start lock is missing (`lock_starts.sql`, `RunStore::start`).
+- Limit: one model only, and an agent reads faster than a person. Repeat with a human maintainer per model when one is available.
 
 ## Escapes
 

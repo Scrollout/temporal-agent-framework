@@ -103,7 +103,7 @@ retries.[^plan]
   2 retries per step; the weekly bounds double each one.[^spec]
 * **Seeded defects**: each property needs at least one seeded defect that makes its check fail;
   otherwise CI blocks the merge.[^spec]
-* **Budgets**: the PR checks finish in under 10 minutes, the weekly checks in under 2 hours.[^spec]
+* **Budgets**: the PR checks finish in under 10 minutes, each weekly job of the full checks in under 2 hours (the weekly run is split into parallel jobs).[^spec]
 * **Slices stay independent**: a slice must not depend on a file outside the slice.[^spec]
 * **prod stays light**: prod runs only read-only checks; no synthetic runs, no history export,
   no model checks.[^spec]

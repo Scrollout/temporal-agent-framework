@@ -86,7 +86,8 @@ Each model file starts with a header block:
 | kani_input_bytes | map of harness → integer | Per harness, from research.md R4 (e.g. `redact`: `pr` = 12, `full` = 20). |
 | exhaustive_length | map of function → integer | Per bounded exhaustive test: the input length in symbols of its alphabet (research.md R4; e.g. `redact`: `pr` = 5, `full` = 6). `full` ≥ `pr`. |
 | conformance_traces | integer | Per component: `pr` ≥ 1,000 (SC-003); `full` ≥ 10,000. |
-| time_budget | map of check id → duration, plus `total` | `total`: `pr` ≤ 10 min, `full` ≤ 2 h (SC-004). |
+| time_budget | map of check id → duration, plus `total` | `total`: `pr` ≤ 10 min; `full` ≤ 2 h, per weekly part (SC-004). |
+| part_budget | map of weekly part → duration (`full` only) | Each ≤ `time_budget.total`. One weekly CI job per part (SC-004). |
 
 Each check has its own time budget inside the total. A check that exceeds its budget fails (FR-013).
 
