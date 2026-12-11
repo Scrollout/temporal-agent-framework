@@ -39,10 +39,10 @@ tasks:
         if [ -n "$untracked" ]; then echo "Not added to git: $untracked" >&2; exit 1; fi
 
   coverage:
-    desc: Run all tests with line coverage (cargo-llvm-cov); fail below 61% (measured 2026-12-11, minus 2 points). Needs cargo-llvm-cov 0.9.4
+    desc: Run all tests with line coverage (cargo-llvm-cov) over hand-written code (src/gen/ is generated); fail below 90% (measured 2026-12-11, minus 2 points). Needs cargo-llvm-cov 0.9.4
     cmds:
       - rustup component add llvm-tools-preview
-      - cargo llvm-cov --summary-only --fail-under-lines 61
+      - cargo llvm-cov --summary-only --ignore-filename-regex '/src/gen/' --fail-under-lines 90
 
   fuzz:
     desc: Fuzz the sse_parser target (cargo-fuzz, nightly) for FUZZ_SECONDS (default 60). A crash input goes to fuzz/artifacts/

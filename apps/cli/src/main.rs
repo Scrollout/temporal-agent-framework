@@ -279,6 +279,11 @@ impl Api {
                     Err(_) => status_error(status),
                 }
             }
+            // A declared status whose body is not the declared JSON, e.g. a proxy error page.
+            // Do not print the body: it is not an API message.
+            Error::InvalidResponsePayload(_, e) => {
+                CliError::new(format!("The API answer is not valid JSON: {e}"))
+            }
             other => CliError::new(format!("The API call failed: {other}")),
         }
     }

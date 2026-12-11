@@ -1250,3 +1250,65 @@ fn text_mode_keeps_the_error_prefix() {
         "error: Too many running runs. Wait for one to end. (429 Error)\n"
     );
 }
+
+#[test]
+fn get_of_a_failed_run_shows_the_failure_reason_and_end_time() {
+    let server = MockServer::start();
+    let mut run = run_body("failed");
+    run["failureReason"] = json!("The model is not reachable.");
+    run["endedAt"] = json!("2026-01-01T00:01:00Z");
+    mock_get(&server, run);
+    mock_output(&server);
+
+    let out = cli(&server.base_url(), &["get", RUN_ID]);
+
+    assert_eq!(out.status.code(), Some(3), "stderr: {}", stderr(&out));
+    let text = stdout(&out);
+    assert!(
+        text.contains("failure reason: The model is not reachable.\n"),
+        "{text}"
+    );
+    assert!(text.contains("ended: 2026-01-01T00:01:00Z\n"), "{text}");
+}
+
+#[test]
+fn an_api_error_with_a_body_that_is_not_json_exits_1_without_printing_the_body() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/runs");
+        then.status(500)
+            .header("content-type", "text/plain")
+            .body("boom");
+    });
+
+    let out = cli(&server.base_url(), &["run", "hi"]);
+
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out).contains("The API answer is not valid JSON"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!stderr(&out).contains("boom"), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+}
+
+#[test]
+fn an_undeclared_status_with_a_problem_body_shows_the_problem_detail() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/runs");
+        then.status(418)
+            .header("content-type", "application/json")
+            .json_body(problem(418, "The API is a teapot today."));
+    });
+
+    let out = cli(&server.base_url(), &["run", "hi"]);
+
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out).contains("The API is a teapot today. (418"),
+        "{}",
+        stderr(&out)
+    );
+}
