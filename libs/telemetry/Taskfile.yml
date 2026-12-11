@@ -20,8 +20,14 @@ tasks:
     desc: Run all tests
     cmd: cargo test
 
+  coverage:
+    desc: Run all tests with line coverage (cargo-llvm-cov); fail below 89% (measured 2026-12-11, minus 2 points). Needs cargo-llvm-cov 0.9.4
+    cmds:
+      - rustup component add llvm-tools-preview
+      - cargo llvm-cov --summary-only --fail-under-lines 89
+
   ci:
     desc: Everything CI runs for this component
     cmds:
       - task: lint
-      - task: test
+      - task: coverage

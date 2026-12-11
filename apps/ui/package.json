@@ -10,7 +10,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "lint": "tsc --noEmit && oxlint --type-aware --deny-warnings && prettier --check .",
-    "test": "vitest run --passWithNoTests",
+    "test": "vitest run --coverage --passWithNoTests",
     "test:e2e": "playwright test",
     "gen:api": "node scripts/gen-api.ts"
   },
@@ -21,6 +21,7 @@
     "@typespec/http": "1.18.0",
     "@typespec/http-client-js": "0.16.4",
     "@typespec/rest": "0.88.0",
+    "@vitest/coverage-v8": "^4.1.12",
     "fast-check": "^4.11.0",
     "jsdom": "~31.0.1",
     "oxlint": "1.97.0",

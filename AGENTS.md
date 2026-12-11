@@ -22,6 +22,7 @@ Temporal Agent Framework: a framework that runs Claude agents as durable Tempora
 - Install [OSV-Scanner](https://github.com/google/osv-scanner) at the version pinned in `.github/workflows/ci.yml` (`OSV_SCANNER_VERSION`) for `task vulns`.
 - Install [gitleaks](https://github.com/gitleaks/gitleaks) at the version pinned in `.github/workflows/ci.yml` (`GITLEAKS_VERSION`) for `task secrets`.
 - Install kubeconform, kube-linter, hadolint, zizmor, and Semgrep at the versions pinned in `.github/workflows/ci.yml` for the static analysis tasks.
+- Install cargo-llvm-cov at the version pinned in `.github/workflows/ci.yml` (`CARGO_LLVM_COV_VERSION`) for the coverage tasks.
 - Install cargo-deny at the version pinned in `.github/workflows/ci.yml` (`CARGO_DENY_VERSION`) for `task deps-policy`.
 - Install Schemathesis at the version pinned in `.github/workflows/ci.yml` (`SCHEMATHESIS_VERSION`) for `task control-api:api-fuzz`.
 - Dev cluster: k3s-apps (kube context `k3s-apps`), synced by ArgoCD. Setup and Secrets: `deploy/environments/dev/README.md`.
@@ -32,6 +33,7 @@ Run `task --list` from the repo root. It lists every task with a description, e.
 
 - Each component has its own `Taskfile.yml`. In a component directory, `task <name>` works too.
 - `task <component>:ci` runs exactly what CI runs for that component. CI calls the same tasks.
+- Coverage: `task <rust-component>:coverage` (cargo-llvm-cov) and `npm test` (vitest) fail below a line minimum. `task <component>:ci` runs them.
 - To change a build, lint, or test command: edit the Taskfile, not `ci.yml` or this file.
 - `task checks` runs the repository checks: contracts, knowledge, no SQL in Rust code, config rollout, network API address, promote gating, CI change detection, shellcheck, known vulnerabilities (`task vulns`), committed secrets (`task secrets`).
   Static analysis: Kubernetes manifests (`task k8s-manifests`), Containerfiles (`task containerfiles`), workflows (`task workflows`), Semgrep (`task sast`), Rust dependency policy (`task deps-policy`).

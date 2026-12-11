@@ -37,6 +37,8 @@ env:
   SEMGREP_VERSION: 1.189.0
   SCHEMATHESIS_VERSION: 4.35.3
   CARGO_DENY_VERSION: 0.22.3
+  CARGO_LLVM_COV_VERSION: 0.9.4
+  CARGO_LLVM_COV_SHA256: bbb821cd0a04d712d80a667724b86139373fdf534e51cdbf158ece6d90613267 # cargo-llvm-cov-x86_64-unknown-linux-musl.tar.gz
   CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c # cargo-deny-<v>-x86_64-unknown-linux-musl.tar.gz
   # gitleaks pin. The checksum is the SHA256 of gitleaks_<version>_linux_x64.tar.gz of that release.
   GITLEAKS_VERSION: 8.30.1
@@ -111,6 +113,14 @@ jobs:
         with:
           version: ${{ env.TASK_VERSION }}
           checksum: ${{ env.TASK_SHA256 }}
+      # The ci task runs the tests under cargo-llvm-cov with a line-coverage minimum.
+      - name: Install cargo-llvm-cov
+        working-directory: .
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/llvm-cov.tar.gz" \
+            "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v${CARGO_LLVM_COV_VERSION}/cargo-llvm-cov-x86_64-unknown-linux-musl.tar.gz"
+          echo "${CARGO_LLVM_COV_SHA256}  $RUNNER_TEMP/llvm-cov.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/llvm-cov.tar.gz" -C "$HOME/.cargo/bin"
       # Lint and test. The Taskfile starts PostgreSQL (control-api, credential-broker) and sets up the
       # Temporal dev server (agent-runtime) where the tests need them.
       - run: task ci

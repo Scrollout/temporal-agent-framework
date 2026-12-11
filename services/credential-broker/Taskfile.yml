@@ -37,8 +37,15 @@ tasks:
     deps: [runner-deps]
     cmd: ../../tools/with-postgres.sh CREDENTIAL_BROKER_TEST_DATABASE_URL cargo test
 
+  coverage:
+    desc: Run all tests with line coverage (cargo-llvm-cov); fail below 81% (measured 2026-12-11, minus 2 points). Needs cargo-llvm-cov 0.9.4
+    deps: [runner-deps]
+    cmds:
+      - rustup component add llvm-tools-preview
+      - ../../tools/with-postgres.sh CREDENTIAL_BROKER_TEST_DATABASE_URL cargo llvm-cov --summary-only --fail-under-lines 81
+
   ci:
     desc: Everything CI runs for this component
     cmds:
       - task: lint
-      - task: test
+      - task: coverage
