@@ -239,6 +239,17 @@ A plain Rust unit test in each slice checks the property of the Kani harness ins
   It runs the same trace again before the report. Run it again: `QUINT_SEED=<seed> task conformance` in the slice.
 - `task verify:code-defects`: each patch in `code-mutants/` must make its slice test fail.
 
+## Escapes
+
+An escape is a defect in a property that a check claims to cover.
+It counts if it reaches `main` or an environment (SC-007).
+
+- File one GitHub issue per escape with the label `verification-escape`.
+- Record the property id, e.g. `P-RUN-01`, and the check id, e.g. `quint-safety-run-store`.
+- Record how it escaped, e.g. the model omits a step, the bounds are too small, or the check is wrong.
+- Record the fix: a new property or seeded defect, a model change, larger bounds, or a check fix.
+- Link the commit of the new property or seeded defect. Close the issue within one release.
+
 ## Coverage: current state
 
 User Story 1 set 14 properties to `proved`. User Story 3 set P-FN-01 to P-FN-04 to `bounded` (2026-12-11).

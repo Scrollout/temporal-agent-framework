@@ -1,6 +1,6 @@
 # Single entry point for local runs and CI. `task --list` shows every task.
 # Each component has its own Taskfile.yml and runs on its own (ADR-0006); this file includes them.
-# e.g. `task control-api:test`, `task ui:lint`, `task control-api:api:ci`.
+# e.g. `task control-api:test`, `task ui:lint`, `task control-api:api:ci`, `task verify:coverage`.
 # CI calls the same tasks (.github/workflows/ci.yml); the Task version is pinned there (TASK_VERSION).
 version: "3"
 
@@ -138,7 +138,7 @@ tasks:
     cmd: python3 tools/knowledge-graph.py knowledge
 
   checks:
-    desc: All repository-level checks
+    desc: All repository-level checks (light). Formal checks run apart: task verify (tools from task verify:setup)
     cmds:
       - task: contracts
       - task: knowledge
