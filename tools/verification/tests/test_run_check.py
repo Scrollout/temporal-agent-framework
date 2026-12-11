@@ -21,11 +21,13 @@ BOUNDS = {
             "runs": 3, "run_limit": 2, "worker_restarts": 2, "retries_per_step": 2,
             "kani_input_bytes": {"redact": 12}, "conformance_traces": 1000,
             "time_budget": {"total": "10m", "default": "2m", "slow-check": "1s"},
+            "memory_budget": {"default": "4GiB", "greedy-check": "200MiB"},
         },
         "full": {
             "runs": 6, "run_limit": 4, "worker_restarts": 4, "retries_per_step": 4,
             "kani_input_bytes": {"redact": 20}, "conformance_traces": 10000,
             "time_budget": {"total": "2h", "default": "30m"},
+            "memory_budget": {"default": "6GiB"},
         },
     }
 }
@@ -246,3 +248,92 @@ def test_bounds_rules(env, path, value):
     p.write_text(yaml.safe_dump(bad), encoding="utf-8")
     with pytest.raises(run_check.UsageError):
         run_check.load_bounds(p)
+
+
+# Memory budget: an RSS watchdog over the process session of the check (no cgroup), and RLIMIT_AS on request.
+ALLOCATE = "import time; b = bytearray(400 * 1024 * 1024); b[::4096] = b'x' * len(b[::4096]); time.sleep(20)"
+
+
+def test_memory_budget_exceeded_exits_2_with_reason_memory(env):
+    start = time.monotonic()
+    out = run(env, *py(ALLOCATE), check_id="greedy-check")
+    assert time.monotonic() - start < 15
+    assert out.returncode == 2
+    assert LINE_RE.match(out.stdout.splitlines()[0])["status"] == "timeout"
+    r = result(env, "greedy-check")
+    assert r["status"] == "timeout" and r["category"] == "environment"
+    assert r["limit"] == "memory" and "memory" in r["reason"]
+    assert r["memory_budget_bytes"] == 200 * 1024**2
+    assert r["peak_memory_bytes"] > 200 * 1024**2
+
+
+def test_memory_budget_counts_grandchildren(env):
+    code = f"import subprocess, sys; subprocess.run([sys.executable, '-c', {ALLOCATE!r}])"
+    out = run(env, *py(code), check_id="greedy-check")
+    assert out.returncode == 2
+    assert result(env, "greedy-check")["limit"] == "memory"
+
+
+def test_memory_option_overrides_bounds(env):
+    out = run(env, "--memory", "200MiB", *py(ALLOCATE))
+    assert out.returncode == 2
+    assert result(env)["limit"] == "memory"
+
+
+def test_peak_memory_is_recorded_on_pass(env):
+    out = run(env, *py("b = bytearray(50 * 1024 * 1024); b[::4096] = b'x' * len(b[::4096])"))
+    assert out.returncode == 0
+    r = result(env)
+    assert r["limit"] is None and r["memory_budget_bytes"] == 4 * 1024**3
+    assert r["peak_memory_bytes"] >= 50 * 1024**2
+
+
+def test_timeout_has_limit_time(env):
+    run(env, *py("import time; time.sleep(30)"), check_id="slow-check")
+    assert result(env, "slow-check")["limit"] == "time"
+
+
+def test_rlimit_as_is_inherited_by_the_check(env):
+    code = "import resource; print('as', resource.getrlimit(resource.RLIMIT_AS)[0])"
+    out = run(env, "--rlimit-as", "--memory", "1GiB", *py(code))
+    assert out.returncode == 0
+    assert f"as {1024**3}" in (env / "results" / "demo-check.log").read_text(encoding="utf-8")
+
+
+def test_allocation_failure_under_rlimit_as_is_a_memory_result(env):
+    out = run(env, "--rlimit-as", "--memory", "300MiB", *py("b = bytearray(1024 * 1024 * 1024)"))
+    assert out.returncode == 2
+    r = result(env)
+    assert r["status"] == "timeout" and r["limit"] == "memory"
+
+
+def test_parse_size():
+    assert run_check.parse_size("512MiB") == 512 * 1024**2
+    assert run_check.parse_size("4GiB") == 4 * 1024**3
+    with pytest.raises(ValueError):
+        run_check.parse_size("4G")
+
+
+def test_committed_bounds_file_has_memory_budgets():
+    bounds = run_check.load_bounds(TOOL_DIR / "bounds.yaml")
+    assert run_check.parse_size(bounds["pr"]["memory_budget"]["default"]) == 4 * 1024**3
+    assert run_check.parse_size(bounds["full"]["memory_budget"]["default"]) == 6 * 1024**3
+
+
+@pytest.mark.parametrize("profile", ["pr", "full"])
+def test_memory_budget_needs_a_default(env, profile):
+    bad = yaml.safe_load(yaml.safe_dump(BOUNDS))
+    bad["profiles"][profile]["memory_budget"] = {"some-check": "1GiB"}
+    p = env / "bad.yaml"
+    p.write_text(yaml.safe_dump(bad), encoding="utf-8")
+    with pytest.raises(run_check.UsageError):
+        run_check.load_bounds(p)
+
+
+def test_check_does_not_start_without_enough_available_memory(env):
+    out = run(env, "--memory", "65536GiB", *py("print('started')"))
+    assert out.returncode == 3
+    r = result(env)
+    assert r["status"] == "not_run" and r["category"] == "environment"
+    assert "available memory" in r["reason"]
+    assert not (env / "results" / "demo-check.log").exists()

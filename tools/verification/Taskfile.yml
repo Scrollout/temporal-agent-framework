@@ -13,6 +13,13 @@ vars:
     sh: p="${VERIFY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/temporal-verify}/venv/bin/python"; if [ -x "$p" ]; then echo "$p"; else echo python3; fi
   BIN: '{{.CACHE}}/bin'
   PROFILE: '{{.PROFILE | default "pr"}}'
+  # The Quint model checks of User Story 1 (model_check.py; `model_check.py list` prints them with kind and properties).
+  MODEL_SAFETY_CHECKS: >-
+    quint-safety-run-store quint-safety-run-limit quint-safety-run-tokens quint-safety-run-audit
+    quint-safety-run-workflow quint-safety-run-workflow-legacy quint-safety-run-lifecycle
+  MODEL_LIVENESS_CHECKS: quint-liveness-run-lifecycle
+  # The check ids of kani.yaml (User Story 3).
+  KANI_CHECKS: kani-redact kani-is-sensitive-field kani-sanitize-reason kani-token-validation kani-header-extraction
 
 # Task ignores PATH in `env:`. run_check.py puts VERIFY_BIN first on the PATH of each check.
 # Outside run_check.py, call a pinned tool as {{.BIN}}/<tool>.
@@ -20,6 +27,13 @@ env:
   VERIFY_BIN: '{{.BIN}}'
   QUINT_HOME: '{{.CACHE}}/quint-home'
   KANI_HOME: '{{.CACHE}}/kani-home'
+  # Memory caps (README.md "Memory budget"). run_check.py also kills a check above its memory_budget.
+  # The JVM tools (Apalache, TLC through Quint) get a fixed heap, so they stay below the 4 GiB pr budget.
+  # Use _JAVA_OPTIONS, not JAVA_TOOL_OPTIONS: Quint starts TLC with -Xmx8G and Apalache with -Xmx4096m on the
+  # command line. The command line overrides JAVA_TOOL_OPTIONS; _JAVA_OPTIONS overrides the command line.
+  _JAVA_OPTIONS: -Xmx3g -Xss16m -XX:MaxMetaspaceSize=512m -XX:ReservedCodeCacheSize=128m
+  # Parallel Rust compile jobs (Kani, cargo-mutants): each rustc job can use more than 1 GiB.
+  CARGO_BUILD_JOBS: "4"
 
 tasks:
   default:
@@ -37,6 +51,9 @@ tasks:
       - task: test
       - cmd: '{{.PYTHON}} coverage.py'
         ignore_error: true
+      - task: model
+      - task: kani
+      - task: mutants
       - task: secret-guard
 
   full:
@@ -48,16 +65,54 @@ tasks:
     cmd: '{{.PYTHON}} coverage.py'
 
   model:
-    desc: "Quint safety (Apalache) and liveness (TLC) on all models, e.g. task verify:model PROFILE=pr (T023)"
-    cmds: [{task: todo, vars: {NAME: model, BY: "T023"}}]
+    desc: "Quint models: safety and liveness with TLC (exhaustive), at the bounds of PROFILE, e.g. task verify:model PROFILE=pr (T023)"
+    # One run_check.py check per model check. Each check runs on; the exit code is the worst result
+    # (1 property failure, else 2 time budget, else 3 environment). A failure prints the counterexample table.
+    # Engine: README.md "Model checks" (TLC, not Apalache: measured).
+    cmd: |
+      rc=0
+      for id in {{.MODEL_SAFETY_CHECKS}}; do
+        {{.PYTHON}} run_check.py --id "$id" --kind model_safety --task "task verify:model" --profile {{.PROFILE}} \
+          --counterexample "results/$id.itf.json" -- {{.PYTHON}} model_check.py check "$id" \
+          || { c=$?; case "$rc$c" in 0*|21|31|32) rc=$c;; esac; }
+      done
+      for id in {{.MODEL_LIVENESS_CHECKS}}; do
+        {{.PYTHON}} run_check.py --id "$id" --kind model_liveness --task "task verify:model" --profile {{.PROFILE}} \
+          --counterexample "results/$id.itf.json" -- {{.PYTHON}} model_check.py check "$id" \
+          || { c=$?; case "$rc$c" in 0*|21|31|32) rc=$c;; esac; }
+      done
+      exit $rc
+
+  model-mutants:
+    desc: Each model mutant (mutants/P-*/*.qnt) must fail its check (T018, FR-015)
+    cmd: >-
+      {{.PYTHON}} run_check.py --id quint-mutants --kind mutation --task "task verify:mutants" --profile {{.PROFILE}}
+      -- {{.PYTHON}} mutants.py
 
   mutants:
     desc: Each model mutant and each Kani mutant must fail its check (T018, T041)
-    cmds: [{task: todo, vars: {NAME: mutants, BY: "T018, T041"}}]
+    # The model part (T018), then the Kani part (T041).
+    cmds:
+      - task: model-mutants
+      - task: kani-mutants
 
   kani:
-    desc: "All Kani harnesses, e.g. task verify:kani PROFILE=pr (T041)"
-    cmds: [{task: todo, vars: {NAME: kani, BY: "T041"}}]
+    desc: "All Kani harnesses (kani.yaml) at the bounds of PROFILE, e.g. task verify:kani PROFILE=pr (T041)"
+    # One run_check.py check per kani.yaml check. Each check runs on; the exit code is the worst result
+    # (1 property failure, else 2 time budget, else 3 environment). Failing inputs: escaped hex only (FR-016a).
+    cmd: |
+      rc=0
+      for id in {{.KANI_CHECKS}}; do
+        {{.PYTHON}} run_check.py --id "$id" --kind function_proof --task "task verify:kani" --profile {{.PROFILE}} \
+          -- {{.PYTHON}} kani_check.py check "$id" || { c=$?; case "$rc$c" in 0*|21|31|32) rc=$c;; esac; }
+      done
+      exit $rc
+
+  kani-mutants:
+    desc: Each Kani mutant (mutants/kani.yaml) must fail its harness (T041, FR-015)
+    cmd: >-
+      {{.PYTHON}} run_check.py --id kani-mutants --kind mutation --task "task verify:mutants" --profile {{.PROFILE}}
+      -- {{.PYTHON}} kani_check.py mutants
 
   conformance:
     desc: "Model-based conformance tests of control-api, credential-broker, agent-runtime, e.g. task verify:conformance PROFILE=pr (T031)"
@@ -76,8 +131,8 @@ tasks:
     cmds: [{task: todo, vars: {NAME: code-defects, BY: "T026"}}]
 
   release-clean:
-    desc: No release build contains a seeded defect (T042)
-    cmds: [{task: todo, vars: {NAME: release-clean, BY: "T042"}}]
+    desc: "No release build contains a seeded defect: builds each release binary, then looks for kani_mutant, each mutant id, and each harness name (T042, FR-015a)"
+    cmd: ./release_clean.sh
 
   probe:
     desc: "Read the invariant and health endpoints, e.g. task verify:probe -- --context <ctx> --environment <env> (T056)"

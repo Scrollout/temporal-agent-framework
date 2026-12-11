@@ -7,6 +7,10 @@
 #   time_budget.<check-id>: the budget of one check. time_budget.default: each check without its own entry.
 #   time_budget.total: the budget of all checks of the profile together (SC-004).
 #   The user stories add an entry for each new check. Durations: <n>s, <n>m, or <n>h.
+# Memory: each check has a memory budget. If the check processes together use more resident memory: the check
+#   fails with exit 2, limit "memory" (run_check.py). memory_budget.default: each check without its own entry.
+#   memory_budget.<check-id>: the budget of one check. Sizes: <n>MiB or <n>GiB.
+#   The JVM tools (Apalache, TLC) also get a heap cap through JAVA_TOOL_OPTIONS (Taskfile.yml, README.md).
 profiles:
   pr:
     runs: 3
@@ -24,6 +28,22 @@ profiles:
     time_budget:
       total: 10m
       default: 2m
+      # User Story 1 (model_check.py, mutants.py). Measured 2026-12-11 on 8 cores, with the JVM heap cap
+      # (Taskfile.yml _JAVA_OPTIONS), in seconds and peak MiB: run-store 5 / 637, run-limit 6 / 656,
+      # run-tokens 6 / 618, run-audit 5 / 759, run-workflow 7 / 1520, run-workflow-legacy 19 / 1104,
+      # run-lifecycle 50 / 2696 (proof and simulation), liveness-run-lifecycle 43 / 2231,
+      # quint-mutants (19 mutants) 134 / 1770. verify:model total 143 s.
+      quint-safety-run-store: 1m
+      quint-safety-run-limit: 1m
+      quint-safety-run-tokens: 1m
+      quint-safety-run-audit: 1m
+      quint-safety-run-workflow: 1m
+      quint-safety-run-workflow-legacy: 90s
+      quint-safety-run-lifecycle: 3m
+      quint-liveness-run-lifecycle: 2m
+      quint-mutants: 5m
+    memory_budget:
+      default: 4GiB
   full:
     runs: 6
     run_limit: 4
@@ -39,3 +59,5 @@ profiles:
     time_budget:
       total: 2h
       default: 30m
+    memory_budget:
+      default: 6GiB

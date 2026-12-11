@@ -240,5 +240,7 @@ def test_committed_files_parse():
     ids = [p["id"] for p in data["properties"]]
     assert len(ids) == 19 and len(set(ids)) == 19
     errs = coverage.validate(data, table, TOOL_DIR.parent.parent)
-    # Only the gaps that the stories close may remain: no check, no mutant.
-    assert all(("no check" in e or "no mutant" in e) for e in errs), errs
+    # Only the gaps that the stories close may remain: no check, no mutant, and a level without a check of
+    # its kind (the runtime checks of dev, test, and prod: invariant probes and history validation).
+    gaps = ("no check", "no mutant", "but the levels table gives none of its check kinds")
+    assert all(any(g in e for g in gaps) for e in errs), errs

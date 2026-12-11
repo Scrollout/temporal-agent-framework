@@ -6,7 +6,8 @@ and writes one result: tools/verification/results/<check-id>.json (data-model.md
 
 Usage:
   run_check.py --id <check-id> --kind <kind> --task "<task>" --profile <pr|full|runtime>
-               [--seed N] [--budget 2m] [--counterexample PATH] -- <command> [args...]
+               [--seed N] [--budget 2m] [--memory 4GiB] [--rlimit-as] [--counterexample PATH]
+               -- <command> [args...]
   run_check.py --id <check-id> --kind <kind> --task "<task>" --profile <profile> --not-run "<reason>"
 
 stdout: one line `<check-id> <status> <duration> <bounds> seed=<seed>`.
@@ -18,11 +19,24 @@ The check gets these environment variables:
   VERIFY_BOUNDS   the bound profile from bounds.yaml as JSON ({} for runtime)
   PATH            with $VERIFY_BIN first, if set (the cache bin of setup.sh; the Taskfile sets it)
 
+Memory budget (bounds.yaml memory_budget; --memory overrides it):
+  A watchdog sums the resident memory (RSS) of all processes of the check session every 0.1 s.
+  If the sum exceeds the budget: the watchdog kills the session. Subprocesses (e.g. JVM, CBMC) count too.
+  It needs no cgroup. The result records the peak in peak_memory_bytes.
+  If the available memory (MemAvailable) is below the budget: the check does not start (not_run, exit 3).
+  --rlimit-as also sets RLIMIT_AS (address space) to the budget. Subprocesses inherit it.
+  Use it only for native tools, e.g. CBMC. Node (Quint) and the JVM reserve far more address space than
+  they use: Quint does not start below 64 GiB of address space (measured 2026-12-11).
+  If the check output ends with an allocation failure (e.g. MemoryError, std::bad_alloc, OutOfMemoryError):
+  the result is a memory result too.
+
 Result status and exit code:
   pass     0  the check exited 0
   fail     1  the check exited non-zero (not 3), or its output has a secret marker (FR-016a)
-  timeout  2  the check exceeded its budget (an environment result, FR-014)
-  not_run  3  --not-run, the check exited 3, or its command is missing (an environment result)
+  timeout  2  the check exceeded its time budget (limit "time") or its memory budget (limit "memory");
+              an environment result (FR-014)
+  not_run  3  --not-run, the check exited 3, its command is missing, or the available memory is below the
+              memory budget (an environment result)
 Usage errors (e.g. an unknown kind, a bad bounds.yaml) exit 3 and write no result.
 """
 
@@ -34,6 +48,7 @@ import json
 import os
 import random
 import re
+import resource
 import signal
 import subprocess
 import sys
@@ -57,6 +72,12 @@ FR_012A_MINIMUM = {"runs": 3, "run_limit": 2, "worker_restarts": 2, "retries_per
 MIN_TRACES = {"pr": 1000, "full": 10000}  # SC-003
 MAX_TOTAL = {"pr": 600, "full": 7200}  # SC-004
 OUTPUT_TAIL_LINES = 200
+WATCH_INTERVAL = 0.1  # seconds between two memory samples
+PAGE_SIZE = os.sysconf("SC_PAGE_SIZE")
+OOM_MARKERS = re.compile(
+    rb"MemoryError|std::bad_alloc|OutOfMemoryError|out of memory|Out of memory|Cannot allocate memory"
+)
+OOM_TAIL_BYTES = 8192
 EXIT = {"pass": 0, "fail": 1, "timeout": 2, "not_run": 3}
 
 
@@ -70,6 +91,43 @@ def parse_duration(text: str) -> int:
     if not m:
         raise ValueError(f"bad duration {text!r}; use <n>s, <n>m, or <n>h")
     return int(m[1]) * {"s": 1, "m": 60, "h": 3600}[m[2]]
+
+
+def parse_size(text: str) -> int:
+    """'512MiB', '4GiB' -> bytes."""
+    m = re.fullmatch(r"(\d+)(MiB|GiB)", str(text).strip())
+    if not m:
+        raise ValueError(f"bad size {text!r}; use <n>MiB or <n>GiB")
+    return int(m[1]) * {"MiB": 1024**2, "GiB": 1024**3}[m[2]]
+
+
+def available_memory() -> int | None:
+    """MemAvailable of /proc/meminfo in bytes (None if unknown)."""
+    try:
+        with open("/proc/meminfo", encoding="ascii") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except OSError:
+        pass
+    return None
+
+
+def session_rss(sid: int) -> int:
+    """The resident memory in bytes of all processes of session sid."""
+    total = 0
+    for entry in os.scandir("/proc"):
+        if not entry.name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry.name}/stat", "rb") as f:
+                fields = f.read().rsplit(b")", 1)[1].split()
+        except OSError:
+            continue
+        # After the command name: state ppid pgrp session ... rss is the 22nd field.
+        if int(fields[3]) == sid:
+            total += int(fields[21]) * PAGE_SIZE
+    return total
 
 
 def load_bounds(path: Path) -> dict:
@@ -106,6 +164,14 @@ def load_bounds(path: Path) -> dict:
                 errors.append(f"{name}.time_budget.total is above {MAX_TOTAL[name]} s (SC-004)")
         except ValueError as e:
             errors.append(f"{name}.time_budget: {e}")
+        memory = profile.get("memory_budget") or {}
+        try:
+            for value in memory.values():
+                parse_size(value)
+            if "default" not in memory:
+                errors.append(f"{name}.memory_budget needs default")
+        except ValueError as e:
+            errors.append(f"{name}.memory_budget: {e}")
     if errors:
         raise UsageError(f"bounds file {path}: " + "; ".join(errors))
     return profiles
@@ -148,6 +214,9 @@ def parse_args(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
     p.add_argument("--profile", required=True)
     p.add_argument("--seed", type=int)
     p.add_argument("--budget", help="time budget, e.g. 90s, 2m; default from bounds.yaml")
+    p.add_argument("--memory", help="memory budget, e.g. 512MiB, 4GiB; default from bounds.yaml")
+    p.add_argument("--rlimit-as", dest="rlimit_as", action="store_true",
+                   help="also limit the address space to the memory budget (native tools only)")
     p.add_argument("--counterexample", type=Path, help="path where the check writes its counterexample")
     p.add_argument("--not-run", dest="not_run", help="write a not_run result with this reason; run nothing")
     p.add_argument("--bounds-file", type=Path, default=TOOL_DIR / "bounds.yaml")
@@ -166,27 +235,64 @@ def parse_args(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
         raise UsageError("give a command after `--`, or --not-run <reason>")
     if args.profile == "runtime" and args.budget is None and args.not_run is None:
         raise UsageError("--profile runtime needs --budget")
+    if args.profile == "runtime" and args.rlimit_as and args.memory is None:
+        raise UsageError("--rlimit-as with --profile runtime needs --memory")
     return args, command
 
 
-def run_command(command: list[str], env: dict, budget: int, log_path: Path) -> tuple[str, int | None, str | None]:
-    """Run the command with its output in the log. Return (status, child exit code, reason)."""
+def run_command(
+    command: list[str], env: dict, budget: int, memory: int | None, rlimit_as: bool, log_path: Path
+) -> tuple[str, int | None, str | None, str | None, int]:
+    """Run the command with its output in the log.
+
+    Return (status, child exit code, reason, limit, peak memory in bytes).
+    """
+
+    def limit_address_space():
+        resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
+
+    peak = 0
     with log_path.open("wb") as log:
         try:
-            proc = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+            proc = subprocess.Popen(
+                command, stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True,
+                preexec_fn=limit_address_space if rlimit_as and memory else None,
+            )
         except (FileNotFoundError, PermissionError) as e:
-            return "not_run", None, f"command not found or not executable: {command[0]} ({e.strerror})"
-        try:
-            code = proc.wait(timeout=budget)
-        except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
-            return "timeout", None, f"exceeded the time budget of {budget} s (FR-013)"
+            return "not_run", None, f"command not found or not executable: {command[0]} ({e.strerror})", None, 0
+        deadline = time.monotonic() + budget if budget else None
+        while True:
+            try:
+                code = proc.wait(timeout=WATCH_INTERVAL)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+            rss = session_rss(proc.pid)
+            peak = max(peak, rss)
+            over_memory = memory is not None and rss > memory
+            if over_memory or (deadline is not None and time.monotonic() > deadline):
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+                if over_memory:
+                    reason = f"exceeded the memory budget of {memory // 1024**2} MiB (RSS {rss // 1024**2} MiB)"
+                    return "timeout", None, reason, "memory", peak
+                return "timeout", None, f"exceeded the time budget of {budget} s (FR-013)", "time", peak
+    # A short check can end before the first sample: take the largest single process too (ru_maxrss is in KiB).
+    peak = max(peak, resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * 1024)
+    # Kill what the check left behind in its session (e.g. a JVM server of Quint).
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
     if code == 0:
-        return "pass", code, None
+        return "pass", code, None, None, peak
     if code == 3:
-        return "not_run", code, "the check exited 3 (exit 3: usage or environment error, e.g. a missing tool)"
-    return "fail", code, None
+        return "not_run", code, "the check exited 3 (exit 3: usage or environment error, e.g. a missing tool)", None, peak
+    with log_path.open("rb") as f:
+        f.seek(max(0, log_path.stat().st_size - OOM_TAIL_BYTES))
+        if OOM_MARKERS.search(f.read()):
+            return "timeout", code, "the check ran out of memory (allocation failure in its output)", "memory", peak
+    return "fail", code, None, None, peak
 
 
 def main(argv: list[str]) -> int:
@@ -201,7 +307,14 @@ def main(argv: list[str]) -> int:
             budget = parse_duration(table.get(args.id, table["default"]))
         else:
             budget = 0
-    except (UsageError, ValueError) as e:
+        if args.memory is not None:
+            memory = parse_size(args.memory)
+        elif args.profile != "runtime":
+            table = bounds["memory_budget"]
+            memory = parse_size(table.get(args.id, table["default"]))
+        else:
+            memory = None
+    except (UsageError, ValueError, KeyError) as e:
         print(f"run_check: error: {e}", file=sys.stderr)
         return 3
 
@@ -216,16 +329,24 @@ def main(argv: list[str]) -> int:
     started = dt.datetime.now(dt.timezone.utc)
     t0 = time.monotonic()
     child_code = None
+    limit = None
+    peak = 0
     log: Path | None = None
+    available = available_memory() if memory is not None and args.not_run is None else None
     if args.not_run is not None:
         status, reason = "not_run", args.not_run
+        log_path.unlink(missing_ok=True)
+    elif available is not None and available < memory:
+        # Do not start a check that can push the machine out of memory (e.g. another heavy job runs).
+        status = "not_run"
+        reason = f"available memory {available // 1024**2} MiB is below the memory budget {memory // 1024**2} MiB"
         log_path.unlink(missing_ok=True)
     else:
         env = dict(os.environ, QUINT_SEED=str(seed), VERIFY_PROFILE=args.profile, VERIFY_BOUNDS=json.dumps(bounds))
         if env.get("VERIFY_BIN"):
             # The pinned tools of setup.sh come first. Task ignores PATH in `env:`, so it sets VERIFY_BIN.
             env["PATH"] = env["VERIFY_BIN"] + os.pathsep + env.get("PATH", "")
-        status, child_code, reason = run_command(command, env, budget, log_path)
+        status, child_code, reason, limit, peak = run_command(command, env, budget, memory, args.rlimit_as, log_path)
         log = log_path
         leaked = find_markers(log_path.read_bytes())
         if args.counterexample and args.counterexample.exists():
@@ -236,7 +357,7 @@ def main(argv: list[str]) -> int:
             log = None
             if args.counterexample and args.counterexample.exists():
                 args.counterexample.unlink()
-            status, reason = "fail", "secret marker in the check output; output deleted (FR-016a)"
+            status, reason, limit = "fail", "secret marker in the check output; output deleted (FR-016a)", None
     duration = time.monotonic() - t0
 
     result = {
@@ -253,6 +374,9 @@ def main(argv: list[str]) -> int:
         "started_at": started.isoformat(timespec="seconds"),
         "duration_seconds": round(duration, 3),
         "budget_seconds": budget,
+        "limit": limit,
+        "memory_budget_bytes": memory,
+        "peak_memory_bytes": peak,
         "bounds": bounds,
         "tool_versions": tool_versions(args.ci_yml),
         "command": command,
@@ -269,7 +393,7 @@ def main(argv: list[str]) -> int:
     (args.results_dir / f"{args.id}.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
 
     line = f"{args.id} {status} {duration:.1f}s {bounds_label(args.profile, bounds)} seed={seed}"
-    if status == "not_run":
+    if status == "timeout" or status == "not_run":
         line += f" reason={json.dumps(reason)}"
     print(line, flush=True)
     if status in ("fail", "timeout") and log is not None:

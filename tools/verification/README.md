@@ -39,11 +39,20 @@ Notes:
 | Path | Content |
 | --- | --- |
 | `properties.yaml` | The coverage list (FR-010): the checks and the properties of data-model.md. |
-| `bounds.yaml` | Bound profiles `pr` and `full`, and the time budget of each check (FR-012a, FR-013). |
+| `bounds.yaml` | Bound profiles `pr` and `full`, and the time and memory budget of each check (FR-012a, FR-013). |
 | `coverage.py` | `task verify:coverage`. |
-| `run_check.py` | Runs one check: budget, seed, result file, exit code. |
+| `run_check.py` | Runs one check: time and memory budget, seed, result file, exit code. |
+| `model_check.py` | Runs one Quint model check (`task verify:model`); `model_check.py list` prints the checks (User Story 1). |
+| `counterexample.py` | Prints a counterexample as a table of steps: action, component, changed variables (FR-004). |
+| `mutants.py` | Runs the model mutants of `mutants/P-*/` (`task verify:mutants`). |
+| `mutants/P-<property>/*.qnt` | One model mutant per file: a seeded defect that the check of its property must find (FR-015). |
+| `protocol/run_lifecycle.qnt` | The protocol model: the three component models together (User Story 1). |
 | `secret_guard.py` | Fails on `rtk_` or `sk-ant-` in a result, trace, or input file (`task verify:secret-guard`). Prints bytes as escaped hex (FR-016a). |
 | `setup.sh` | `task verify:setup`. |
+| `kani.yaml` | The Kani checks: slice, input bound key, harnesses, unwind limits (User Story 3). |
+| `kani_check.py` | Runs the harnesses of one Kani check, or the Kani mutants (`task verify:kani`, `task verify:mutants`). |
+| `mutants/kani.yaml` | The Kani mutants: `#[cfg(kani_mutant = "<id>")]` variants and the harness each must fail (FR-015). |
+| `release_clean.sh` | `task verify:release-clean`: no release binary holds a mutant name or a harness name (FR-015a). |
 | `tests/` | pytest tests of the Python tools: `task verify:test`. |
 | `results/` | One JSON file and one log per check. Git ignores it. CI uploads it as `verification-results` (30 days). |
 
@@ -78,7 +87,7 @@ prod runs light, read-only checks only: invariant probes (counts per property) a
 | --- | --- |
 | 0 | All checks passed within their bounds and budgets. |
 | 1 | A property failed, a mutant survived, a conformance step differed, or a probe count is above 0. |
-| 2 | A check exceeded its time budget. This is an environment result, apart from property results. |
+| 2 | A check exceeded its time budget or its memory budget. This is an environment result, apart from property results. |
 | 3 | Usage or environment error, e.g. a missing tool or a wrong version. |
 
 Task reports each failed command as exit 201. Run `task -x verify:<name>` to get the exit code of the check.
@@ -97,15 +106,74 @@ python3 run_check.py --id quint-safety-run-store --kind model_safety \
 - Result: `results/<check-id>.json` and `results/<check-id>.log`.
 - Seed: `--seed`, else `QUINT_SEED`, else random. The check gets it as `QUINT_SEED`. The result records it.
 - Budget: `--budget`, else `bounds.yaml` (`time_budget.<check-id>`, else `time_budget.default`). Profile `runtime` needs `--budget`.
+- Memory: `--memory`, else `bounds.yaml` (`memory_budget.<check-id>`, else `memory_budget.default`). See "Memory budget".
 - The check gets `VERIFY_PROFILE` and `VERIFY_BOUNDS` (JSON of the bound profile).
 - The check gets `$VERIFY_BIN` (the cache `bin/` of setup) first on its `PATH`. Task ignores `PATH` in `env:`, so the Taskfile sets `VERIFY_BIN`.
 - If the check output has `rtk_` or `sk-ant-`: the result is `fail`, and the log is deleted.
 - If a check exits 3, or its command is missing: the result is `not_run` with a reason, exit 3.
 - `--not-run "<reason>"` writes a `not_run` result without a command, e.g. for an undeployed environment.
 
+## Memory budget
+
+Each check has a memory budget: `pr` 4 GiB, `full` 6 GiB, unless `memory_budget.<check-id>` gives another value.
+
+- `run_check.py` sums the resident memory (RSS) of all processes of the check session every 0.1 s.
+- If the sum exceeds the budget: it kills the session. The result is `timeout` with `limit: memory`, exit 2.
+- A time budget result has `limit: time`. The result records `peak_memory_bytes` and `memory_budget_bytes`.
+- If the available memory is below the budget: the check does not start (`not_run`, exit 3).
+- If the output ends with an allocation failure (e.g. `OutOfMemoryError`, `std::bad_alloc`): the result is a memory result.
+- The watchdog needs no cgroup. Subprocesses (Quint, the JVM, CBMC) count too.
+
+Rules for the tools:
+
+- Do not use `RLIMIT_AS` for Quint or the JVM. Node and the JVM reserve far more address space than they use.
+  Measured 2026-12-11: Quint does not start below 64 GiB of address space.
+- `--rlimit-as` sets `RLIMIT_AS` to the budget. Use it only for native tools, e.g. CBMC.
+- The Taskfile sets `_JAVA_OPTIONS` to `-Xmx3g -Xss16m -XX:MaxMetaspaceSize=512m -XX:ReservedCodeCacheSize=128m`.
+  Quint starts TLC with `-Xmx8G` and Apalache with `-Xmx4096m` on the command line.
+  The command line overrides `JAVA_TOOL_OPTIONS`; `_JAVA_OPTIONS` overrides the command line.
+  Effect, `quint-safety-run-lifecycle`: peak 4.2 GiB without the cap, 2.7 GiB with it.
+- The Taskfile sets `CARGO_BUILD_JOBS=4`. Each rustc job can use more than 1 GiB.
+- Run one heavy check at a time. Each task runs its checks one after the other.
+
+## Model checks (User Story 1)
+
+`task verify:model PROFILE=pr` runs each Quint model check through `run_check.py`. `model_check.py list` prints them.
+
+- Models: `services/control-api/verification/run_store.qnt`, `services/credential-broker/verification/run_tokens.qnt`,
+  `services/agent-runtime/verification/run_workflow.qnt`, and the protocol model `protocol/run_lifecycle.qnt`.
+- Each model header states the platform assumptions, the fairness, and the scaled constants (FR-009).
+- Engine: TLC through `quint verify --backend tlc`. TLC searches all states of the bounded model.
+  Apalache (the Quint default) is bounded by a step count, and was too slow:
+  run_store, 3 runs, 8 steps took 164 s (2026-12-11).
+- `model_check.py` writes a wrapper module with the constants to `results/gen/`, then runs TLC on it.
+- Reductions (each reason is in the model header):
+  - Per-run properties are checked with 1 run. Runs share no row, token, or workflow.
+  - P-LIMIT-01 has its own step (`stepLimit`) at the profile runs and run limit, with 2 owners.
+  - Tokens and audit are separate checks (`stepTokens`, `stepAudit`).
+  - Protocol safety: a full search at 1 run, and a random search (`quint run`) at the profile runs.
+    The random search is not a proof (2,000 traces of 60 steps at `pr`; 10,000 of 120 at `full`).
+  - Liveness: 1 run, no output chunks. Weak fairness on the system steps; user stops and worker restarts are not forced.
+- Counterexample: on a violation, the check prints a table of steps (action, component, changed variables).
+  It writes the trace as ITF to `results/<check-id>.itf.json`. Run `counterexample.py <file>` to print it again.
+- Mutants: each file in `mutants/P-<property>/` has a header with `property`, `check`, `model`, `overrides`, `step`.
+  It imports the model, replaces one action, and re-exports the property.
+  `task verify:mutants` runs each one through its check. The check must fail. If a mutant no longer
+  type-checks, or its action is gone: it no longer applies, and the task fails (exit 1).
+
+## Kani proofs (User Story 3)
+
+- `task verify:kani PROFILE=pr` runs each check of `kani.yaml` through `run_check.py`.
+- The input bound comes from `bounds.yaml` (`kani_input_bytes`). Each harness gets it at build time as `KANI_INPUT_BYTES_<KEY>`.
+- Each slice also has `task <slice>:kani`. It runs its harnesses at the `pr` bounds, with no verification tool (constitution IX).
+- A failing input is printed as escaped hex bytes (`\xNN`), never as raw text (FR-016a). The concrete playback test is not printed.
+- `task verify:mutants` builds each Kani mutant with `--cfg kani_mutant="<id>"` in `<slice>/target/kani-mutants/<id>`. Its harness must fail.
+- If a mutant no longer compiles: it no longer applies, and the task fails (exit 1).
+
 ## Coverage: current state
 
-All 19 properties have status `not_covered`, so `task verify:coverage` fails (test-first, T008).
-User Stories 1 to 3 add checks and mutants, and set each status.
+User Story 1 set 14 properties to `proved`. P-AUDIT-03 and P-FN-01 to P-FN-04 are `not_covered`.
+Properties with level dev, test, or prod also need a runtime check (probe or history validation).
+Until each story adds its checks, `task verify:coverage` fails (test-first, T008).
 Until then, `task verify:ci` reports the coverage result but does not fail on it.
 The last story removes this exception (see the comment in `Taskfile.yml`).
