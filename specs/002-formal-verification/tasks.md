@@ -271,3 +271,27 @@ Task: "T035 [US3] Kani mutants in libs/telemetry/src/lib.rs"
 - Commit after each task or logical group; push only when asked.
 - A seeded defect that no longer applies fails its check: update it with the model.
 - User Story 4 (credential information flow, FR-008) is a later feature; `P-CRED-*` properties stay `not_covered` in the coverage list.
+
+## Phase 9: Convergence
+
+- [ ] T074 CRITICAL: Give P-AUDIT-03 a formal check with a seeded defect (e.g. a bounded-pending property in `services/credential-broker/verification/run_tokens.qnt`), or record the deviation; then set an accurate status in `tools/verification/properties.yaml` and the README coverage state per Constitution VII (contradicts)
+- [ ] T075 CRITICAL: Record the open credential information-flow gap (no formal check until User Story 4) in the Complexity Tracking of `specs/001-tracer-bullet/plan.md`, as the 3.1.0 migration plan requires, per Constitution VII (contradicts)
+- [ ] T076 Prove the protocol model at ≥ 3 runs (pr) and ≥ 6 runs (full), e.g. with symmetry or state reduction, or amend FR-012a; make `run_check.py` record the constants actually applied per FR-012a (contradicts)
+- [ ] T077 Run `task verify:release-clean` in a CI verify part and check the binaries taken from the built images per FR-015a (missing)
+- [ ] T078 Add a seeded panic or overflow defect for P-FN-04 and enforce at least one registered mutant per P-FN property in `tools/verification/coverage.py` per FR-015 (partial)
+- [ ] T079 Extend conformance to the broker proxy path (audit before forward, P-AUDIT-01) and to the reconciler against their models per FR-005 (partial)
+- [ ] T080 Map every code state and event to a model name in each conformance driver; fail with the unknown name, with a test per US2/AC3 (partial)
+- [ ] T081 Add credential-broker and SQL code mutation to the weekly run, or record an exemption, per SC-003 (partial)
+- [ ] T082 Fetch and checksum the Temporal CLI and pre-pull the pinned PostgreSQL image in `task verify:setup`; use them in the conformance tasks per FR-016 (partial)
+- [ ] T083 Measure idle CPU and memory of control-api and credential-broker on dev with the probe timers on and off; record in `tools/evals/results/` per T055 and Constitution VI (missing)
+- [ ] T084 Measure once and record in `tools/verification/README.md`: cold CI PR time, each weekly part, dev `verify:runtime` (≤ 15 min), prod `verify:probe` (≤ 1 min) per SC-004 and SC-008 (partial)
+- [ ] T085 Have a maintainer who did not write a model read one counterexample per model; record the times per SC-005 (partial)
+- [ ] T086 Restore the 3.1.0 Sync Impact Report and migration plan at the top of `.specify/memory/constitution.md`, marked approved, per Constitution Governance (Amendments) (contradicts)
+- [ ] T087 Add the P-CRED properties to `tools/verification/properties.yaml` with status `not_covered` per edge case "Properties that are not in a model" and FR-010 (missing)
+- [ ] T088 Bound the whole invariant probe (pool wait plus query) to 1 s in both services, or record a reason, per FR-022 (partial)
+- [ ] T089 Update `plan.md` Summary and Technical Context: TLC checks safety and liveness (Apalache too slow) per plan: tool decision (contradicts)
+- [ ] T090 Update the P-FN-01 note in `tools/verification/properties.yaml` to telemetry-v0.2.3 per T073 (partial)
+- [ ] T091 Route Formal check "no" in `.specify/templates/spec-template.md` through plan Complexity Tracking, and fix its in-force date to 2026-12-11, per Constitution VII (contradicts)
+- [ ] T092 Record the slice dependency on `tools/with-postgres.sh` and the verify cache as accepted, or provide the tooling per slice, per FR-017 and Constitution IX (partial)
+- [ ] T093 Add the conformance driver inputs (`worker_fakes.rs`, test SQL, slice Taskfile conformance and kani tasks, `Cargo.lock`) to the `verify` trigger set in `tools/checks/ci-changes.sh`, with tests, per FR-011 (partial)
+- [ ] T094 Replace the "working tree, not committed" sources in `knowledge/architecture/08-crosscutting-concepts.md` and `10-quality-requirements.md` with commit-pinned sources per T065 (partial)
