@@ -4,7 +4,7 @@ title: "8. Cross-cutting Concepts"
 description: "arc42 section 8: practices, patterns, regulations, and solution ideas that apply across multiple building blocks."
 tags: [arc42, architecture, arc42-section-08]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T10:35:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T11:05:00Z" }
 sources:
   - id: constitution-v3-0-1
     resource: https://github.com/Scrollout/temporal-agent-framework/blob/1efef05c48e0b73284ecb5a3b0fb65e0b790ddf5/.specify/memory/constitution.md
@@ -105,6 +105,14 @@ sources:
   - id: secret-scanning
     resource: "https://github.com/Scrollout/temporal-agent-framework/settings/security_analysis"
     title: "GitHub repository settings: secret scanning and push protection enabled by the project owner request, 2026-12-11"
+    last_modified: "2026-12-11"
+  - id: telemetry-v022
+    resource: "https://github.com/Scrollout/temporal-agent-framework/commit/73264dbf670f91a79492645733f9e48c6530c416"
+    title: "Services use telemetry v0.2.2 (tag telemetry-v0.2.2): the redaction gaps found by fuzzing"
+    last_modified: "2026-12-11T12:30:01+02:00"
+  - id: codeql-setup
+    resource: "https://github.com/Scrollout/temporal-agent-framework/security/code-scanning"
+    title: "GitHub code scanning: CodeQL default setup enabled on the project owner request, 2026-12-11"
     last_modified: "2026-12-11"
   - id: cli-client
     resource: https://github.com/Scrollout/temporal-agent-framework/tree/35623a2f9501dffe1ceb6b001cb367febe6bb894/apps
@@ -213,7 +221,7 @@ Sources: the plan[^plan] and the replay tests.[^replay]
 * It found two bugs, both fixed: a NUL character in a prompt gave 500, and a `limit` above int32 was accepted.[^validation-spike]
 * Line coverage has a minimum per project: the measured value minus 2 points. `task <component>:ci` fails below it (cargo-llvm-cov, vitest).[^coverage]
 * Fuzzing runs weekly in CI, not on each push. It checks that `redact` leaves no key or run token, and that the CLI SSE parser gives the same events however the bytes are split.[^fuzzing]
-* Fuzzing found three redaction gaps, all fixed: a token after a nested `name=`, a value after a sensitive `name:` at the end of a `name=value` word, and a token inside a sensitive JSON name.[^redact-fuzz-fix]
+* Fuzzing found three redaction gaps, all fixed: a token after a nested `name=`, a value after a sensitive `name:` at the end of a `name=value` word, and a token inside a sensitive JSON name.[^redact-fuzz-fix] The services use the fixes since telemetry v0.2.2.[^telemetry-v022]
 * Mutation testing (`cargo-mutants`) is a manual check, not part of CI. A first run on `libs/telemetry` caught 138 of 205 mutants[^mutation-run] and on credential-broker 99 of 129;[^mutation-broker] tests were added for the gaps that matter.
 
 ## Static Analysis and Supply Chain
@@ -231,6 +239,7 @@ Sources: the plan[^plan] and the replay tests.[^replay]
 | Rust dependencies: licences, wildcard versions, crate sources | cargo-deny[^deps-policy] | `deps-policy` |
 
 * CI installs each tool at a pinned version and checks its SHA-256 checksum. Every action is pinned to a commit SHA, and checkouts do not keep the token.[^ci-pins]
+* On GitHub, without a task: CodeQL default setup scans each push to `main`, each pull request, and weekly.[^codeql-setup]
 * GitHub secret scanning and push protection are on: a push that contains a known secret type is blocked.[^secret-scanning]
 * An accepted finding stays in the code with its reason, e.g. a `nosemgrep` comment or a kube-linter `ignore-check` annotation.[^check-tasks]
 
@@ -268,4 +277,6 @@ Detail: [ADR-0016](decisions/adr-0016-verus-formal-verification.md).
 [^coverage]: Coverage minimums: cargo-llvm-cov coverage tasks and vitest v8 thresholds, measured values
 [^deps-policy]: deny.toml: allowed licences, no wildcards, crates.io and this repository as the only sources
 [^secret-scanning]: GitHub repository settings: secret scanning and push protection enabled by the project owner request, 2026-12-11
+[^telemetry-v022]: Services use telemetry v0.2.2 (tag telemetry-v0.2.2): the redaction gaps found by fuzzing
+[^codeql-setup]: GitHub code scanning: CodeQL default setup enabled on the project owner request, 2026-12-11
 [^cli-client]: apps/cli/src/client.rs and apps/ui/scripts/gen-api.ts: clients generated from OpenAPI, check-gen-api
