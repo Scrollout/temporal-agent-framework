@@ -95,7 +95,7 @@ The list is in the order of the decisions. The dates come from the bundle log.[^
 | [ADR-0017](decisions/adr-0017-data-ownership-rls-cls.md) | Data ownership, row-level security, and column-level security. | proposed 2026-12-09 |
 | [ADR-0018](decisions/adr-0018-components-and-telemetry-scope.md) | Components and the scope of telemetry. | accepted 2026-12-10 (proposed 2026-12-09) |
 | [ADR-0019](decisions/adr-0019-dev-on-k3s-apps-via-argocd.md) | dev on k3s-apps through ArgoCD; test and prod undeployed. | proposed 2026-12-10 |
-| [ADR-0020](decisions/adr-0020-osv-scanner-vulnerability-checks.md) | OSV-Scanner for vulnerability checks in CI. | proposed 2026-12-11 |
+| [ADR-0020](decisions/adr-0020-osv-scanner-vulnerability-checks.md) | OSV-Scanner for vulnerability checks in CI. | accepted 2026-12-11 (proposed 2026-12-11) |
 
 [^adr-status]: Decisions index: the ADRs, each with its OKF status in frontmatter
 [^arc42-docs-section-9]: arc42 docs section 9: ADR structures listed at adr.github.io

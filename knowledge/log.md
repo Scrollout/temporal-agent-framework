@@ -1,6 +1,8 @@
 # Directory Update Log
 
 ## 2026-12-11
+* **Update**: The project owner accepted [ADR-0020](architecture/decisions/adr-0020-osv-scanner-vulnerability-checks.md) (OKF status `draft` removed). Dependabot alerts stay on as a second signal; Dependabot security-update pull requests stay off. [9](architecture/09-architecture-decisions.md) updated.
+* **Update**: [8](architecture/08-crosscutting-concepts.md): new section "Static Analysis and Supply Chain" (OSV-Scanner, gitleaks, kubeconform, kube-linter, hadolint, zizmor, Semgrep; pinned tools and actions). Testing: property tests, Schemathesis contract fuzzing (two bugs fixed), and the first mutation testing run. Observability: telemetry v0.2.1 redacts a sensitive JSON value with no closing quote. [10](architecture/10-quality-requirements.md): the testability row links to these checks.
 * **Update**: [7](architecture/07-deployment-view.md): a newer CI run now cancels the older run of the same ref on `main` too (project owner request); the next run builds the images again.
 * **Update**: [ADR-0020](architecture/decisions/adr-0020-osv-scanner-vulnerability-checks.md) is now "OSV-Scanner for vulnerability checks in CI" (file renamed from `adr-0020-renovate-and-osv-scanner.md`): the project owner dropped Renovate as too complex; dependency updates stay manual.
 * **Creation**: Added draft [ADR-0020](architecture/decisions/adr-0020-osv-scanner-vulnerability-checks.md) (Renovate and OSV-Scanner for dependency updates and vulnerability checks) from the spike in `tools/spikes/deps-update/`; listed it in [9](architecture/09-architecture-decisions.md).

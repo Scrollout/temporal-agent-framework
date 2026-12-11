@@ -4,7 +4,7 @@ title: "10. Quality Requirements"
 description: "arc42 section 10: all relevant quality requirements, refining the top quality goals with concrete scenarios."
 tags: [arc42, architecture, arc42-section-10]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T17:34:32Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T02:22:54Z" }
 sources:
   - id: constitution-v3-0-1
     resource: https://github.com/Scrollout/temporal-agent-framework/blob/1efef05c48e0b73284ecb5a3b0fb65e0b790ddf5/.specify/memory/constitution.md
@@ -73,7 +73,7 @@ section only references them. It adds the requirements of lower priority and the
 | Security: accountability | Each use of the credential has an audit record with the run and the time.[^spec] | — |
 | Interaction capability: user error protection | An empty prompt is rejected before a run starts. A failure has a readable reason.[^spec] | — |
 | Compatibility: interoperability | The CLI offers machine-readable output (JSON lines).[^spec] | — |
-| Maintainability: testability | Test-first; no live model calls by default.[^constitution-v3-0-1] | — |
+| Maintainability: testability | Test-first; no live model calls by default.[^constitution-v3-0-1] Property tests, contract fuzzing, and static analysis run in CI ([Crosscutting Concepts](08-crosscutting-concepts.md)). | — |
 | Flexibility: portability | One build runs in dev, test, and prod; only configuration differs.[^spec] | QS-9 |
 | Maintainability: modularity | Each slice builds, tests, and deploys on its own and can move to its own repository.[^constitution-v3-0-1] | QS-10 |
 

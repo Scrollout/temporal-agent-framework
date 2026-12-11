@@ -4,7 +4,7 @@ title: "8. Cross-cutting Concepts"
 description: "arc42 section 8: practices, patterns, regulations, and solution ideas that apply across multiple building blocks."
 tags: [arc42, architecture, arc42-section-08]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T08:45:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T02:22:54Z" }
 sources:
   - id: constitution-v3-0-1
     resource: https://github.com/Scrollout/temporal-agent-framework/blob/1efef05c48e0b73284ecb5a3b0fb65e0b790ddf5/.specify/memory/constitution.md
@@ -58,6 +58,30 @@ sources:
     resource: https://github.com/Scrollout/temporal-agent-framework/blob/35623a2f9501dffe1ceb6b001cb367febe6bb894/libs/telemetry/src/lib.rs#L1-L9
     title: "libs/telemetry lib.rs header: redacting exporters for all signals, run_span"
     last_modified: "2026-12-09T04:27:22+02:00"
+  - id: redact-fix
+    resource: "https://github.com/Scrollout/temporal-agent-framework/commit/31d4d2ca0da471190f10761626f47276e9930a4b"
+    title: "telemetry v0.2.1: redact a sensitive JSON value with no closing quote (found by a property test)"
+    last_modified: "2026-12-11T02:54:22+02:00"
+  - id: check-tasks
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/73fba79d088393aec11a5ba1bd4974a5be2964e6/Taskfile.yml"
+    title: "Taskfile.yml: task checks runs vulns, secrets, k8s-manifests, containerfiles, workflows, sast"
+    last_modified: "2026-12-11T04:10:19+02:00"
+  - id: ci-pins
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/73fba79d088393aec11a5ba1bd4974a5be2964e6/.github/workflows/ci.yml"
+    title: "ci.yml: pinned tool versions and SHA-256 checksums, actions pinned to commit SHAs, jobs static-analysis and api-fuzz"
+    last_modified: "2026-12-11T04:10:19+02:00"
+  - id: api-fuzz
+    resource: "https://github.com/Scrollout/temporal-agent-framework/tree/73fba79d088393aec11a5ba1bd4974a5be2964e6/services/control-api"
+    title: "control-api tests/contract/api_fuzz.rs and api/v1/schemathesis.toml: Schemathesis against openapi.yaml, accepted gaps"
+    last_modified: "2026-12-11T04:10:19+02:00"
+  - id: validation-spike
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/73fba79d088393aec11a5ba1bd4974a5be2964e6/tools/spikes/code-validation/README.md"
+    title: "Code validation spike: gitleaks, Schemathesis and CodeQL results; NUL prompt and int32 limit fixed"
+    last_modified: "2026-12-11T04:10:19+02:00"
+  - id: mutation-run
+    resource: "https://github.com/Scrollout/temporal-agent-framework/commit/2751df3c4eeba3efebaab724944ef9519bcb5800"
+    title: "cargo-mutants on libs/telemetry, 2026-12-11: 205 mutants, 138 caught, 36 missed; tests added for the gaps"
+    last_modified: "2026-12-11T04:22:16+02:00"
   - id: cli-client
     resource: https://github.com/Scrollout/temporal-agent-framework/tree/35623a2f9501dffe1ceb6b001cb367febe6bb894/apps
     title: "apps/cli/src/client.rs and apps/ui/scripts/gen-api.ts: clients generated from OpenAPI, check-gen-api"
@@ -139,6 +163,7 @@ exports no telemetry itself: agent-runtime emits its events as logs, metrics, an
 * `libs/telemetry` exports all three signals over OTLP/HTTP and redacts logs, spans, log records, and metric attributes before export. `run_span` correlates each log line and span with a run ID.[^telemetry-lib]
 * One OpenTelemetry Collector in namespace `platform` receives them and prints them with a debug exporter. There is no telemetry backend and no retention yet.[^adr-0013]
 * Metric attributes are bounded and hold no run ID; traces and logs carry the correlation to the run.[^adr-0013]
+* Since telemetry v0.2.1, `redact` also removes a sensitive JSON value with no closing quote, e.g. a log line cut inside the value. A property test found the gap.[^redact-fix]
 
 Detail: [ADR-0013](decisions/adr-0013-telemetry-export-and-collector.md).
 
@@ -154,8 +179,30 @@ calls by default ([Architecture Constraints](02-architecture-constraints.md)).
 | Workflow replay tests | `services/agent-runtime/tests/replay/` | None |
 | End-to-end scripts per user story | `tools/e2e/us*.sh` | Mock model |
 | UI browser tests (Playwright) | `apps/ui/tests/e2e/` | Mock model |
+| Property tests (proptest, fast-check) | `libs/telemetry/tests/redact_props.rs`, control-api `runs_read.rs`, runner and UI `properties.test.ts` | None |
+| Contract fuzzing (Schemathesis) | control-api `tests/contract/api_fuzz.rs`, `task control-api:api-fuzz` | None |
 
 Sources: the plan[^plan] and the replay tests.[^replay]
+
+* Contract fuzzing runs control-api in process on PostgreSQL with a fake workflow starter. Accepted gaps between contract and API are listed with reasons in `api/v1/schemathesis.toml`.[^api-fuzz]
+* It found two bugs, both fixed: a NUL character in a prompt gave 500, and a `limit` above int32 was accepted.[^validation-spike]
+* Mutation testing (`cargo-mutants`) is a manual check, not part of CI. A first run on `libs/telemetry` caught 138 of 205 mutants; tests were added for the gaps that matter.[^mutation-run]
+
+## Static Analysis and Supply Chain
+
+`task checks` runs these checks; CI runs the same tasks.[^check-tasks]
+
+| Check | Tool | Task |
+| --- | --- | --- |
+| Known vulnerabilities in all lockfiles, expiring exceptions | OSV-Scanner ([ADR-0020](decisions/adr-0020-osv-scanner-vulnerability-checks.md)) | `vulns` |
+| Committed secrets in the full Git history | gitleaks | `secrets` |
+| Rendered Kubernetes manifests: schema and security rules | kubeconform, kube-linter | `k8s-manifests` |
+| Containerfiles | hadolint | `containerfiles` |
+| GitHub Actions workflows | zizmor | `workflows` |
+| Source code security rules (default, Rust, TypeScript) | Semgrep | `sast` |
+
+* CI installs each tool at a pinned version and checks its SHA-256 checksum. Every action is pinned to a commit SHA, and checkouts do not keep the token.[^ci-pins]
+* An accepted finding stays in the code with its reason, e.g. a `nosemgrep` comment or a kube-linter `ignore-check` annotation.[^check-tasks]
 
 ## Formal Verification (decided, not built)
 
@@ -179,4 +226,10 @@ Detail: [ADR-0016](decisions/adr-0016-verus-formal-verification.md).
 [^no-sql-check]: no-sql-in-code.sh: fail if Rust source contains SQL text
 [^plan]: plan.md Technical Context, Constitution Check, Structure: query_file!, env-only overlays, TypeSpec, test levels
 [^telemetry-lib]: libs/telemetry lib.rs header: redacting exporters for all signals, run_span
+[^redact-fix]: telemetry v0.2.1: redact a sensitive JSON value with no closing quote (found by a property test)
+[^check-tasks]: Taskfile.yml: task checks runs vulns, secrets, k8s-manifests, containerfiles, workflows, sast
+[^ci-pins]: ci.yml: pinned tool versions and SHA-256 checksums, actions pinned to commit SHAs, jobs static-analysis and api-fuzz
+[^api-fuzz]: control-api tests/contract/api_fuzz.rs and api/v1/schemathesis.toml: Schemathesis against openapi.yaml, accepted gaps
+[^validation-spike]: Code validation spike: gitleaks, Schemathesis and CodeQL results; NUL prompt and int32 limit fixed
+[^mutation-run]: cargo-mutants on libs/telemetry, 2026-12-11: 205 mutants, 138 caught, 36 missed; tests added for the gaps
 [^cli-client]: apps/cli/src/client.rs and apps/ui/scripts/gen-api.ts: clients generated from OpenAPI, check-gen-api
