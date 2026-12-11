@@ -25,10 +25,10 @@ tasks:
     cmd: cargo test
 
   coverage:
-    desc: Run all tests with line coverage (cargo-llvm-cov); fail below 89% (measured 2026-12-11, minus 2 points). Needs cargo-llvm-cov 0.9.4
+    desc: Run all tests with line coverage (cargo-llvm-cov); fail below 89% lines or 90% regions (measured 2026-12-11, minus 2 points). Needs cargo-llvm-cov 0.9.4
     cmds:
       - rustup component add llvm-tools-preview
-      - cargo llvm-cov --summary-only --fail-under-lines 89
+      - cargo llvm-cov --summary-only --fail-under-lines 89 --fail-under-regions 90
 
   fuzz:
     desc: Fuzz the redact target (cargo-fuzz, nightly) for FUZZ_SECONDS (default 60). A crash input goes to fuzz/artifacts/
@@ -38,10 +38,10 @@ tasks:
       - cargo +{{.FUZZ_TOOLCHAIN}} fuzz run redact -- -max_total_time={{.FUZZ_SECONDS | default 60}}
 
   coverage-report:
-    desc: After the coverage task, write the HTML report to target/llvm-cov/html/ and print the totals as Markdown
+    desc: After the coverage task, write the HTML report to target/llvm-cov/html/, print the totals as Markdown, and fail if lines or branches (regions) dropped over 1 point below tools/coverage-baseline.json. COVERAGE_UPDATE=1 records the current values
     cmds:
       - cargo llvm-cov report --html
-      - cargo llvm-cov report --json --summary-only | python3 {{.TASKFILE_DIR}}/../../tools/coverage-summary.py llvm libs/telemetry
+      - cargo llvm-cov report --json --summary-only | python3 {{.TASKFILE_DIR}}/../../tools/coverage-summary.py llvm libs/telemetry --baseline {{.TASKFILE_DIR}}/../../tools/coverage-baseline.json {{if .COVERAGE_UPDATE}}--update{{end}}
 
   ci:
     desc: Everything CI runs for this component

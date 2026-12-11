@@ -36,6 +36,9 @@ Run `task --list` from the repo root. It lists every task with a description, e.
 - Each component has its own `Taskfile.yml`. In a component directory, `task <name>` works too.
 - `task <component>:ci` runs exactly what CI runs for that component. CI calls the same tasks.
 - Coverage: `task <rust-component>:coverage` (cargo-llvm-cov) and `npm test` (vitest) fail below a line minimum. `task <component>:ci` runs them.
+  Branches: vitest branches; Rust region coverage (`--fail-under-regions`). Both have a minimum too.
+  Ratchet: CI fails if lines or branches drop over 1 point below `tools/coverage-baseline.json`.
+  If coverage rose: record it with `task <rust-component>:coverage-report COVERAGE_UPDATE=1`, or `tools/coverage-summary.py vitest <component> --baseline tools/coverage-baseline.json --update`, then commit.
   Reports: the CI run page shows the totals; artifacts `coverage-<component>` hold the HTML. Local HTML: `task <rust-component>:coverage-report` → `target/llvm-cov/html/`; vitest → `coverage/index.html`.
 - To change a build, lint, or test command: edit the Taskfile, not `ci.yml` or this file.
 - `task checks` runs the repository checks: contracts, knowledge, no SQL in Rust code, config rollout, network API address, promote gating, CI change detection, shellcheck, known vulnerabilities (`task vulns`), committed secrets (`task secrets`).

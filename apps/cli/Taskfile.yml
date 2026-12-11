@@ -39,10 +39,10 @@ tasks:
         if [ -n "$untracked" ]; then echo "Not added to git: $untracked" >&2; exit 1; fi
 
   coverage:
-    desc: Run all tests with line coverage (cargo-llvm-cov) over hand-written code (src/gen/ is generated); fail below 90% (measured 2026-12-11, minus 2 points). Needs cargo-llvm-cov 0.9.4
+    desc: Run all tests with line coverage (cargo-llvm-cov) over hand-written code (src/gen/ is generated); fail below 90% lines or 87% regions (measured 2026-12-11, minus 2 points). Needs cargo-llvm-cov 0.9.4
     cmds:
       - rustup component add llvm-tools-preview
-      - cargo llvm-cov --summary-only --ignore-filename-regex '/src/gen/' --fail-under-lines 90
+      - cargo llvm-cov --summary-only --ignore-filename-regex '/src/gen/' --fail-under-lines 90 --fail-under-regions 87
 
   fuzz:
     desc: Fuzz the sse_parser target (cargo-fuzz, nightly) for FUZZ_SECONDS (default 60). A crash input goes to fuzz/artifacts/
@@ -52,10 +52,10 @@ tasks:
       - cargo +{{.FUZZ_TOOLCHAIN}} fuzz run sse_parser -- -max_total_time={{.FUZZ_SECONDS | default 60}}
 
   coverage-report:
-    desc: After the coverage task, write the HTML report to target/llvm-cov/html/ and print the totals as Markdown
+    desc: After the coverage task, write the HTML report to target/llvm-cov/html/, print the totals as Markdown, and fail if lines or branches (regions) dropped over 1 point below tools/coverage-baseline.json. COVERAGE_UPDATE=1 records the current values
     cmds:
       - cargo llvm-cov report --html --ignore-filename-regex '/src/gen/'
-      - cargo llvm-cov report --json --summary-only --ignore-filename-regex '/src/gen/' | python3 {{.TASKFILE_DIR}}/../../tools/coverage-summary.py llvm apps/cli
+      - cargo llvm-cov report --json --summary-only --ignore-filename-regex '/src/gen/' | python3 {{.TASKFILE_DIR}}/../../tools/coverage-summary.py llvm apps/cli --baseline {{.TASKFILE_DIR}}/../../tools/coverage-baseline.json {{if .COVERAGE_UPDATE}}--update{{end}}
 
   ci:
     desc: Everything CI runs for this component

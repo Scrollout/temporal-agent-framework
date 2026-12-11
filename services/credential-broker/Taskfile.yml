@@ -38,17 +38,17 @@ tasks:
     cmd: ../../tools/with-postgres.sh CREDENTIAL_BROKER_TEST_DATABASE_URL cargo test
 
   coverage:
-    desc: Run all tests with line coverage (cargo-llvm-cov); fail below 81% (measured 2026-12-11, minus 2 points). Needs cargo-llvm-cov 0.9.4
+    desc: Run all tests with line coverage (cargo-llvm-cov); fail below 81% lines or 80% regions (measured 2026-12-11, minus 2 points). Needs cargo-llvm-cov 0.9.4
     deps: [runner-deps]
     cmds:
       - rustup component add llvm-tools-preview
-      - ../../tools/with-postgres.sh CREDENTIAL_BROKER_TEST_DATABASE_URL cargo llvm-cov --summary-only --fail-under-lines 81
+      - ../../tools/with-postgres.sh CREDENTIAL_BROKER_TEST_DATABASE_URL cargo llvm-cov --summary-only --fail-under-lines 81 --fail-under-regions 80
 
   coverage-report:
-    desc: After the coverage task, write the HTML report to target/llvm-cov/html/ and print the totals as Markdown
+    desc: After the coverage task, write the HTML report to target/llvm-cov/html/, print the totals as Markdown, and fail if lines or branches (regions) dropped over 1 point below tools/coverage-baseline.json. COVERAGE_UPDATE=1 records the current values
     cmds:
       - cargo llvm-cov report --html
-      - cargo llvm-cov report --json --summary-only | python3 {{.TASKFILE_DIR}}/../../tools/coverage-summary.py llvm services/credential-broker
+      - cargo llvm-cov report --json --summary-only | python3 {{.TASKFILE_DIR}}/../../tools/coverage-summary.py llvm services/credential-broker --baseline {{.TASKFILE_DIR}}/../../tools/coverage-baseline.json {{if .COVERAGE_UPDATE}}--update{{end}}
 
   ci:
     desc: Everything CI runs for this component

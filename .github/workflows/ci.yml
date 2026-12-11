@@ -135,6 +135,7 @@ jobs:
       # Temporal dev server (agent-runtime) where the tests need them.
       - run: task ci
       # Coverage on the run page: totals in the job summary, the HTML report as artifact coverage-<component>.
+      # Fails if lines or branches dropped over 1 point below tools/coverage-baseline.json (the ratchet).
       - name: Coverage report
         id: coverage
         if: ${{ !cancelled() }}
@@ -211,13 +212,15 @@ jobs:
       # npm ci, lint, test; for apps/ui also the check that the generated API client is up to date.
       - run: task ci
       # Coverage on the run page: totals in the job summary, the HTML report as artifact coverage-<component>.
+      # Fails if lines or branches dropped over 1 point below tools/coverage-baseline.json (the ratchet).
       - name: Coverage report
         id: coverage
         if: ${{ !cancelled() }}
         env:
           COMPONENT: ${{ matrix.component }}
         run: |
-          python3 "$GITHUB_WORKSPACE/tools/coverage-summary.py" vitest "$COMPONENT" < coverage/coverage-summary.json >> "$GITHUB_STEP_SUMMARY"
+          python3 "$GITHUB_WORKSPACE/tools/coverage-summary.py" vitest "$COMPONENT" \
+            --baseline "$GITHUB_WORKSPACE/tools/coverage-baseline.json" < coverage/coverage-summary.json >> "$GITHUB_STEP_SUMMARY"
           echo "name=coverage-${COMPONENT//\//-}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && steps.coverage.outcome == 'success' }}
