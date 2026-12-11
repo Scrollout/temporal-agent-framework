@@ -23,6 +23,7 @@ Temporal Agent Framework: a framework that runs Claude agents as durable Tempora
 - Install [gitleaks](https://github.com/gitleaks/gitleaks) at the version pinned in `.github/workflows/ci.yml` (`GITLEAKS_VERSION`) for `task secrets`.
 - Install kubeconform, kube-linter, hadolint, zizmor, and Semgrep at the versions pinned in `.github/workflows/ci.yml` for the static analysis tasks.
 - Install cargo-llvm-cov at the version pinned in `.github/workflows/ci.yml` (`CARGO_LLVM_COV_VERSION`) for the coverage tasks.
+- Install actionlint, Squawk, typos, cargo-shear, and Trivy at the versions pinned in `.github/workflows/ci.yml` for the static analysis tasks.
 - Install cargo-deny at the version pinned in `.github/workflows/ci.yml` (`CARGO_DENY_VERSION`) for `task deps-policy`.
 - Install cargo-fuzz (`CARGO_FUZZ_VERSION` in `.github/workflows/fuzz.yml`) for the fuzz tasks. The tasks install the pinned nightly.
 - Install Schemathesis at the version pinned in `.github/workflows/ci.yml` (`SCHEMATHESIS_VERSION`) for `task control-api:api-fuzz`.
@@ -38,7 +39,9 @@ Run `task --list` from the repo root. It lists every task with a description, e.
   Reports: the CI run page shows the totals; artifacts `coverage-<component>` hold the HTML. Local HTML: `task <rust-component>:coverage-report` → `target/llvm-cov/html/`; vitest → `coverage/index.html`.
 - To change a build, lint, or test command: edit the Taskfile, not `ci.yml` or this file.
 - `task checks` runs the repository checks: contracts, knowledge, no SQL in Rust code, config rollout, network API address, promote gating, CI change detection, shellcheck, known vulnerabilities (`task vulns`), committed secrets (`task secrets`).
-  Static analysis: Kubernetes manifests (`task k8s-manifests`), Containerfiles (`task containerfiles`), workflows (`task workflows`), Semgrep (`task sast`), Rust dependency policy (`task deps-policy`).
+  Static analysis: Kubernetes manifests (`task k8s-manifests`), Containerfiles (`task containerfiles`), workflows (`task workflows`), Semgrep (`task sast`), Rust dependency policy (`task deps-policy`), unused Rust dependencies (`task unused-deps`), migrations (`task migrations-lint`), spelling (`task spelling`).
+  Container images: `task image-scan IMAGE=<ref>` (Trivy); CI scans each built image and blocks its digest on a fixable HIGH or CRITICAL finding.
+  TypeScript: `npm run lint` includes knip (unused files, exports and dependencies; config `knip.jsonc` where needed).
 - End-to-end tests run against a cluster, e.g. `tools/e2e/us1_start_stream.sh --context <ctx>`. Records: `deploy/environments/dev/README.md`.
 - Fuzzing: `task telemetry:fuzz` and `task cli:fuzz` (cargo-fuzz, nightly; `FUZZ_SECONDS`). CI: `.github/workflows/fuzz.yml`, weekly.
 - API contract fuzzing: `task control-api:api-fuzz` (Schemathesis; accepted gaps in `services/control-api/api/v1/schemathesis.toml`).

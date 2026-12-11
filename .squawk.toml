@@ -1,0 +1,3 @@
+# Squawk: lint PostgreSQL migrations (`task migrations-lint`, tools/checks/migrations-lint.sh).
+# sqlx runs each migration in one transaction (sqlx::migrate!), so CONCURRENTLY and re-run guards do not apply.
+assume_in_transaction = true

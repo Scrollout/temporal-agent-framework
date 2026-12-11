@@ -37,6 +37,16 @@ env:
   SEMGREP_VERSION: 1.189.0
   SCHEMATHESIS_VERSION: 4.35.3
   CARGO_DENY_VERSION: 0.22.3
+  TRIVY_VERSION: 0.77.0
+  ACTIONLINT_VERSION: 1.7.12
+  ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 # actionlint_<v>_linux_amd64.tar.gz
+  SQUAWK_VERSION: 2.75.0
+  SQUAWK_SHA256: def514307e277cb4cd3a9de2c5c7b8eb1b600d02466afe45266b55737a2d6cc0 # squawk-linux-x64
+  TYPOS_VERSION: 1.53.0
+  TYPOS_SHA256: e9f7ad767336661a22b4977e929bdb8fef3d3d1ddb630e0cace651058e762681 # typos-v<v>-x86_64-unknown-linux-musl.tar.gz
+  CARGO_SHEAR_VERSION: 1.14.1
+  CARGO_SHEAR_SHA256: 7b4cec5ec12e22717670721ace1edbd97a65cb9e08864466d292a3009bb85d1a # cargo-shear-x86_64-unknown-linux-musl.tar.gz
+  TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 # trivy_<v>_Linux-64bit.tar.gz
   CARGO_LLVM_COV_VERSION: 0.9.4
   CARGO_LLVM_COV_SHA256: bbb821cd0a04d712d80a667724b86139373fdf534e51cdbf158ece6d90613267 # cargo-llvm-cov-x86_64-unknown-linux-musl.tar.gz
   CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c # cargo-deny-<v>-x86_64-unknown-linux-musl.tar.gz
@@ -102,7 +112,7 @@ jobs:
           git config --global url."https://x-access-token:${{ github.token }}@github.com/".insteadOf "https://github.com/"
           echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
       - name: Install protoc (the Temporal SDK build needs it)
-        run: for i in 1 2 3; do sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev && break; sleep 10; done; command -v protoc
+        run: for _ in 1 2 3; do sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev && break; sleep 10; done; command -v protoc
       - name: Install toolchain from rust-toolchain.toml
         run: rustup show
       # Node 24 runs the sandbox runner in the credential-broker probe test (credential_probe.rs).
@@ -160,7 +170,7 @@ jobs:
           git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"
           echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
       - name: Install protoc (the Temporal SDK build needs it)
-        run: for i in 1 2 3; do sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev && break; sleep 10; done; command -v protoc
+        run: for _ in 1 2 3; do sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev && break; sleep 10; done; command -v protoc
       - name: Install toolchain from rust-toolchain.toml
         run: rustup show
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -320,7 +330,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
-      - name: Install kubeconform, kube-linter, hadolint, zizmor, semgrep
+      - name: Install kubeconform, kube-linter, hadolint, zizmor, semgrep, cargo-deny, actionlint, squawk, typos, cargo-shear
         run: |
           bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"; cd "$RUNNER_TEMP"
           get() { curl -fsSL -o "$1" "$2"; echo "$3  $1" | sha256sum -c -; }
@@ -335,6 +345,14 @@ jobs:
           python -m pip install "semgrep==${SEMGREP_VERSION}"
           get cargo-deny.tar.gz "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl.tar.gz" "$CARGO_DENY_SHA256"
           tar -xzf cargo-deny.tar.gz -C "$bin" --strip-components=1 "cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl/cargo-deny"
+          get actionlint.tar.gz "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" "$ACTIONLINT_SHA256"
+          tar -xzf actionlint.tar.gz -C "$bin" actionlint
+          get "$bin/squawk" "https://github.com/sbdchd/squawk/releases/download/v${SQUAWK_VERSION}/squawk-linux-x64" "$SQUAWK_SHA256"
+          chmod +x "$bin/squawk"
+          get typos.tar.gz "https://github.com/crate-ci/typos/releases/download/v${TYPOS_VERSION}/typos-v${TYPOS_VERSION}-x86_64-unknown-linux-musl.tar.gz" "$TYPOS_SHA256"
+          tar -xzf typos.tar.gz -C "$bin" ./typos
+          get cargo-shear.tar.gz "https://github.com/Boshen/cargo-shear/releases/download/v${CARGO_SHEAR_VERSION}/cargo-shear-x86_64-unknown-linux-musl.tar.gz" "$CARGO_SHEAR_SHA256"
+          tar -xzf cargo-shear.tar.gz -C "$bin" cargo-shear
           echo "$bin" >> "$GITHUB_PATH"
       # kubectl (kustomize) is preinstalled on ubuntu-latest.
       - run: kubectl version --client && task k8s-manifests
@@ -343,6 +361,9 @@ jobs:
       - run: task sast
       # cargo-deny reads the dependency graph; rustup installs each project's pinned toolchain.
       - run: task deps-policy
+      - run: task unused-deps
+      - run: task migrations-lint
+      - run: task spelling
 
   config-rollout:
     name: config-rollout
@@ -440,6 +461,22 @@ jobs:
           # The commit tag is for people; deploys pin the digest (tools/promote.sh).
           tags: |
             ${{ vars.IMAGE_REGISTRY }}/${{ vars.IMAGE_NAMESPACE }}/${{ matrix.name }}:${{ github.sha }}
+      # Gate: an image with a fixable HIGH or CRITICAL vulnerability gets no digest artifact, so it
+      # cannot be promoted. Accepted findings: .trivyignore.yaml (with an end date).
+      - name: Install Trivy
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/trivy.tar.gz" \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  $RUNNER_TEMP/trivy.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP" trivy
+      - name: Scan the image (Trivy)
+        env:
+          IMAGE: ${{ vars.IMAGE_REGISTRY }}/${{ vars.IMAGE_NAMESPACE }}/${{ matrix.name }}@${{ steps.build.outputs.digest }}
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ github.token }}
+        run: |
+          "$RUNNER_TEMP/trivy" image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+            --ignorefile .trivyignore.yaml "$IMAGE"
       - name: Image reference by digest
         env:
           REGISTRY: ${{ vars.IMAGE_REGISTRY }}

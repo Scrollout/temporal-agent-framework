@@ -30,7 +30,7 @@ function isRequestLog(value: unknown): value is { requests: RecordedRequest[] } 
   );
 }
 
-export function mockModelUrl(): string {
+function mockModelUrl(): string {
   const value = process.env["E2E_MOCK_MODEL_URL"]?.trim();
   if (value === undefined || value === "") {
     throw new Error("Set E2E_MOCK_MODEL_URL (see playwright.config.ts).");

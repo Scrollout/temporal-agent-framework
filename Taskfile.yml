@@ -76,8 +76,32 @@ tasks:
     cmd: git ls-files '*Containerfile' | xargs hadolint
 
   workflows:
-    desc: Audit the GitHub Actions workflows with zizmor (offline audits). Needs zizmor 1.33.1
-    cmd: zizmor --offline .github/workflows
+    desc: Check the GitHub Actions workflows with actionlint (syntax, expressions, shellcheck) and zizmor (security, offline). Needs actionlint 1.7.12, zizmor 1.33.1
+    cmds:
+      - actionlint
+      - zizmor --offline .github/workflows
+
+  image-scan:
+    desc: "Scan a container image for fixable HIGH and CRITICAL vulnerabilities (Trivy), e.g. task image-scan IMAGE=ghcr.io/scrollout/ui@sha256:... Needs Trivy 0.77.0"
+    requires:
+      vars: [IMAGE]
+    cmd: trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --ignorefile .trivyignore.yaml "{{.IMAGE}}"
+
+  migrations-lint:
+    desc: Lint PostgreSQL migrations after the baseline (Squawk, .squawk.toml). Needs Squawk 2.75.0
+    cmd: tools/checks/migrations-lint.sh
+
+  spelling:
+    desc: Check spelling in code, comments and docs (typos, _typos.toml). Needs typos 1.53.0
+    cmd: typos
+
+  unused-deps:
+    desc: Find unused Rust dependencies in all Rust projects (cargo-shear). Needs cargo-shear 1.14.1
+    cmd: |
+      for c in services/control-api services/agent-runtime services/credential-broker libs/telemetry apps/cli; do
+        echo "== $c"
+        (cd "$c" && cargo shear)
+      done
 
   deps-policy:
     desc: Check licences, wildcard versions and crate sources of all Rust projects (cargo-deny, config deny.toml). Needs cargo-deny 0.22.3
@@ -124,3 +148,6 @@ tasks:
       - task: workflows
       - task: sast
       - task: deps-policy
+      - task: migrations-lint
+      - task: spelling
+      - task: unused-deps

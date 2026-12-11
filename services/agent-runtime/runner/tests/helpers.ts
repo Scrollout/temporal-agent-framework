@@ -9,7 +9,7 @@ import { createMockServer } from "../../../../tools/e2e/mock-model/src/server.ts
 
 export const MOCK_TEXT = "abcdefghij";
 export const RUN_TOKEN = "rt_test_token_0123456789";
-export const RUNNER_MAIN = join(import.meta.dirname, "..", "src", "main.ts");
+const RUNNER_MAIN = join(import.meta.dirname, "..", "src", "main.ts");
 
 export interface Captured {
   method: string;

@@ -9,13 +9,14 @@
   },
   "scripts": {
     "start": "node src/main.ts",
-    "lint": "tsc --noEmit && oxlint --type-aware --deny-warnings && prettier --check .",
+    "lint": "tsc --noEmit && oxlint --type-aware --deny-warnings && prettier --check . && knip --no-progress",
     "test": "vitest run --coverage"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.18.0",
     "@types/node": "^24",
     "@vitest/coverage-v8": "^4.1.12",
+    "knip": "^6.55.0",
     "oxlint": "1.97.0",
     "oxlint-tsgolint": "7.0.2009",
     "prettier": "^3",

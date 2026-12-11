@@ -1,7 +1,7 @@
 // Runner configuration from the environment (internal-contracts.md section 4).
 import type { Limits } from "./model.ts";
 
-export interface RunnerConfig {
+interface RunnerConfig {
   runId: string;
   prompt: string;
   baseUrl: string;

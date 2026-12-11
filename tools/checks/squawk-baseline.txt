@@ -1,0 +1,9 @@
+# Migrations applied before Squawk (2026-12-11). sqlx checks their checksums, so they stay as they are.
+# Known findings: no lock_timeout/statement_timeout; 0004 drops and re-adds a CHECK constraint.
+services/control-api/migrations/0001_roles.sql
+services/control-api/migrations/0002_runs.sql
+services/control-api/migrations/0003_output_chunks.sql
+services/credential-broker/migrations/0001_roles.sql
+services/credential-broker/migrations/0002_run_tokens.sql
+services/credential-broker/migrations/0003_credential_use_records.sql
+services/credential-broker/migrations/0004_credential_use_pending.sql

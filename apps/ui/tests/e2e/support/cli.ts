@@ -18,7 +18,7 @@
 // 1 usage, configuration, API, or connection error (contracts/internal-contracts.md §5).
 import { spawn, type ChildProcess } from "node:child_process";
 
-export function cliCommand(): string[] {
+function cliCommand(): string[] {
   const value = process.env["E2E_CLI"]?.trim();
   if (value === undefined || value === "") {
     throw new Error("Set E2E_CLI to the cli command (see tests/e2e/support/cli.ts).");

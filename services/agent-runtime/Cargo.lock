@@ -14,7 +14,6 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
- "bytes",
  "chrono",
  "futures",
  "k8s-openapi",
@@ -22,7 +21,6 @@ dependencies = [
  "openapiv3",
  "opentelemetry",
  "opentelemetry_sdk",
- "percent-encoding",
  "prettyplease 0.2.37",
  "progenitor",
  "progenitor-client",
@@ -2981,7 +2979,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "969cde0349344dbbf58b5f9badbfb8f806db13969364eb8007c057ef687007d9"
 dependencies = [
  "annotate-snippets",
- "base64 0.22.1",
+ "base64 0.23.1",
  "encoding_rs_io",
  "granit-parser",
  "nohash-hasher",

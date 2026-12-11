@@ -19,7 +19,7 @@ export interface Limits {
 }
 
 /** Contract section 4 defaults. Production values come from the environment (config.ts). */
-export const LIMITS: Limits = {
+const LIMITS: Limits = {
   maxRequests: 5,
   retryWindowMs: 40_000,
   requestTimeoutMs: 30_000,

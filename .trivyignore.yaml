@@ -1,0 +1,7 @@
+# Accepted Trivy findings (task image-scan, CI image job). Each entry needs a statement and an
+# expired_at date, so the acceptance ends and the finding comes back, e.g.:
+#   vulnerabilities:
+#     - id: CVE-2026-00000
+#       statement: Not reachable: the image never runs curl.
+#       expired_at: 2027-01-31
+vulnerabilities: []

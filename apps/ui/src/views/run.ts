@@ -37,9 +37,7 @@ export interface RunViewDeps {
 }
 
 // Bounded backoff: about 30 s in total, then the view asks the user to reload.
-export const DEFAULT_RECONNECT_DELAYS_MS: readonly number[] = [
-  500, 1_000, 2_000, 4_000, 8_000, 15_000,
-];
+const DEFAULT_RECONNECT_DELAYS_MS: readonly number[] = [500, 1_000, 2_000, 4_000, 8_000, 15_000];
 
 export interface RunViewHandle {
   dispose(): void;

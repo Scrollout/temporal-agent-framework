@@ -21,7 +21,7 @@ import {
 } from "./model.ts";
 
 /** Reasons per assistant error kind. Never includes the request, headers or the key. */
-export function describeSdkError(kind: string | undefined, status?: number | null): string {
+function describeSdkError(kind: string | undefined, status?: number | null): string {
   switch (kind) {
     case "authentication_failed":
     case "oauth_org_not_allowed":
@@ -43,7 +43,7 @@ export function describeSdkError(kind: string | undefined, status?: number | nul
  * Reason for an assistant error message. Claude Code reports the broker's run-token rejection
  * (403, contract section 3) as `authentication_failed` with the text "API Error: 403 <message>".
  */
-export function describeSdkAssistantError(kind: string, text: string): string {
+function describeSdkAssistantError(kind: string, text: string): string {
   return text.includes(RUN_TOKEN_REJECTED_MESSAGE)
     ? RUN_TOKEN_REJECTED_REASON
     : describeSdkError(kind);
