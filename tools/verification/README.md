@@ -169,6 +169,20 @@ Rules for the tools:
 - A failing input is printed as escaped hex bytes (`\xNN`), never as raw text (FR-016a). The concrete playback test is not printed.
 - `task verify:mutants` builds each Kani mutant with `--cfg kani_mutant="<id>"` in `<slice>/target/kani-mutants/<id>`. Its harness must fail.
 - If a mutant no longer compiles: it no longer applies, and the task fails (exit 1).
+- Each check runs one harness at a time, with `--rlimit-as` at the memory budget (CBMC is native).
+- Stubs: the harnesses may replace `core::slice::memchr::memchr` with a plain loop (`-Z stubbing`). A harness proves that both agree.
+
+Blocked checks (`kani.yaml` `blocked`, measured 2026-12-11 with Kani 0.68.0):
+
+| Check | Property | Result |
+| --- | --- | --- |
+| `kani-redact` | P-FN-01 | Over 4 GiB or 8 min at a 1-byte input. The scanner loops nest, and each unwinds to the limit. |
+| `kani-sanitize-reason` | P-FN-02 | Over 5 min at a 1-byte input (`split_whitespace`, `join`, `format!`). |
+| `kani-token-format` | P-FN-03 (token format) | Over 5 min with 3 symbolic bytes (base64 engine). |
+
+- A blocked check does not run. `task verify:kani` leaves it out. Its mutants are listed as blocked.
+- Its property stays `not_covered`, so `task verify:coverage` reports it.
+- `proptest` and the fuzz target of `redact` (`libs/telemetry/fuzz/`) still sample these functions. Sampling is not a proof.
 
 ## Coverage: current state
 

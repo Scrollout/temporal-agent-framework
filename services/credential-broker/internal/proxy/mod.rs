@@ -65,6 +65,7 @@ use telemetry::{Counter, Histogram, RedactingMeter};
 use tracing::Instrument;
 
 use crate::tokens::hash_token;
+use crate::tokens::validate::header_token;
 use crate::{BrokerConfig, CredentialKind};
 
 /// `run_id` of audit records for requests without a known token (`rejected_token`).
@@ -270,11 +271,7 @@ pub(crate) async fn handle(State(state): State<ProxyState>, req: Request) -> Res
     let (parts, body) = req.into_parts();
 
     // 1. Token check.
-    let token = parts
-        .headers
-        .get("x-api-key")
-        .and_then(|v| v.to_str().ok())
-        .filter(|t| !t.is_empty());
+    let token = header_token(parts.headers.get("x-api-key"));
     let check = match token {
         None => Check::RejectedToken,
         Some(token) => match check_token(&state.pool, token).await {

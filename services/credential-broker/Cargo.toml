@@ -51,3 +51,16 @@ path = "tests/contract/broker_api.rs"
 [[test]]
 name = "credential_probe"
 path = "tests/security/credential_probe.rs"
+
+[[test]]
+name = "invariants"
+path = "tests/integration/invariants.rs"
+
+[[test]]
+name = "invariants_api"
+path = "tests/contract/invariants_api.rs"
+
+# `kani`: the Kani proofs (internal/tokens/validate.rs). `kani_mutant`: the seeded defects of the
+# proofs (tools/verification/mutants/kani.yaml). Normal and release builds set neither (spec 002, FR-015a).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(kani_mutant, values(any()))'] }

@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts per probe property (spec 002, FR-022; function invariant_violations, migration 0005).\n-- Returns one row per property in a fixed order: property_id, violations. Counts only.\n-- $1 maximum age of a 'pending' audit record in seconds (INVARIANT_MAX_PENDING_AGE_SECONDS).\nSELECT property_id AS \"property_id!\", violations AS \"violations!\"\nFROM invariant_violations($1)\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "property_id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "violations!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "54827c010c8c3b8abf9e71d15a42c96c25efc35ce2abcd7a5eb4d679af4c900c"
+}

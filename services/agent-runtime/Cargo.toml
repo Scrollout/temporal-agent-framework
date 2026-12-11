@@ -88,3 +88,8 @@ path = "tests/integration/worker_shutdown.rs"
 [[test]]
 name = "execute_bound"
 path = "tests/integration/execute_bound.rs"
+
+# `kani`: the Kani proofs (internal/workflows/run.rs). `kani_mutant`: the seeded defects of the
+# proofs (tools/verification/mutants/kani.yaml). Normal and release builds set neither (spec 002, FR-015a).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(kani_mutant, values(any()))'] }

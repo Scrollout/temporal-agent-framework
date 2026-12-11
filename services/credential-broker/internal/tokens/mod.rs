@@ -19,8 +19,6 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rand::TryRngCore;
 use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
@@ -29,12 +27,11 @@ use sqlx::PgPool;
 use telemetry::{Counter, RedactingMeter};
 use tracing::Instrument;
 
-/// Prefix of run tokens. Telemetry redaction matches it.
-const TOKEN_PREFIX: &str = "rtk_";
-/// Random bytes per token: 32 bytes = 256 bits → 43 base64url characters.
-const TOKEN_BYTES: usize = 32;
-/// Longest accepted `runId`.
-const MAX_RUN_ID_LEN: usize = 256;
+pub(crate) mod validate;
+
+#[cfg(test)]
+use validate::MAX_RUN_ID_LEN;
+use validate::{TOKEN_BYTES, format_token, run_id_is_valid};
 
 /// Metric name (T204). Attributes: `operation` and `outcome`, fixed values only.
 pub(crate) const METRIC_TOKEN_OPERATIONS: &str = "credential_broker.token_operations";
@@ -77,7 +74,7 @@ pub(crate) struct TokenState {
 fn generate_token() -> Result<String, <OsRng as TryRngCore>::Error> {
     let mut bytes = [0u8; TOKEN_BYTES];
     OsRng.try_fill_bytes(&mut bytes)?;
-    Ok(format!("{TOKEN_PREFIX}{}", URL_SAFE_NO_PAD.encode(bytes)))
+    Ok(format_token(&bytes))
 }
 
 /// SHA-256 over the UTF-8 bytes of the full token.
@@ -107,10 +104,6 @@ fn problem(status: StatusCode, title: &str) -> Response {
         body.to_string(),
     )
         .into_response()
-}
-
-fn run_id_is_valid(run_id: &str) -> bool {
-    !run_id.trim().is_empty() && run_id.len() <= MAX_RUN_ID_LEN
 }
 
 /// `POST /internal/v1/run-tokens` body `{ runId }` → `201 { token, expiresAt }`.

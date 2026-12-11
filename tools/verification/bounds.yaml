@@ -17,13 +17,20 @@ profiles:
     run_limit: 2
     worker_restarts: 2
     retries_per_step: 2
-    # Kani input length in bytes per harness (research.md R4).
+    # Kani input length in bytes per harness (research.md R4). Measured 2026-12-11 with Kani 0.68.0, one harness at a
+    # time, RLIMIT_AS 4 GiB (seconds / peak MiB). Lowered bounds (research.md R4 allows it with a reason):
+    #   token_validation 16 -> 8: run_id_accepts_only_non_blank_values took 51 s / 1043 at 8 bytes, over 300 s at 16.
+    #   header_extraction 16 -> 8: header_token 41 s / 1101 at 8 bytes; 11 s / 595 at 4.
+    # Blocked (no bound of 1 byte fits; kani.yaml `blocked`): redact, sanitize_reason, token_format.
+    # is_sensitive_field: its harnesses use fixed names with any casing and any ASCII prefix byte, not this bound;
+    #   any input up to 2 bytes already needed more than 4 GiB.
     kani_input_bytes:
       redact: 12
       is_sensitive_field: 16
       sanitize_reason: 16
-      token_validation: 16
-      header_extraction: 16
+      token_validation: 8
+      header_extraction: 8
+      token_format: 3
     conformance_traces: 1000   # per component (SC-003)
     time_budget:
       total: 10m
@@ -42,6 +49,13 @@ profiles:
       quint-safety-run-lifecycle: 3m
       quint-liveness-run-lifecycle: 2m
       quint-mutants: 5m
+      # User Story 3 (kani_check.py). Per harness, seconds / peak MiB, 2026-12-11: is_sensitive_field casing
+      # harnesses 2-54 s (authorization 54 / 2217), 128 s in all; run_id 51 / 1043; run_id_length_limit 15 / 605
+      # (72 / 2109 at 16 bytes); header_token 41 / 1101; utf8_rule 13 / 598. Each check includes its cargo build.
+      kani-is-sensitive-field: 4m
+      kani-token-validation: 3m
+      kani-header-extraction: 2m
+      kani-mutants: 8m
     memory_budget:
       default: 4GiB
   full:
@@ -53,8 +67,9 @@ profiles:
       redact: 20
       is_sensitive_field: 32
       sanitize_reason: 32
-      token_validation: 64
-      header_extraction: 32
+      token_validation: 16
+      header_extraction: 16
+      token_format: 32
     conformance_traces: 10000  # per component
     time_budget:
       total: 2h

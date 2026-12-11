@@ -7,6 +7,8 @@
 //! - [`meter`] returns a [`RedactingMeter`] that keeps secrets out of metric attributes.
 //! - [`run_span`] correlates every log line and span with a run ID.
 //! - [`init`] installs traces, logs and metrics export and returns a [`Guard`].
+// The Kani proofs (src/kani.rs) compare a stub with `core::slice::memchr`. Kani builds with nightly.
+#![cfg_attr(kani, feature(slice_internals))]
 
 use std::borrow::Cow;
 use std::time::Duration;
@@ -132,12 +134,31 @@ pub fn is_sensitive_field(name: &str) -> bool {
     })
 }
 
+#[cfg(not(kani_mutant = "sensitive-field-case"))]
 fn norm(b: u8) -> u8 {
     if b == b'-' {
         b'_'
     } else {
         b.to_ascii_lowercase()
     }
+}
+
+/// Kani mutant (spec 002, T035): the name match is case-sensitive.
+#[cfg(kani_mutant = "sensitive-field-case")]
+fn norm(b: u8) -> u8 {
+    if b == b'-' { b'_' } else { b }
+}
+
+/// True if `w` starts with the API key prefix `sk-ant-`.
+#[cfg(not(kani_mutant = "redact-no-sk-ant"))]
+fn is_api_key(w: &str) -> bool {
+    w.starts_with("sk-ant-")
+}
+
+/// Kani mutant (spec 002, T035): the `sk-ant-` rule is dropped.
+#[cfg(kani_mutant = "redact-no-sk-ant")]
+fn is_api_key(_: &str) -> bool {
+    false
 }
 
 /// Characters that can occur inside a credential-shaped word.
@@ -273,9 +294,7 @@ impl<'a> Scanner<'a> {
     /// Scan one word (`start..end`). Return the index to continue from.
     fn word(&mut self, start: usize, end: usize) -> usize {
         let w = &self.src[start..end];
-        if w.starts_with("sk-ant-")
-            || (w.starts_with(RUN_TOKEN_PREFIX) && w.len() > RUN_TOKEN_PREFIX.len())
-        {
+        if is_api_key(w) || (w.starts_with(RUN_TOKEN_PREFIX) && w.len() > RUN_TOKEN_PREFIX.len()) {
             self.replace(start, end);
             return end;
         }
@@ -312,7 +331,7 @@ impl<'a> Scanner<'a> {
             let mut v = s;
             loop {
                 let seg = &self.src[v..e];
-                if seg.starts_with("sk-ant-")
+                if is_api_key(seg)
                     || (seg.starts_with(RUN_TOKEN_PREFIX) && seg.len() > RUN_TOKEN_PREFIX.len())
                     || is_generic_secret(seg)
                 {
@@ -832,6 +851,11 @@ pub fn init(config: &Config) -> Result<Guard, InitError> {
         meter: meter_provider,
     })
 }
+
+// Kani proofs of `redact` and `is_sensitive_field` (spec 002, P-FN-01, P-FN-04). Only `cargo kani` builds them.
+#[cfg(kani)]
+#[path = "kani.rs"]
+mod proofs;
 
 #[cfg(test)]
 mod tests {

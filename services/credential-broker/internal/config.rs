@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use axum::http::HeaderValue;
 
+use crate::invariants::InvariantConfig;
 use crate::{BrokerConfig, CredentialKind};
 
 pub const ENV_DATABASE_URL: &str = "DATABASE_URL";
@@ -22,6 +23,21 @@ pub const ENV_ALLOW_SUBSCRIPTION_TOKEN: &str = "BROKER_ALLOW_SUBSCRIPTION_TOKEN"
 pub const ENV_TOKEN_TTL_SECONDS: &str = "BROKER_TOKEN_TTL_SECONDS";
 pub const ENV_REQUEST_LIMIT: &str = "BROKER_REQUEST_LIMIT";
 pub const ENV_DB_POOL_SIZE: &str = "BROKER_DB_POOL_SIZE";
+
+/// Time between two invariant probes (spec 002, data-model.md `InvariantProbe.interval_seconds`).
+/// Optional: default [`DEFAULT_PROBE_INTERVAL_SECS`]. The same default in each environment.
+pub const ENV_PROBE_INTERVAL_SECONDS: &str = "INVARIANT_PROBE_INTERVAL_SECONDS";
+/// A `pending` audit record older than this is a `P-AUDIT-03` violation (data-model.md
+/// `InvariantProbe.max_pending_age_seconds`). Optional: default [`DEFAULT_MAX_PENDING_AGE_SECS`].
+pub const ENV_MAX_PENDING_AGE_SECONDS: &str = "INVARIANT_MAX_PENDING_AGE_SECONDS";
+/// Default probe interval: 5 min.
+pub const DEFAULT_PROBE_INTERVAL_SECS: u64 = 300;
+/// Default maximum age of a `pending` audit record: 15 min.
+pub const DEFAULT_MAX_PENDING_AGE_SECS: u64 = 900;
+/// Bounds of the probe interval: at least 60 s (contracts/invariant-probe.md), at most 1 day.
+const PROBE_INTERVAL_SECS: (u64, u64) = (60, 86_400);
+/// Bounds of the maximum pending age: 1 min to 7 days (the SQL argument is an `integer`).
+const MAX_PENDING_AGE_SECS: (u64, u64) = (60, 604_800);
 
 /// Pool size when `BROKER_DB_POOL_SIZE` is unset. A tuning value, not a host or a name.
 pub const DEFAULT_DB_POOL_SIZE: u32 = 5;
@@ -65,6 +81,8 @@ pub struct ServeConfig {
     pub database_url: String,
     pub pool_size: u32,
     pub broker: BrokerConfig,
+    /// Invariant probe and dependency health check (spec 002, FR-022).
+    pub invariants: InvariantConfig,
 }
 
 /// Reads `DATABASE_URL` for the `migrate` mode (login `<db>`, Secret `<svc>-db-migrate`).
@@ -75,6 +93,27 @@ pub fn migrate_database_url(
         missing: vec![ENV_DATABASE_URL.to_owned()],
         invalid: vec![],
     })
+}
+
+/// An optional whole number of seconds in `min..=max`; unset or blank gives `default`. The error
+/// names the variable and the bounds, never the value.
+fn optional_secs(
+    lookup: &impl Fn(&str) -> Option<String>,
+    name: &str,
+    default: u64,
+    (min, max): (u64, u64),
+    invalid: &mut Vec<String>,
+) -> Duration {
+    match non_blank(lookup, name).map(|v| v.parse::<u64>()) {
+        None => Duration::from_secs(default),
+        Some(Ok(n)) if (min..=max).contains(&n) => Duration::from_secs(n),
+        Some(_) => {
+            invalid.push(format!(
+                "{name} must be a whole number of seconds from {min} to {max}"
+            ));
+            Duration::from_secs(default)
+        }
+    }
 }
 
 fn non_blank(lookup: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
@@ -238,6 +277,22 @@ impl ServeConfig {
                  environment (set {ENV_ALLOW_SUBSCRIPTION_TOKEN}=true in dev only)"
             ));
         }
+        let invariants = InvariantConfig {
+            interval: optional_secs(
+                &lookup,
+                ENV_PROBE_INTERVAL_SECONDS,
+                DEFAULT_PROBE_INTERVAL_SECS,
+                PROBE_INTERVAL_SECS,
+                &mut invalid,
+            ),
+            max_pending_age: optional_secs(
+                &lookup,
+                ENV_MAX_PENDING_AGE_SECONDS,
+                DEFAULT_MAX_PENDING_AGE_SECS,
+                MAX_PENDING_AGE_SECS,
+                &mut invalid,
+            ),
+        };
         err.invalid = invalid;
         if !err.is_empty() {
             return Err(err);
@@ -255,6 +310,7 @@ impl ServeConfig {
                 token_ttl: ttl.expect("checked"),
                 request_limit: limit.expect("checked"),
             },
+            invariants,
         })
     }
 }
@@ -289,6 +345,47 @@ mod tests {
 
     fn load(m: &BTreeMap<String, String>, file: &str) -> Result<ServeConfig, ConfigError> {
         ServeConfig::load(|k| m.get(k).cloned(), |_| Ok(file.to_owned()))
+    }
+
+    /// Spec 002 (data-model.md "InvariantProbe"): optional probe settings with defaults and
+    /// checked bounds. Errors name the variable, never the value.
+    #[test]
+    fn invariant_probe_settings_default_and_have_checked_bounds() {
+        let secs = Duration::from_secs;
+        let c = load(&env(&[]), SECRET).ok().unwrap();
+        assert_eq!(
+            c.invariants,
+            InvariantConfig {
+                interval: secs(300),
+                max_pending_age: secs(900),
+            }
+        );
+        let c = load(
+            &env(&[
+                (ENV_PROBE_INTERVAL_SECONDS, "60"),
+                (ENV_MAX_PENDING_AGE_SECONDS, "1800"),
+            ]),
+            SECRET,
+        )
+        .ok()
+        .unwrap();
+        assert_eq!(c.invariants.interval, secs(60));
+        assert_eq!(c.invariants.max_pending_age, secs(1800));
+        for (name, bad) in [
+            (ENV_PROBE_INTERVAL_SECONDS, "59"),
+            (ENV_PROBE_INTERVAL_SECONDS, "86401"),
+            (ENV_PROBE_INTERVAL_SECONDS, "x"),
+            (ENV_MAX_PENDING_AGE_SECONDS, "0"),
+            (ENV_MAX_PENDING_AGE_SECONDS, "604801"),
+        ] {
+            let Err(e) = load(&env(&[(name, bad)]), SECRET) else {
+                panic!("{name}={bad} must be rejected");
+            };
+            assert_eq!(e.invalid.len(), 1, "{name}={bad}: {e}");
+            let text = e.to_string();
+            assert!(text.contains(name), "{text}");
+            assert!(!text.contains(&format!("={bad}")), "{text}");
+        }
     }
 
     #[test]

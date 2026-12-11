@@ -127,7 +127,11 @@ pub const EXECUTE_TIME_BOUND_PATCH: &str = "execute-time-bound";
 /// Longest `failureReason` the workflow stores (characters).
 pub const MAX_FAILURE_REASON_CHARS: usize = 500;
 /// A word that contains one of these is replaced; credentials must never enter a reason.
+#[cfg(not(kani_mutant = "sanitize-reason-no-sk-ant"))]
 const SECRET_MARKERS: [&str; 2] = ["rtk_", "sk-ant-"];
+/// Kani mutant (spec 002, T036): the `sk-ant-` marker is dropped.
+#[cfg(kani_mutant = "sanitize-reason-no-sk-ant")]
+const SECRET_MARKERS: [&str; 1] = ["rtk_"];
 
 /// Run states (data-model.md, Run.state).
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -293,13 +297,20 @@ fn sanitize_reason(what: &str, raw: &str) -> String {
     } else {
         format!("{what}: {detail}")
     };
-    if text.chars().count() > MAX_FAILURE_REASON_CHARS {
-        let cut: String = text.chars().take(MAX_FAILURE_REASON_CHARS - 3).collect();
+    if text.chars().count() > MAX_REASON_CHARS {
+        let cut: String = text.chars().take(MAX_REASON_CHARS - 3).collect();
         format!("{cut}...")
     } else {
         text
     }
 }
+
+/// The reason limit of `sanitize_reason`.
+#[cfg(not(kani_mutant = "sanitize-reason-no-truncate"))]
+const MAX_REASON_CHARS: usize = MAX_FAILURE_REASON_CHARS;
+/// Kani mutant (spec 002, T036): the reason is cut 10 characters too late.
+#[cfg(kani_mutant = "sanitize-reason-no-truncate")]
+const MAX_REASON_CHARS: usize = MAX_FAILURE_REASON_CHARS + 10;
 
 #[workflow_methods]
 impl RunWorkflow {
@@ -441,9 +452,161 @@ impl RunWorkflow {
     }
 }
 
+// Kani proofs of `sanitize_reason` (spec 002, P-FN-02, P-FN-04). Only `cargo kani` builds them.
+#[cfg(kani)]
+mod proofs {
+    //! Each harness checks all UTF-8 reasons up to a bound in bytes (P-FN-04: no panic, no
+    //! overflow, no out-of-bounds access). The bound comes from `tools/verification/bounds.yaml`
+    //! (`kani_input_bytes.sanitize_reason`): the Kani runner sets
+    //! `KANI_INPUT_BYTES_SANITIZE_REASON` at build time. Without it, the bound of profile `pr`
+    //! applies. Seeded defects: `tools/verification/mutants/kani.yaml`.
+
+    use super::*;
+
+    /// Parse a decimal bound at build time. A bad value stops the build.
+    const fn bound(value: Option<&str>, default: usize) -> usize {
+        let Some(text) = value else {
+            return default;
+        };
+        let b = text.as_bytes();
+        assert!(!b.is_empty(), "empty Kani input bound");
+        let mut n = 0;
+        let mut i = 0;
+        while i < b.len() {
+            assert!(b[i].is_ascii_digit(), "Kani input bound is not a number");
+            n = n * 10 + (b[i] - b'0') as usize;
+            i += 1;
+        }
+        n
+    }
+
+    /// Input bound in bytes. Profile pr: 16, full: 32.
+    const REASON_BYTES: usize = bound(option_env!("KANI_INPUT_BYTES_SANITIZE_REASON"), 16);
+
+    /// True if the first `len` bytes of `b` are valid UTF-8 (Unicode 15, Table 3-7). Cheaper for
+    /// Kani than `str::from_utf8`; `utf8_rule_matches_core` checks that both agree.
+    fn is_utf8<const N: usize>(b: &[u8; N], len: usize) -> bool {
+        let (mut need, mut lo, mut hi) = (0u8, 0x80u8, 0xbfu8);
+        for (k, c) in b.iter().copied().enumerate() {
+            if k >= len {
+                break;
+            }
+            if need > 0 {
+                if c < lo || c > hi {
+                    return false;
+                }
+                (need, lo, hi) = (need - 1, 0x80, 0xbf);
+                continue;
+            }
+            (need, lo, hi) = match c {
+                0x00..=0x7f => (0, 0x80, 0xbf),
+                0xc2..=0xdf => (1, 0x80, 0xbf),
+                0xe0 => (2, 0xa0, 0xbf),
+                0xe1..=0xec | 0xee..=0xef => (2, 0x80, 0xbf),
+                0xed => (2, 0x80, 0x9f),
+                0xf0 => (3, 0x90, 0xbf),
+                0xf1..=0xf3 => (3, 0x80, 0xbf),
+                0xf4 => (3, 0x80, 0x8f),
+                _ => return false,
+            };
+        }
+        need == 0
+    }
+
+    /// Any valid UTF-8 string of at most `N` bytes, stored in `buf`.
+    fn any_str<const N: usize>(buf: &mut [u8; N]) -> &str {
+        *buf = kani::any();
+        let len: usize = kani::any_where(|len| *len <= N);
+        kani::assume(is_utf8(buf, len));
+        // SAFETY: `is_utf8` holds, and `utf8_rule_matches_core` proves it equals `from_utf8`.
+        unsafe { core::str::from_utf8_unchecked(&buf[..len]) }
+    }
+
+    /// The UTF-8 rule of `any_str` equals `str::from_utf8` (all inputs up to 4 bytes: each
+    /// UTF-8 sequence has at most 4 bytes).
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn utf8_rule_matches_core() {
+        let buf: [u8; 4] = kani::any();
+        let len: usize = kani::any_where(|len| *len <= 4);
+        assert!(is_utf8(&buf, len) == core::str::from_utf8(&buf[..len]).is_ok());
+    }
+
+    /// True if `text` contains `rtk_` or `sk-ant-`. A plain loop: cheaper for Kani than
+    /// `str::contains`.
+    fn has_marker(text: &[u8]) -> bool {
+        (0..text.len()).any(|i| text[i..].starts_with(b"rtk_") || text[i..].starts_with(b"sk-ant-"))
+    }
+
+    /// P-FN-02: the reason of each activity holds no secret marker, for all raw messages up to
+    /// the bound. The reason is the label, `": "`, and the sanitized message: the label holds no
+    /// marker (test `reason_labels_hold_no_secret_marker`), and a marker cannot span the `": "`
+    /// separator, so the harness checks the part after the label.
+    #[kani::proof]
+    fn sanitize_reason_hides_secret_markers() {
+        let what = if kani::any() {
+            ISSUE_TOKEN_TEXT
+        } else {
+            EXECUTE_TEXT
+        };
+        let mut buf = [0u8; REASON_BYTES];
+        let raw = any_str(&mut buf);
+        let reason = sanitize_reason(what, raw);
+        assert!(reason.starts_with(what));
+        let rest = &reason.as_bytes()[what.len()..];
+        assert!(rest.is_empty() || rest.starts_with(b": "));
+        assert!(!has_marker(rest), "a secret marker is in the reason");
+    }
+
+    /// P-FN-02: a marker in a word is redacted, whatever byte stands before and after it. The
+    /// raw message is one byte, a marker (`rtk_` or `sk-ant-`), and one byte; each byte is any
+    /// ASCII byte. The general harness above has a smaller bound than a marker needs.
+    #[kani::proof]
+    fn sanitize_reason_hides_a_marker_in_any_word() {
+        let mut raw = *b"xsk-ant-x";
+        let short: bool = kani::any();
+        if short {
+            raw[1..6].copy_from_slice(b"rtk_x");
+        }
+        let len = if short { 6 } else { 9 };
+        raw[0] = kani::any_where(|b: &u8| b.is_ascii());
+        raw[len - 1] = kani::any_where(|b: &u8| b.is_ascii());
+        // SAFETY: ASCII.
+        let raw = unsafe { core::str::from_utf8_unchecked(&raw[..len]) };
+        let reason = sanitize_reason(EXECUTE_TEXT, raw);
+        let rest = &reason.as_bytes()[EXECUTE_TEXT.len()..];
+        assert!(!has_marker(rest), "a secret marker is in the reason");
+    }
+
+    /// P-FN-02: a reason over the limit is cut to at most `MAX_FAILURE_REASON_CHARS`
+    /// characters. A label of `MAX_FAILURE_REASON_CHARS - 4` ASCII characters and a raw message
+    /// of 8 bytes, the first any ASCII byte, give a reason of 506 characters.
+    #[kani::proof]
+    #[kani::unwind(520)]
+    fn sanitize_reason_cuts_long_reasons() {
+        const LABEL: [u8; MAX_FAILURE_REASON_CHARS - 4] = [b'w'; MAX_FAILURE_REASON_CHARS - 4];
+        // SAFETY: ASCII.
+        let what = unsafe { core::str::from_utf8_unchecked(&LABEL) };
+        let mut raw = *b"xmessage";
+        raw[0] = kani::any_where(|b: &u8| b.is_ascii_graphic());
+        // SAFETY: ASCII.
+        let raw = unsafe { core::str::from_utf8_unchecked(&raw) };
+        let reason = sanitize_reason(what, raw);
+        assert!(reason.chars().count() <= MAX_FAILURE_REASON_CHARS);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reason_labels_hold_no_secret_marker() {
+        // The Kani harness `sanitize_reason_hides_secret_markers` relies on this.
+        for label in [ISSUE_TOKEN_TEXT, EXECUTE_TEXT] {
+            assert!(!SECRET_MARKERS.iter().any(|m| label.contains(m)), "{label}");
+        }
+    }
 
     #[test]
     fn reason_redacts_credentials_and_truncates() {

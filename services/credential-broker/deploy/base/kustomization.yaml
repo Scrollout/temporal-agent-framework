@@ -14,4 +14,9 @@ configMapGenerator:
       - BROKER_LISTEN_ADDR=0.0.0.0:8080
       - BROKER_CREDENTIAL_FILE=/var/run/credential/credential
       - BROKER_DB_POOL_SIZE=5
+      # Invariant probe and database health (spec 002, FR-022): GET /internal/v1/invariants and
+      # GET /internal/v1/health on the token API port only, never on the proxy port. The same values
+      # in each environment. Interval at least 60 s.
+      - INVARIANT_PROBE_INTERVAL_SECONDS=300
+      - INVARIANT_MAX_PENDING_AGE_SECONDS=900
       - TELEMETRY_SERVICE_NAME=credential-broker

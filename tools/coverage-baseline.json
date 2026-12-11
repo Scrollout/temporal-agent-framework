@@ -20,12 +20,12 @@
     "branches": 77.7
   },
   "services/control-api": {
-    "lines": 84.8,
-    "branches": 81.6
+    "lines": 86.2,
+    "branches": 83.5
   },
   "services/credential-broker": {
-    "lines": 83.9,
-    "branches": 82.8
+    "lines": 86.5,
+    "branches": 85.3
   },
   "tools/e2e/mock-model": {
     "lines": 87.2,

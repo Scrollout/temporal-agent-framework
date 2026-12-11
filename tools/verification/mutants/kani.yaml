@@ -1,0 +1,65 @@
+# Kani mutants: seeded defects of the function proofs (spec 002, FR-015, research.md R5; T035, T036).
+# Each mutant is code behind `#[cfg(kani_mutant = "<id>")]` in `file`. Only `kani_check.py mutant`
+# builds it (`--cfg kani_mutant="<id>"`); normal and release builds never do (FR-015a,
+# `task verify:release-clean`). `task verify:mutants` runs `harness` of `check` (kani.yaml) with each
+# mutant: the harness must fail (mutant killed). A surviving mutant fails the task (exit 1).
+#
+# Fields: id, property, check, harness, file, defect.
+# A mutant of a blocked check (kani.yaml `blocked`) is listed but not run: `kani_check.py mutants` reports
+# it as blocked. Its property stays not_covered.
+mutants:
+  - id: redact-no-sk-ant
+    property: P-FN-01
+    check: kani-redact
+    harness: proofs::redact_keeps_no_secret_word
+    file: libs/telemetry/src/lib.rs
+    defect: redact drops the `sk-ant-` rule (quickstart.md Scenario 4).
+
+  - id: sensitive-field-case
+    property: P-FN-04
+    check: kani-is-sensitive-field
+    harness: proofs::casing_token
+    file: libs/telemetry/src/lib.rs
+    defect: is_sensitive_field matches only lowercase names.
+
+  - id: sanitize-reason-no-sk-ant
+    property: P-FN-02
+    check: kani-sanitize-reason
+    harness: workflows::run::proofs::sanitize_reason_hides_secret_markers
+    file: services/agent-runtime/internal/workflows/run.rs
+    defect: sanitize_reason drops the `sk-ant-` marker.
+
+  - id: sanitize-reason-no-truncate
+    property: P-FN-02
+    check: kani-sanitize-reason
+    harness: workflows::run::proofs::sanitize_reason_cuts_long_reasons
+    file: services/agent-runtime/internal/workflows/run.rs
+    defect: sanitize_reason cuts the reason 10 characters over the limit.
+
+  - id: token-standard-alphabet
+    property: P-FN-03
+    check: kani-token-format
+    harness: tokens::validate::proofs::token_format_is_well_formed
+    file: services/credential-broker/internal/tokens/validate.rs
+    defect: the token uses the standard base64 alphabet (`+`, `/`), not base64url.
+
+  - id: run-id-no-trim
+    property: P-FN-03
+    check: kani-token-validation
+    harness: tokens::validate::proofs::run_id_accepts_only_non_blank_values
+    file: services/credential-broker/internal/tokens/validate.rs
+    defect: a whitespace-only runId is valid.
+
+  - id: run-id-length
+    property: P-FN-03
+    check: kani-token-validation
+    harness: tokens::validate::proofs::run_id_length_limit
+    file: services/credential-broker/internal/tokens/validate.rs
+    defect: a runId of MAX_RUN_ID_LEN + 1 bytes is valid.
+
+  - id: header-empty-token
+    property: P-FN-03
+    check: kani-header-extraction
+    harness: tokens::validate::proofs::header_token_accepts_only_non_empty_visible_ascii
+    file: services/credential-broker/internal/tokens/validate.rs
+    defect: an empty x-api-key value is a token.

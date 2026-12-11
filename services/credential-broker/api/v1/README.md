@@ -62,6 +62,14 @@ passthrough of the upstream model API, not a broker-owned API.
 - Responses (including streams) pass through unchanged, also an upstream `401` (credential
   rejected) or `403`.
 
+### Probe endpoints (spec 002)
+
+- `GET /internal/v1/invariants` and `GET /internal/v1/health` on the token API port only, no authentication.
+  The model proxy port never serves them.
+- Callers: namespace `agents` and an operator through `kubectl port-forward`; never `agents-sandbox`.
+- Contract: `specs/002-formal-verification/contracts/invariant-probe.md`.
+  Network check: `task probe-network`.
+
 ## Source and change rule
 
 - **Source**: `specs/001-tracer-bullet/contracts/internal-contracts.md` §3.

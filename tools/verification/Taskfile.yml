@@ -18,8 +18,9 @@ vars:
     quint-safety-run-store quint-safety-run-limit quint-safety-run-tokens quint-safety-run-audit
     quint-safety-run-workflow quint-safety-run-workflow-legacy quint-safety-run-lifecycle
   MODEL_LIVENESS_CHECKS: quint-liveness-run-lifecycle
-  # The check ids of kani.yaml (User Story 3).
-  KANI_CHECKS: kani-redact kani-is-sensitive-field kani-sanitize-reason kani-token-validation kani-header-extraction
+  # The check ids of kani.yaml (User Story 3) that can run. Blocked (kani.yaml `blocked`, with the reason):
+  # kani-redact, kani-sanitize-reason, kani-token-format.
+  KANI_CHECKS: kani-is-sensitive-field kani-token-validation kani-header-extraction
 
 # Task ignores PATH in `env:`. run_check.py puts VERIFY_BIN first on the PATH of each check.
 # Outside run_check.py, call a pinned tool as {{.BIN}}/<tool>.
@@ -98,13 +99,14 @@ tasks:
 
   kani:
     desc: "All Kani harnesses (kani.yaml) at the bounds of PROFILE, e.g. task verify:kani PROFILE=pr (T041)"
-    # One run_check.py check per kani.yaml check. Each check runs on; the exit code is the worst result
+    # One run_check.py check per kani.yaml check, one harness at a time, with RLIMIT_AS at the memory budget
+    # (CBMC is native; README.md "Memory budget"). Each check runs on; the exit code is the worst result
     # (1 property failure, else 2 time budget, else 3 environment). Failing inputs: escaped hex only (FR-016a).
     cmd: |
       rc=0
       for id in {{.KANI_CHECKS}}; do
         {{.PYTHON}} run_check.py --id "$id" --kind function_proof --task "task verify:kani" --profile {{.PROFILE}} \
-          -- {{.PYTHON}} kani_check.py check "$id" || { c=$?; case "$rc$c" in 0*|21|31|32) rc=$c;; esac; }
+          --rlimit-as -- {{.PYTHON}} kani_check.py check "$id" || { c=$?; case "$rc$c" in 0*|21|31|32) rc=$c;; esac; }
       done
       exit $rc
 
@@ -112,7 +114,7 @@ tasks:
     desc: Each Kani mutant (mutants/kani.yaml) must fail its harness (T041, FR-015)
     cmd: >-
       {{.PYTHON}} run_check.py --id kani-mutants --kind mutation --task "task verify:mutants" --profile {{.PROFILE}}
-      -- {{.PYTHON}} kani_check.py mutants
+      --rlimit-as -- {{.PYTHON}} kani_check.py mutants
 
   conformance:
     desc: "Model-based conformance tests of control-api, credential-broker, agent-runtime, e.g. task verify:conformance PROFILE=pr (T031)"
