@@ -179,31 +179,22 @@ fn run_rejected_by_the_api_exits_1_with_the_problem_detail() {
     assert_eq!(stdout(&out), "");
 }
 
-/// The API's detail for an empty prompt (FR-002; services/control-api runs.rs).
+/// The detail for an empty prompt, the same in the CLI and the API (FR-002; services/control-api runs.rs).
 const EMPTY_PROMPT: &str = "The prompt is empty. Enter a prompt.";
 
 #[test]
 fn run_with_an_empty_or_blank_prompt_exits_1_with_the_api_detail_and_creates_no_run() {
-    // US1/AC3, FR-002: the CLI sends the prompt as is; the API rejects it with a 400 Problem.
+    // US1/AC3, FR-002: the contract requires a prompt of 1 or more characters. The CLI refuses an
+    // empty or blank prompt before any request, with the same detail as the API.
     for prompt in ["", "   "] {
         let server = MockServer::start();
-        let start = server.mock(|when, then| {
-            when.method(POST)
-                .path("/v1/runs")
-                .json_body(json!({ "prompt": prompt }));
-            then.status(400)
-                .header("content-type", "application/json")
-                .json_body(problem(400, EMPTY_PROMPT));
-        });
-        let events = server.mock(|when, then| {
-            when.method(GET);
+        let any = server.mock(|_, then| {
             then.status(500);
         });
 
         let out = cli(&server.base_url(), &["run", prompt]);
 
-        start.assert();
-        events.assert_calls(0);
+        any.assert_calls(0);
         assert_eq!(out.status.code(), Some(1), "prompt {prompt:?}");
         let err = stderr(&out);
         assert!(err.contains(EMPTY_PROMPT), "prompt {prompt:?}: {err}");
@@ -1106,7 +1097,6 @@ fn json_mode_writes_an_api_error_as_one_json_line_on_stderr() {
     let stop_path = format!("/v1/runs/{RUN_ID}/stop");
     let get_path = format!("/v1/runs/{RUN_ID}");
     let cases: Vec<(Vec<&str>, httpmock::Method, String, u16, &str)> = vec![
-        (vec!["run", ""], POST, "/v1/runs".into(), 400, EMPTY_PROMPT),
         (
             vec!["run", "hi"],
             POST,
@@ -1157,6 +1147,24 @@ fn json_mode_writes_an_api_error_as_one_json_line_on_stderr() {
             json!({ "type": "error", "status": status, "detail": detail }),
             "{args:?}"
         );
+    }
+}
+
+#[test]
+fn json_mode_writes_an_empty_prompt_error_without_status() {
+    for prompt in ["", "  "] {
+        let server = MockServer::start();
+        let start = mock_problem(&server, POST, "/v1/runs", 400, EMPTY_PROMPT);
+
+        let out = cli(&server.base_url(), &["--output", "json", "run", prompt]);
+
+        let error = json_error(&out);
+        assert_eq!(
+            error,
+            json!({ "type": "error", "detail": EMPTY_PROMPT }),
+            "{prompt:?}"
+        );
+        start.assert_calls(0);
     }
 }
 

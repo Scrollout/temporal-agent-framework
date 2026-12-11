@@ -100,9 +100,9 @@ enum Command {
         /// Cursor of the page, from the previous page.
         #[arg(long)]
         cursor: Option<String>,
-        /// Maximum number of runs on the page.
+        /// Maximum number of runs on the page (1 or more).
         #[arg(long)]
-        limit: Option<i32>,
+        limit: Option<std::num::NonZeroU32>,
     },
     /// Print the output of a run from the start until it ends.
     Follow {
@@ -417,6 +417,13 @@ fn print_state(out: &mut Printer, state: RunState, reason: Option<&str>) -> CliR
 
 /// `run "<prompt>"`: start, then follow until a final state.
 async fn run(api: &Api, out: &mut Printer, prompt: String) -> CliResult<u8> {
+    // The contract requires a prompt of 1 or more characters. Same message as the API.
+    if prompt.trim().is_empty() {
+        return Err(CliError::new("The prompt is empty. Enter a prompt."));
+    }
+    let prompt = prompt
+        .try_into()
+        .map_err(|e| CliError::new(format!("The prompt is not valid: {e}")))?;
     let run = match api
         .requests
         .runs_start()
@@ -580,7 +587,7 @@ async fn list(
     api: &Api,
     out: &mut Printer,
     cursor: Option<String>,
-    limit: Option<i32>,
+    limit: Option<std::num::NonZeroU32>,
 ) -> CliResult<u8> {
     let mut request = api.requests.runs_list();
     if let Some(cursor) = cursor {
@@ -709,7 +716,7 @@ mod tests {
         let run = client
             .runs_start()
             .body(StartRun {
-                prompt: "hi".into(),
+                prompt: "hi".try_into().expect("valid prompt"),
             })
             .send()
             .await

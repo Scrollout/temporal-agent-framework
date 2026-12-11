@@ -168,11 +168,66 @@ pub mod types {
     ///`StartRun`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct StartRun {
-        pub prompt: ::std::string::String,
+        pub prompt: StartRunPrompt,
     }
     impl StartRun {
         pub fn builder() -> builder::StartRun {
             Default::default()
+        }
+    }
+    ///`StartRunPrompt`
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct StartRunPrompt(::std::string::String);
+    impl ::std::ops::Deref for StartRunPrompt {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<StartRunPrompt> for ::std::string::String {
+        fn from(value: StartRunPrompt) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for StartRunPrompt {
+        type Err = self::error::ConversionError;
+        fn from_str(
+            value: &str,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            ::std::convert::TryFrom::try_from(value)
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for StartRunPrompt {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &str,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() < 1usize {
+                return Err("shorter than 1 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for StartRunPrompt {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            ::std::convert::TryFrom::try_from(value.as_str())
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for StartRunPrompt {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::convert::TryFrom::try_from(
+                    ::std::string::String::deserialize(deserializer)?,
+                )
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
         }
     }
     /// Types for composing complex structures.
@@ -643,7 +698,7 @@ pub mod types {
         }
         #[derive(Clone, Debug)]
         pub struct StartRun {
-            prompt: ::std::result::Result<::std::string::String, ::std::string::String>,
+            prompt: ::std::result::Result<super::StartRunPrompt, ::std::string::String>,
         }
         impl ::std::default::Default for StartRun {
             fn default() -> Self {
@@ -655,7 +710,7 @@ pub mod types {
         impl StartRun {
             pub fn prompt<T>(mut self, value: T) -> Self
             where
-                T: ::std::convert::TryInto<::std::string::String>,
+                T: ::std::convert::TryInto<super::StartRunPrompt>,
                 T::Error: ::std::fmt::Display,
             {
                 self.prompt = value
@@ -889,7 +944,7 @@ pub mod builder {
     pub struct RunsList<'a> {
         client: &'a super::Client,
         cursor: Result<Option<::std::string::String>, String>,
-        limit: Result<Option<i32>, String>,
+        limit: Result<Option<::std::num::NonZeroU32>, String>,
     }
     impl<'a> RunsList<'a> {
         pub fn new(client: &'a super::Client) -> Self {
@@ -914,12 +969,15 @@ pub mod builder {
         }
         pub fn limit<V>(mut self, value: V) -> Self
         where
-            V: std::convert::TryInto<i32>,
+            V: std::convert::TryInto<::std::num::NonZeroU32>,
         {
             self.limit = value
                 .try_into()
                 .map(Some)
-                .map_err(|_| "conversion to `i32` for limit failed".to_string());
+                .map_err(|_| {
+                    "conversion to `:: std :: num :: NonZeroU32` for limit failed"
+                        .to_string()
+                });
             self
         }
         ///Sends a `GET` request to `/v1/runs`

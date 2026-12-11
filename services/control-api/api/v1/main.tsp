@@ -54,7 +54,9 @@ model Problem {
 }
 
 model StartRun {
-  prompt: string;
+  // Not empty. A prompt of only whitespace also gives 400. The maximum length is configured
+  // (CONTROL_API_MAX_PROMPT_CHARS), so the contract states no maxLength; a longer prompt gives 400.
+  @minLength(1) prompt: string;
 }
 
 @route("/runs")
@@ -77,7 +79,7 @@ interface Runs {
 
   // FR-007a: newest first
   @summary("List runs, newest first")
-  @get list(@query cursor?: string, @query limit?: int32): RunPage | {
+  @get list(@query cursor?: string, @query @minValue(1) limit?: int32): RunPage | {
     @statusCode _: 400; // limit below 1 or not a whole number, or cursor not a run id
     @body problem: Problem;
   } | {
