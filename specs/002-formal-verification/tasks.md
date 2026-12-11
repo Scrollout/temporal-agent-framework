@@ -185,6 +185,7 @@ description: "Task list for 002-formal-verification"
 - [ ] T070 Run each scenario of `specs/002-formal-verification/quickstart.md` and record the results and timings (SC-004, SC-006, SC-008) in `tools/verification/README.md`
 - [ ] T071 Measure SC-005 once: a maintainer who did not write the model reads one counterexample per model; record the time per model in `tools/verification/README.md`
 - [ ] T072 Create the issue label for verification escapes (SC-007) and describe its use in `tools/verification/README.md`
+- [ ] T073 After the merge to `main`: tag the merge commit `telemetry-v0.2.3` (annotated, push the tag only; `libs/telemetry/README.md` Release), then set `tag = "telemetry-v0.2.3"` in control-api, agent-runtime and credential-broker, run `cargo update -p telemetry`, and run `task <component>:ci` (P-FN-01 fix reaches the services; until then the services run 0.2.2)
 
 ---
 
