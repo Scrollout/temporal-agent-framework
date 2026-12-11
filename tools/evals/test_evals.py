@@ -1,6 +1,7 @@
 """Unit tests of the rubric, the gate, and the service.yaml rewrite (no cluster needed)."""
 
 import os
+import tempfile
 import unittest
 from unittest import mock
 
@@ -210,6 +211,35 @@ class FirstOutput(unittest.TestCase):
         self.assertEqual(result["samples"], [6000.0, 5000.0, 4000.0])
         self.assertEqual(result["max"], 6000.0)
 
+
+
+class RunIdsOut(unittest.TestCase):
+    """verify:runtime in test checks only the runs that the gate started (spec 002 FR-022a, T058)."""
+
+    def test_run_ids_are_written_even_if_a_measure_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "gate-run-ids")
+            stack = mock.Mock(run_ids=["run-a", "run-b"])
+            args = mock.Mock(context="k3s-ci", environment="test", run_ids_out=out, idle_samples=1)
+            with mock.patch.object(evals, "Stack", return_value=stack), \
+                    mock.patch.object(evals, "measure_idle", side_effect=RuntimeError("boom")), \
+                    mock.patch.object(evals, "log"):
+                with self.assertRaises(RuntimeError):
+                    evals.cmd_measure(args)
+            with open(out, encoding="utf-8") as f:
+                self.assertEqual(f.read(), "run-a\nrun-b\n")
+            stack.close.assert_called_once()
+
+    def test_no_file_without_the_option(self):
+        stack = mock.Mock(run_ids=["run-a"])
+        args = mock.Mock(context="k3s-ci", environment="test", run_ids_out=None, idle_samples=1)
+        with mock.patch.object(evals, "Stack", return_value=stack), \
+                mock.patch.object(evals, "measure_idle", side_effect=RuntimeError("boom")), \
+                mock.patch.object(evals, "write_run_ids") as write, \
+                mock.patch.object(evals, "log"):
+            with self.assertRaises(RuntimeError):
+                evals.cmd_measure(args)
+        write.assert_not_called()
 
 
 class HttpUrlTest(unittest.TestCase):

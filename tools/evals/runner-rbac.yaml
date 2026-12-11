@@ -94,3 +94,30 @@ metadata:
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: evals-gate}
 subjects:
   - {kind: ServiceAccount, name: evals-gate, namespace: agents}
+---
+# verify:runtime (spec 002 T058): read the workflow history of each gate run with
+# `kubectl -n platform exec deploy/temporal-admintools -- temporal workflow show` (as tools/e2e does).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: evals-gate
+  namespace: platform
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: evals-gate
+  namespace: platform
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: evals-gate}
+subjects:
+  - {kind: ServiceAccount, name: evals-gate, namespace: agents}

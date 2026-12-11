@@ -9,7 +9,11 @@
 #   Usage: tools/promote.sh prod
 #   Refused unless the job `evals-gate-test` of .github/workflows/evals-test.yml passed on a commit whose
 #   test overlays pin the same digests as the test overlays in this working tree. The mock model never goes to prod.
-#   Fetch first (`git fetch`): the gate commit must exist locally.
+#   Then it needs a passed `verify-weekly` job of .github/workflows/verify-weekly.yml on main (spec 002 FR-023):
+#   its commit is the gate commit (the commit of the test digests) or an ancestor of it, and the job ended at
+#   most 7 days (UTC) before this script runs. No bypass: start verify-weekly again (workflow_dispatch).
+#   Fetch first (`git fetch`): the gate commit and the weekly commit must exist locally.
+# dev: after the pins, the script prints the runtime checks to run after the ArgoCD sync (spec 002 FR-022a).
 # Needs: gh (authenticated, read access to the repository and its Actions), python3; jq for dev and test; git for prod.
 set -euo pipefail
 
@@ -40,11 +44,16 @@ else
 fi
 
 python3 - "$repo" "$env" "$digests" <<'PY'
+import datetime as dt
 import json, re, subprocess, sys
 from pathlib import Path
 
 repo, env, digests_arg = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 GATE_WORKFLOW, GATE_JOB = "evals-test.yml", "evals-gate-test"
+WEEKLY_WORKFLOW, WEEKLY_JOB, WEEKLY_BRANCH = "verify-weekly.yml", "verify-weekly", "main"
+WEEKLY_MAX_AGE = dt.timedelta(days=7)
+NOW = dt.datetime.now(dt.timezone.utc)
+DEV_RUNTIME_CHECKS = "task verify:runtime -- --context k3s-apps --environment dev"
 RUNNER_KEY = "AGENT_RUNTIME_SANDBOX_IMAGE"
 PLACEHOLDER_DIGEST = "sha256:" + "0" * 64
 
@@ -143,8 +152,41 @@ def passed_gate(nwo, wanted):
     return None
 
 
+def local_commit(sha):
+    return subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{sha}^{{commit}}"],
+                          capture_output=True).returncode == 0
+
+
+def passed_weekly(nwo, commit):
+    """(run, end time) of a passed verify-weekly job on main, on `commit` or an ancestor, ended <= 7 days ago."""
+    runs = json.loads(run("gh", "run", "list", "--repo", nwo, "--workflow", WEEKLY_WORKFLOW, "--branch", WEEKLY_BRANCH,
+                          "--status", "success", "--limit", "100", "--json", "databaseId,headSha,headBranch,conclusion"))
+    for r in runs:
+        sha = r["headSha"]
+        if r.get("headBranch") != WEEKLY_BRANCH or r.get("conclusion") != "success":
+            continue
+        if not local_commit(sha):
+            print(f"skip weekly run {r['databaseId']}: commit {sha} is not local (git fetch)", file=sys.stderr)
+            continue
+        # The weekly commit must be the gate commit or an ancestor of it (exit 0 of --is-ancestor covers both).
+        if subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, commit],
+                          capture_output=True).returncode != 0:
+            continue
+        jobs = json.loads(run("gh", "api", f"repos/{nwo}/actions/runs/{r['databaseId']}/jobs"))["jobs"]
+        for j in jobs:
+            if j["name"] != WEEKLY_JOB or j["conclusion"] != "success" or not j.get("completed_at"):
+                continue
+            ended = dt.datetime.fromisoformat(j["completed_at"].replace("Z", "+00:00"))
+            if NOW - ended <= WEEKLY_MAX_AGE:
+                return r, ended
+    return None, None
+
+
 if env != "prod":
     write_pins(env, json.loads(Path(digests_arg).read_text()))
+    if env == "dev":
+        print("\nNext: commit and push. After the ArgoCD sync of k3s-apps, run the dev runtime checks (spec 002 FR-022a):")
+        print(f"  {DEV_RUNTIME_CHECKS}")
     sys.exit(0)
 
 prod_names = [*overlay_files("prod"), "agent-runner"]
@@ -162,5 +204,13 @@ if gate is None:
     sys.exit(f"Refused: no `{GATE_JOB}` job of {GATE_WORKFLOW} passed for the digest set of the test overlays.\n"
              "Promote to test, wait for the gate to pass, `git fetch`, then run this again.")
 print(f"Gate: {GATE_WORKFLOW} run {gate['databaseId']} passed on commit {gate['headSha']} for these digests.")
+weekly, ended = passed_weekly(nwo, gate["headSha"])
+if weekly is None:
+    sys.exit(f"Refused: no passed `{WEEKLY_JOB}` job of {WEEKLY_WORKFLOW} on {WEEKLY_BRANCH}, on commit {gate['headSha']} "
+             f"or an ancestor, ended at most {WEEKLY_MAX_AGE.days} days ago (UTC).\n"
+             f"No bypass: run `gh workflow run {WEEKLY_WORKFLOW} --ref {WEEKLY_BRANCH}`, wait for it to pass, "
+             "`git fetch`, then run this again.")
+print(f"Weekly: {WEEKLY_WORKFLOW} run {weekly['databaseId']} passed on commit {weekly['headSha']}, "
+      f"ended {ended.isoformat()} (verify-weekly run {weekly['databaseId']}).")
 write_pins("prod", wanted)
 PY

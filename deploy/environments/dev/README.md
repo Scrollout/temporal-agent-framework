@@ -81,6 +81,12 @@ Status legend: **[verified]** = run end to end on k3s-apps (2026-12-10).
    `kubectl --context k3s-apps -n argocd get applications.argoproj.io`.
 5. Check the digests:
    `kubectl --context k3s-apps -n agents get pods -o jsonpath='{range .items[*]}{.status.containerStatuses[0].imageID}{"\n"}{end}'`.
+6. Run the dev runtime checks of spec 002 (FR-022a). `tools/promote.sh dev` prints the command:
+   `task verify:runtime -- --context k3s-apps --environment dev`.
+   It reads the invariant and health endpoints, runs `tools/e2e/us1_start_stream.sh`, and exports the histories of its runs.
+   Then it validates the histories and checks that each ended run has a revoked token. It finishes in under 15 minutes.
+   The histories stay in a temporary directory and are deleted. Results: `tools/verification/results/`.
+   Exit 0: pass. Exit 1: a property failed; open an issue. Exit 3: environment error, e.g. undeployed.
 
 Rollback: run `git revert` on the promotion commit, then push.
 

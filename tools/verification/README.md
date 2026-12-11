@@ -57,6 +57,7 @@ Notes:
 | `exhaustive.yaml` | The bounded exhaustive tests: slice, test, bound key, alphabet (spec FR-007). |
 | `exhaustive_check.py` | Runs one bounded exhaustive test, or their mutants (`task verify:exhaustive`, `task verify:mutants`). |
 | `mutants/exhaustive.yaml` | The mutants of the bounded exhaustive tests: `#[cfg(kani_mutant = "<id>")]` variants (FR-015). |
+| `runtime.py` | `task verify:probe` and `task verify:runtime`: the runtime checks of dev, test, and prod (FR-022, FR-022a). |
 | `results/` | One JSON file and one log per check. Git ignores it. CI uploads it as `verification-results-<part>` (30 days), one per job of `verify`. |
 
 ## Verification levels
@@ -202,6 +203,25 @@ A plain Rust unit test in each slice checks the property of the Kani harness ins
 - Mutants: `mutants/exhaustive.yaml`. `exhaustive_check.py` builds the unit test binary with
   `cargo rustc --lib --profile test -- --cfg kani_mutant="<id>"`. Only the slice crate gets the cfg; the dependencies stay cached.
   The test must fail with a failed assertion (mutant killed). A mutant that no longer compiles fails the task.
+
+## Runtime checks (dev, test, prod)
+
+`runtime.py` runs `task verify:probe` and `task verify:runtime`. Contract: `contracts/invariant-probe.md`, `contracts/check-cli.md`.
+
+- Both need `--context <ctx>` and `--environment <env>`. The current kube context is never used.
+- The Service must belong to the ArgoCD Application `<service>-<env>` (label or tracking annotation). Else: `not_run`, exit 3.
+  dev and prod share the namespaces on k3s-apps: this stops a prod probe from reading dev.
+- `verify:probe`: `kubectl port-forward` to port 8081 of control-api and credential-broker. It reads `/internal/v1/invariants` and `/internal/v1/health`.
+  Checks `probe-<service>` (`invariant_probe`) and `health-<service>` (`dependency_health`). Under 1 minute (SC-008).
+  A `503` with `no_probe_yet` gives `not_run`; `database_unavailable`, `permission_denied`, or `stale` gives `fail`.
+- `verify:runtime`: dev and test only; it refuses prod before any `kubectl` call. Under 15 minutes.
+  - dev: runs `tools/e2e/us1_start_stream.sh` (it writes its run ids to `E2E_RUN_IDS_FILE`).
+  - test: `--run-ids-file` is required: the runs of the evals gate (`evals.py measure --run-ids-out`). No runs of its own.
+  - Exports each history with `temporal workflow show` in `deploy/temporal-admintools` to a temporary directory.
+    It waits up to 120 s for each run to end. A history with `rtk_` or `sk-ant-` is not kept (`fail`).
+  - Checks `history-export`, `history-trace-runtime` (`task verify:history DIR=<dir>`), and `token-revoked`
+    (each ended run that scheduled `issueRunToken` has a completed `revokeRunToken`, P-WF-01). All of kind `history_trace`.
+  - Deletes the directory at the end. Only the result files leave the runner (FR-022a). CI uploads only `results/*.json`.
 
 ## Coverage: current state
 
