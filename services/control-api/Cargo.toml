@@ -18,7 +18,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "macros", "migrate"] }
-telemetry = { git = "https://github.com/Scrollout/temporal-agent-framework.git", tag = "telemetry-v0.2.1" }
+telemetry = { version = "0.2.1", git = "https://github.com/Scrollout/temporal-agent-framework.git", tag = "telemetry-v0.2.1" }
 temporalio-client = "1.4.0"
 temporalio-common = "1.4.0"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }

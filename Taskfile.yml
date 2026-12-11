@@ -79,6 +79,14 @@ tasks:
     desc: Audit the GitHub Actions workflows with zizmor (offline audits). Needs zizmor 1.33.1
     cmd: zizmor --offline .github/workflows
 
+  deps-policy:
+    desc: Check licences, wildcard versions and crate sources of all Rust projects (cargo-deny, config deny.toml). Needs cargo-deny 0.22.3
+    cmd: |
+      for c in services/control-api services/agent-runtime services/credential-broker libs/telemetry apps/cli; do
+        echo "== $c"
+        cargo deny --manifest-path "$c/Cargo.toml" --config deny.toml check licenses bans sources
+      done
+
   sast:
     desc: Static analysis with Semgrep (default, Rust, TypeScript rules; warnings fail; ignores in .semgrepignore). Needs semgrep 1.189.0
     cmd: semgrep scan --config p/default --config p/rust --config p/typescript --metrics off --error --quiet --severity WARNING --severity ERROR
@@ -115,3 +123,4 @@ tasks:
       - task: containerfiles
       - task: workflows
       - task: sast
+      - task: deps-policy

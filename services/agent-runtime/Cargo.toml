@@ -14,7 +14,7 @@ path = "cmd/worker/main.rs"
 
 [dependencies]
 opentelemetry = { version = "=0.33.1", default-features = false, features = ["metrics"] }
-telemetry = { git = "https://github.com/Scrollout/temporal-agent-framework.git", tag = "telemetry-v0.2.1" }
+telemetry = { version = "0.2.1", git = "https://github.com/Scrollout/temporal-agent-framework.git", tag = "telemetry-v0.2.1" }
 temporalio-client = "1.4.0"
 temporalio-common = "1.4.0"
 temporalio-macros = "1.4.0"
