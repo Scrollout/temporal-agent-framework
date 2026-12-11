@@ -63,21 +63,21 @@ sources:
     title: "telemetry v0.2.1: redact a sensitive JSON value with no closing quote (found by a property test)"
     last_modified: "2026-12-11T02:54:22+02:00"
   - id: check-tasks
-    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/73fba79d088393aec11a5ba1bd4974a5be2964e6/Taskfile.yml"
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/a844deba1c8263dd550b3da5013fe4c18c0d2538/Taskfile.yml"
     title: "Taskfile.yml: task checks runs vulns, secrets, k8s-manifests, containerfiles, workflows, sast"
-    last_modified: "2026-12-11T04:10:19+02:00"
+    last_modified: "2026-12-11T04:10:22+02:00"
   - id: ci-pins
-    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/73fba79d088393aec11a5ba1bd4974a5be2964e6/.github/workflows/ci.yml"
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/a844deba1c8263dd550b3da5013fe4c18c0d2538/.github/workflows/ci.yml"
     title: "ci.yml: pinned tool versions and SHA-256 checksums, actions pinned to commit SHAs, jobs static-analysis and api-fuzz"
-    last_modified: "2026-12-11T04:10:19+02:00"
+    last_modified: "2026-12-11T04:10:22+02:00"
   - id: api-fuzz
-    resource: "https://github.com/Scrollout/temporal-agent-framework/tree/73fba79d088393aec11a5ba1bd4974a5be2964e6/services/control-api"
+    resource: "https://github.com/Scrollout/temporal-agent-framework/tree/a844deba1c8263dd550b3da5013fe4c18c0d2538/services/control-api"
     title: "control-api tests/contract/api_fuzz.rs and api/v1/schemathesis.toml: Schemathesis against openapi.yaml, accepted gaps"
-    last_modified: "2026-12-11T04:10:19+02:00"
+    last_modified: "2026-12-11T04:10:22+02:00"
   - id: validation-spike
-    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/73fba79d088393aec11a5ba1bd4974a5be2964e6/tools/spikes/code-validation/README.md"
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/a844deba1c8263dd550b3da5013fe4c18c0d2538/tools/spikes/code-validation/README.md"
     title: "Code validation spike: gitleaks, Schemathesis and CodeQL results; NUL prompt and int32 limit fixed"
-    last_modified: "2026-12-11T04:10:19+02:00"
+    last_modified: "2026-12-11T04:10:22+02:00"
   - id: mutation-run
     resource: "https://github.com/Scrollout/temporal-agent-framework/commit/2751df3c4eeba3efebaab724944ef9519bcb5800"
     title: "cargo-mutants on libs/telemetry, 2026-12-11: 205 mutants, 138 caught, 36 missed; tests added for the gaps"
