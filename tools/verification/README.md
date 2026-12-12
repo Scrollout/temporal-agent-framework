@@ -24,6 +24,8 @@ Commands: `task --list | grep verify:`. Contract: `specs/002-formal-verification
 | Kani | `KANI_VERSION`, `KANI_SHA256` | function proofs (`cargo kani`) |
 | cargo-mutants | `CARGO_MUTANTS_VERSION`, `CARGO_MUTANTS_SHA256` | weekly code mutation |
 | `quint-connect`, `itf` crates | `QUINT_CONNECT_VERSION`, `ITF_VERSION` | conformance drivers; each slice's `Cargo.lock` pins the checksum |
+| Temporal CLI | `TEMPORAL_CLI_VERSION`, `TEMPORAL_CLI_SHA256` | dev server of the agent-runtime conformance test (T082) |
+| PostgreSQL image | `POSTGRES_DIGEST` (index digest); tag from `deploy/environments/base/kustomization.yaml` | database of the control-api and credential-broker conformance tests (T082) |
 | PyYAML, pytest | `requirements.txt` | the Python tools and their tests |
 
 Notes:
@@ -33,6 +35,12 @@ Notes:
 - `setup.sh check` exits 3 if an installed tool differs from its pin. It needs no network.
 - `eval "$(tools/verification/setup.sh env)"` puts the tools on `PATH` in a shell.
 - `VERIFY_TOOLS="python quint"` installs a subset.
+- `postgres` needs Docker. Setup pulls `postgres@<POSTGRES_DIGEST>` and checks that its `PG_VERSION` is the pinned tag.
+  Then it tags the image `postgres:<tag>`, the name that `tools/with-postgres.sh` runs. Docker then pulls nothing.
+  `setup.sh check` also checks that the local `postgres:<tag>` still has the pinned digest.
+- The Taskfile sets `AGENT_RUNTIME_TEST_TEMPORAL` to the cached Temporal CLI. The agent-runtime tests then download nothing.
+- `verify:conformance`, `verify:code-defects`, and `verify:code-mutants` run `setup.sh check` for the tools of each slice first.
+  If one is missing: exit 3 (`not_run`).
 
 ## Files
 
@@ -240,9 +248,17 @@ A plain Rust unit test in each slice checks the property of the Kani harness ins
 
 - Each slice test (`tests/conformance/`) replays `conformance_traces` Quint traces (`quint run --mbt`) against the code.
   The wrapper module `verification/<model>_mbt.qnt` sets the constants.
-- control-api and credential-broker: the real SQL on a throwaway PostgreSQL (`tools/with-postgres.sh`, Docker).
-- agent-runtime: the real `RunWorkflow` on the Temporal CLI dev server, with scripted fake activities,
+- control-api and credential-broker: a throwaway PostgreSQL (`tools/with-postgres.sh`, Docker, the image of setup).
+  - control-api: `RunStore`, and the reconciler (`reconcile_once`) with a fake Temporal side (T079).
+  - credential-broker: the token SQL, and the model proxy router with a fake upstream and a canary credential (T079).
+    At the forward, the audit record must be `pending` (P-AUDIT-01).
+    A failed pending insert must give `503` and no upstream call.
+- agent-runtime: the real `RunWorkflow` on the Temporal CLI dev server of setup, with scripted fake activities,
   `stop` signals, and one worker restart per batch. No cluster and no model call.
+- Names (T080, US2 scenario 3): each driver maps each code state and event to a model name (`CODE_TO_MODEL`).
+  Examples: run states, store outcomes, audit outcomes, proxy statuses, scheduled activities, signals.
+  A name without a model name fails the step and names it, e.g. `` unknown code state or event `activity::notifyOwner` ``.
+  A unit test per driver checks the table against the model; `cargo test` runs it without Quint.
 - On a difference: the test prints `FAIL seed=<seed> trace=<n>`, the steps, and both states.
   It runs the same trace again before the report. Run it again: `QUINT_SEED=<seed> task conformance` in the slice.
 - `task verify:code-defects`: each patch in `code-mutants/` must make its slice test fail.
@@ -250,7 +266,8 @@ A plain Rust unit test in each slice checks the property of the Kani harness ins
 ## Weekly run (verify:full)
 
 `task verify:full` runs each weekly part at profile `full`, one after the other. The parts include `verify:code-mutants`.
-All parts in sequence take an estimated 150 to 170 min: above the 2 h limit of SC-004.
+All parts in sequence take an estimated 160 to 185 min: above the 2 h limit of SC-004.
+T081 added `code-mutants-credential-broker`: 636 s warm (2026-12-12).
 So the 2 h limit applies to each part (one CI job), not to a local run of all parts.
 
 | Part (`task verify:full-<part>`) | Tasks | `part_budget` | Job timeout |
@@ -264,6 +281,7 @@ So the 2 h limit applies to each part (one CI job), not to a local run of all pa
 | `code-defects` | `code-defects` | 45 min | 60 min |
 | `code-mutants-control-api` | `code-mutants SLICE=control-api` | 105 min | 120 min |
 | `code-mutants-agent-runtime` | `code-mutants SLICE=agent-runtime` | 45 min | 60 min |
+| `code-mutants-credential-broker` | `code-mutants SLICE=credential-broker` | 45 min | 60 min |
 
 - `.github/workflows/verify-weekly.yml` runs each part as a parallel job on `main` each Monday, and on demand.
   On demand: `gh workflow run verify-weekly.yml --ref main`.
@@ -280,6 +298,12 @@ Code mutants (`task verify:code-mutants`; one slice: `SLICE=control-api`):
 - `code_mutants.py` runs cargo-mutants per slice of `mutants/code.yaml`, one mutant at a time (`--jobs 1`).
 - The test command is the conformance test of the slice, with `code_mutant_traces` traces (bounds.yaml).
 - Each Rust file in a `code` list of `properties.yaml` must be mutated or excluded with a reason. Else: exit 3.
+- Slices: control-api (`internal/store/mod.rs`), agent-runtime (`internal/workflows/run.rs`),
+  credential-broker (`internal/proxy/mod.rs`, the proxy steps of the conformance test; T081).
+- **SQL exemption (T081, SC-003):** no code mutation of the SQL in `queries/` and `migrations/`.
+  Reason: cargo-mutants mutates Rust only, and no pinned tool mutates SQL.
+  The seeded code defects in `code-mutants/` change SQL rules instead, e.g. `credential-broker/consume-ignores-limit.patch`.
+  `task verify:code-defects` checks each pull request and each week that the conformance tests kill them.
 - If a mutant survives and no `allow` entry with a reason matches it: exit 1.
 - Report: `results/code-mutants-report.json`; one slice: `results/code-mutants-report-<slice>.json`. Logs: `results/code-mutants-<slice>.log`.
 - cargo-mutants copies the slice to `<verify cache>/code-mutants-tmp` (`CODE_MUTANTS_TMPDIR`), not `/tmp`.

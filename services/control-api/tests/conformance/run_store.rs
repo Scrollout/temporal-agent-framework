@@ -16,8 +16,21 @@
 //! - `appendChunk`: `append_chunks` with one chunk. `setFinal`: `set_final_state`.
 //! - `stopRead`, `stopWrite`: the two store calls of `internal/http/stop.rs` (read, then
 //!   `set_final_state(stopped)`).
-//! - `reconcileScan`, `reconcileEnd`: `stale_running` (age 0), then `set_final_state`.
+//! - `reconcileScan`, `reconcileEnd` (T079): one pass of the real reconciler
+//!   (`reconcile::reconcile_once`, age 0) per scan, with a fake Temporal side ([`PassStarter`]).
+//!   `reconcileScan` starts the pass. It lists the stale running runs and calls `start_run` of
+//!   the scanned run; there the fake waits. A pass that ends without that call fails the step (the
+//!   scan did not list the run). `reconcileEnd` answers it: the workflow exists and is closed with
+//!   the state of the step. For `failed` on an even trace, the start is rejected instead (the
+//!   other path to `failed`). The pass then stores the final state. Other runs of the pass answer
+//!   "workflow running": the pass leaves them alone. A second scan of a run, and the end of a
+//!   trace, cancel the open pass: the fake answers "outcome unknown", and the pass writes nothing.
 //! - `endedWrites`: 0 without `ended_at`; 1 with the first `ended_at` seen; 2 if it changes.
+//!
+//! Names (T080; spec US2 scenario 3): each code state and event that the driver sees maps to a model
+//! name in [`CODE_TO_MODEL`]: the run states, the outcomes of the store calls, and the counts of a
+//! reconciler pass. A name that the table does not have fails the step and names it, e.g. a new
+//! `RunState` variant or a new `AppendOutcome`.
 //!
 //! Determinism (T030; contracts/check-cli.md "Reproducibility"): one database connection, calls
 //! in trace order, no retries. Each trace uses its own owner and new run ids, so traces share no
@@ -36,9 +49,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::str::FromStr;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use control_api::reconcile::{ReconcileReport, reconcile_once};
 use control_api::store::{
-    AppendOutcome, FinalOutcome, FinalState, RunState, RunStore, StartOutcome,
+    AppendOutcome, FinalOutcome, FinalState, RunState, RunStore, StartOutcome, StoreError,
+};
+use control_api::{
+    DescribeFuture, RunWorkflowInput, StartError, StartFuture, Started, StopFuture,
+    WorkflowStarter, WorkflowStatus,
 };
 use quint_connect::runner::{self, RunConfig};
 use quint_connect::{Driver, Result, State, Step, switch};
@@ -54,6 +74,60 @@ const SPEC: &str = concat!(
 );
 const RUN_LIMIT: u32 = 2;
 const REASON: &str = "The run failed in its sandbox: conformance";
+/// The model of the conformance test: the names of [`CODE_TO_MODEL`] must occur in it.
+const MODEL: &str = include_str!("../../verification/run_store.qnt");
+
+/// Each code state and event that the driver sees, and its name in `run_store.qnt` (T080).
+/// Code names: `<type>::<variant>` (the variant of the `Debug` text), or `<type>::<field>` for the
+/// counts of a [`ReconcileReport`].
+const CODE_TO_MODEL: &[(&str, &str)] = &[
+    // Run states (`Run.state`).
+    ("RunState::Running", "running"),
+    ("RunState::Completed", "completed"),
+    ("RunState::Stopped", "stopped"),
+    ("RunState::Failed", "failed"),
+    // `RunStore::start` (startCount, startInsert): stored running, or refused at the limit (none).
+    ("StartOutcome::Started", "startInsert"),
+    ("StartOutcome::LimitReached", "startInsert"),
+    // `RunStore::append_chunks` (appendChunk): stored, or nothing on a final or unknown run.
+    ("AppendOutcome::Appended", "appendChunk"),
+    ("AppendOutcome::Ended", "appendChunk"),
+    ("AppendOutcome::NotFound", "appendChunk"),
+    // `RunStore::set_final_state` (setFinal, stopWrite, reconcileEnd): only a running run changes.
+    ("FinalOutcome::Changed", "finalWrite"),
+    ("FinalOutcome::Unchanged", "finalWrite"),
+    ("FinalOutcome::NotFound", "finalWrite"),
+    // A reconciler pass (reconcileEnd): the run ended, or it had ended already.
+    ("ReconcileReport::ended", "reconcileEnd"),
+    ("ReconcileReport::already_started", "reconcileEnd"),
+];
+
+/// The variant name of a value: the first word of its `Debug` text.
+fn variant(value: &impl std::fmt::Debug) -> String {
+    format!("{value:?}")
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// The model name of a code state or event; an error that names it if the model has none.
+fn model_name(code: &str) -> Result<&'static str> {
+    CODE_TO_MODEL
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map(|(_, m)| *m)
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "unknown code state or event `{code}`: run_store.qnt has no name for it (T080)"
+            )
+        })
+}
+
+/// The model name of an enum value of the code, e.g. `model_of("RunState", &state)`.
+fn model_of(kind: &str, value: &impl std::fmt::Debug) -> Result<&'static str> {
+    model_name(&format!("{kind}::{}", variant(value)))
+}
 
 thread_local! {
     /// The last model state that quint-connect compared (for the report).
@@ -122,6 +196,73 @@ enum Start {
     Counted,
 }
 
+/// What the fake Temporal side answers at the start call of the scanned run (`reconcileEnd`).
+#[derive(Debug)]
+enum Decision {
+    /// The workflow exists and is closed with this result.
+    Closed(FinalState),
+    /// Temporal rejects the start: the workflow does not exist.
+    Rejected,
+}
+
+/// The Temporal side of one reconciler pass (T079). The pass targets the run of one
+/// `reconcileScan`: at its start call, the fake tells the driver and waits for `reconcileEnd`.
+/// Every other run has a running workflow, so the pass leaves it alone.
+struct PassStarter {
+    target: String,
+    reached: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    decision: Mutex<Option<tokio::sync::oneshot::Receiver<Decision>>>,
+    closed: Mutex<Option<FinalState>>,
+}
+
+impl WorkflowStarter for PassStarter {
+    fn start_run(&self, input: RunWorkflowInput) -> StartFuture<'_> {
+        Box::pin(async move {
+            if input.run_id != self.target {
+                return Ok(Started::Existing);
+            }
+            if let Some(reached) = self.reached.lock().expect("lock").take() {
+                let _ = reached.send(());
+            }
+            let decision = self.decision.lock().expect("lock").take();
+            let Some(decision) = decision else {
+                return Err(StartError::Unknown("conformance: a second start".into()));
+            };
+            match decision.await {
+                Ok(Decision::Closed(state)) => {
+                    *self.closed.lock().expect("lock") = Some(state);
+                    Ok(Started::Existing)
+                }
+                Ok(Decision::Rejected) => {
+                    Err(StartError::Rejected("conformance: start rejected".into()))
+                }
+                Err(_) => Err(StartError::Unknown("conformance: pass cancelled".into())),
+            }
+        })
+    }
+
+    fn stop_run(&self, _run_id: String) -> StopFuture<'_> {
+        Box::pin(async { Err("conformance: the reconciler sends no stop".to_owned()) })
+    }
+
+    fn describe_run(&self, run_id: String) -> DescribeFuture<'_> {
+        Box::pin(async move {
+            if run_id == self.target
+                && let Some(state) = self.closed.lock().expect("lock").take()
+            {
+                return Ok(WorkflowStatus::Closed(state));
+            }
+            Ok(WorkflowStatus::Running)
+        })
+    }
+}
+
+/// An open reconciler pass: it waits at the start call of its run.
+struct Pass {
+    decide: tokio::sync::oneshot::Sender<Decision>,
+    handle: tokio::task::JoinHandle<std::result::Result<ReconcileReport, StoreError>>,
+}
+
 struct StoreDriver {
     rt: Rc<tokio::runtime::Runtime>,
     store: RunStore,
@@ -134,7 +275,8 @@ struct StoreDriver {
     /// First `ended_at` seen per run, and whether it changed since.
     ended: RefCell<BTreeMap<String, (String, bool)>>,
     stop_pending: BTreeSet<String>,
-    scan_pending: BTreeSet<String>,
+    /// The open reconciler pass of each scanned run (`scanPending` of the model).
+    passes: BTreeMap<String, Pass>,
 }
 
 impl Driver for StoreDriver {
@@ -185,7 +327,19 @@ impl StoreDriver {
         self.published.clear();
         self.ended.borrow_mut().clear();
         self.stop_pending.clear();
-        self.scan_pending.clear();
+        drop(log);
+        for r in self.passes.keys().cloned().collect::<Vec<_>>() {
+            self.cancel_pass(&r);
+        }
+    }
+
+    /// Ends the open pass of the run, if any: its start call answers "outcome unknown", so the
+    /// pass writes nothing for the run.
+    fn cancel_pass(&mut self, r: &str) {
+        if let Some(pass) = self.passes.remove(r) {
+            drop(pass.decide);
+            let _ = self.rt.block_on(pass.handle);
+        }
     }
 
     fn id(&mut self, r: &str) -> String {
@@ -218,7 +372,9 @@ impl StoreDriver {
         );
         let id = self.id(&r);
         // The decision shows at startInsert: the run is stored (running) or not (none).
-        match self.block(self.store.start(&self.owner, &id, "conformance", RUN_LIMIT))? {
+        let outcome = self.block(self.store.start(&self.owner, &id, "conformance", RUN_LIMIT))?;
+        model_of("StartOutcome", &outcome)?;
+        match outcome {
             StartOutcome::Started(_) | StartOutcome::LimitReached => {}
         }
         self.starts.insert(r, Start::Counted);
@@ -245,6 +401,7 @@ impl StoreDriver {
             &id,
             &[(s, format!("text-{t}"))],
         ))?;
+        model_of("AppendOutcome", &outcome)?;
         if let AppendOutcome::Appended { inserted } = outcome {
             anyhow::ensure!(
                 (0..=1).contains(&inserted),
@@ -260,6 +417,7 @@ impl StoreDriver {
         }
         let id = self.id(r);
         let outcome = self.block(self.store.set_final_state(&self.owner, &id, &state))?;
+        model_of("FinalOutcome", &outcome)?;
         if let FinalOutcome::Changed(run) | FinalOutcome::Unchanged(run) = outcome {
             anyhow::ensure!(run.state.is_final(), "set_final_state left the run running");
         }
@@ -276,6 +434,9 @@ impl StoreDriver {
         }
         let id = self.id(&r);
         let run = self.block(self.store.get(&self.owner, &id))?;
+        if let Some(run) = &run {
+            model_of("RunState", &run.state)?;
+        }
         if run.is_some_and(|run| run.state == RunState::Running) {
             self.stop_pending.insert(r);
         }
@@ -290,26 +451,61 @@ impl StoreDriver {
         self.write_final(&r, FinalState::Stopped)
     }
 
+    /// Starts a pass of the real reconciler; it must reach the start call of the run (T079).
     fn reconcile_scan(&mut self, r: String) -> Result {
+        self.cancel_pass(&r);
         let id = self.id(&r);
-        let stale = self.block(
-            self.store
-                .stale_running(&self.owner, std::time::Duration::ZERO),
-        )?;
+        let (reached, reached_rx) = tokio::sync::oneshot::channel();
+        let (decide, decision) = tokio::sync::oneshot::channel();
+        let starter = Arc::new(PassStarter {
+            target: id,
+            reached: Mutex::new(Some(reached)),
+            decision: Mutex::new(Some(decision)),
+            closed: Mutex::new(None),
+        });
+        let (store, owner) = (self.store.clone(), self.owner.clone());
+        let mut handle = self.rt.spawn(async move {
+            reconcile_once(&store, starter.as_ref(), &owner, Duration::ZERO).await
+        });
+        let listed = self.block(async {
+            tokio::select! {
+                reached = reached_rx => reached.is_ok(),
+                _ = &mut handle => false,
+            }
+        });
         anyhow::ensure!(
-            stale.iter().any(|s| s.id == id),
+            listed,
             "the reconciler scan does not list the running run {r}"
         );
-        self.scan_pending.insert(r);
+        self.passes.insert(r, Pass { decide, handle });
         Ok(())
     }
 
+    /// Answers the waiting pass of the run: its workflow is closed with `st`, or (`failed` on an
+    /// even trace) its start is rejected. The pass then stores the final state.
     fn reconcile_end(&mut self, r: String, st: &str) -> Result {
-        anyhow::ensure!(
-            self.scan_pending.remove(&r),
-            "reconcileEnd of {r} without reconcileScan"
-        );
-        self.write_final(&r, final_state(st, st == "failed")?)
+        let pass = self
+            .passes
+            .remove(&r)
+            .ok_or_else(|| anyhow::anyhow!("reconcileEnd of {r} without reconcileScan"))?;
+        let decision = if st == "failed" && self.log.borrow().trace.is_multiple_of(2) {
+            Decision::Rejected
+        } else {
+            Decision::Closed(final_state(st, st == "failed")?)
+        };
+        let _ = pass.decide.send(decision);
+        let report = self.block(pass.handle)??;
+        for (field, count) in [
+            ("recovered", report.recovered),
+            ("already_started", report.already_started),
+            ("ended", report.ended),
+            ("failed", report.failed),
+        ] {
+            if count > 0 {
+                model_name(&format!("ReconcileReport::{field}"))?;
+            }
+        }
+        Ok(())
     }
 
     /// The observed state of each model run: rows of the store, read through `RunStore`.
@@ -335,7 +531,7 @@ impl StoreDriver {
                         }
                     };
                     view = RunView {
-                        state: run.state.as_str().to_owned(),
+                        state: model_of("RunState", &run.state)?.to_owned(),
                         owner: if run.owner_id == self.owner {
                             "o1".into()
                         } else {
@@ -427,7 +623,7 @@ fn replay(seed: &str, traces: usize, steps: usize) -> Option<String> {
         published: BTreeSet::new(),
         ended: RefCell::new(BTreeMap::new()),
         stop_pending: BTreeSet::new(),
-        scan_pending: BTreeSet::new(),
+        passes: BTreeMap::new(),
     };
     let config = runner::Config {
         test_name: "run_store conformance".to_owned(),
@@ -478,4 +674,78 @@ fn run_store_conforms_to_the_model() {
         None => "the same seed passed on a new database: the failure is not deterministic",
     };
     panic!("{report}reproduced: {reproduced}");
+}
+
+/// T080 (spec US2 scenario 3): each code state and event of the driver has a model name, and the
+/// model has that name.
+#[test]
+fn each_code_state_and_event_has_a_name_in_the_model() {
+    let run = control_api::store::StoredRun {
+        id: String::new(),
+        owner_id: String::new(),
+        prompt: String::new(),
+        state: RunState::Running,
+        failure_reason: None,
+        created_at: String::new(),
+        ended_at: None,
+        last_seq: 0,
+    };
+    let seen = [
+        model_of("RunState", &RunState::Running),
+        model_of("RunState", &RunState::Completed),
+        model_of("RunState", &RunState::Stopped),
+        model_of("RunState", &RunState::Failed),
+        model_of("StartOutcome", &StartOutcome::Started(run.clone())),
+        model_of("StartOutcome", &StartOutcome::LimitReached),
+        model_of("AppendOutcome", &AppendOutcome::Appended { inserted: 1 }),
+        model_of("AppendOutcome", &AppendOutcome::Ended),
+        model_of("AppendOutcome", &AppendOutcome::NotFound),
+        model_of("FinalOutcome", &FinalOutcome::Changed(run.clone())),
+        model_of("FinalOutcome", &FinalOutcome::Unchanged(run)),
+        model_of("FinalOutcome", &FinalOutcome::NotFound),
+        model_name("ReconcileReport::ended"),
+        model_name("ReconcileReport::already_started"),
+    ];
+    for name in seen {
+        let name = name.expect("a model name");
+        assert!(
+            MODEL.contains(&format!("\"{name}\"")) || MODEL.contains(&format!(" {name}(")),
+            "run_store.qnt has no state or action {name:?}"
+        );
+    }
+    for (_, name) in CODE_TO_MODEL {
+        assert!(
+            MODEL.contains(&format!("\"{name}\"")) || MODEL.contains(&format!(" {name}(")),
+            "run_store.qnt has no state or action {name:?}"
+        );
+    }
+}
+
+/// T080 (spec US2 scenario 3): a code state or event that the model does not have fails, and the
+/// failure names it.
+#[test]
+fn an_unknown_code_state_or_event_fails_with_its_name() {
+    #[derive(Debug)]
+    #[allow(dead_code)]
+    enum RunState {
+        Paused,
+    }
+    #[derive(Debug)]
+    #[allow(dead_code)]
+    enum AppendOutcome {
+        Throttled { retry_after: u32 },
+    }
+    let err = model_of("RunState", &RunState::Paused).expect_err("unknown state");
+    assert!(err.to_string().contains("`RunState::Paused`"), "{err}");
+    let err = model_of(
+        "AppendOutcome",
+        &AppendOutcome::Throttled { retry_after: 1 },
+    )
+    .expect_err("unknown event");
+    assert!(
+        err.to_string().contains("`AppendOutcome::Throttled`"),
+        "{err}"
+    );
+    let err = model_name("ReconcileReport::failed").expect_err("a failed pass");
+    assert!(err.to_string().contains("ReconcileReport::failed"), "{err}");
 }

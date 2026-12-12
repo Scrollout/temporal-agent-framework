@@ -395,6 +395,7 @@ dependencies = [
  "telemetry",
  "tokio",
  "tokio-stream",
+ "tower",
  "tracing",
  "tracing-core",
  "tracing-subscriber",

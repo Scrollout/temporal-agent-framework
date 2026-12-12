@@ -537,6 +537,38 @@ async fn unreachable_database_gives_database_unavailable() {
     assert_eq!(dependencies(&body), deps(["unreachable", "ok", "ok"]));
 }
 
+/// FR-022 (T088): the whole probe ends within 1 s, also while it waits for a pool connection.
+#[tokio::test]
+async fn a_busy_pool_ends_the_probe_within_one_second() {
+    let db = TestDb::create().await;
+    // One connection, held by another caller; the pool would wait 30 s for it.
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(30))
+        .connect_with(
+            db.options
+                .clone()
+                .options([("role", "control_api_runtime")]),
+        )
+        .await
+        .expect("pool");
+    let held = pool.acquire().await.expect("hold the only connection");
+    let metrics = Metrics::new();
+    let env = Env::start(pool.clone(), INTERVAL, ok_temporal(), &metrics.meter()).await;
+    let started = std::time::Instant::now();
+    env.prober.run_once().await;
+    let took = started.elapsed();
+    assert!(
+        took < Duration::from_millis(1_500),
+        "the probe took {took:?}"
+    );
+    let (status, body, _) = env.get("/internal/v1/invariants").await;
+    assert_reason(status, &body, "database_unavailable");
+    drop(held);
+    pool.close().await;
+    db.drop_database().await;
+}
+
 #[tokio::test]
 async fn missing_execute_right_gives_permission_denied() {
     let db = TestDb::create().await;

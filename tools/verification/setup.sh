@@ -3,7 +3,10 @@
 # and install it into a cache outside the checkout. After setup, the checks run offline.
 # Pins: the `env` block of .github/workflows/ci.yml (single source; T001).
 # Cache: $VERIFY_CACHE, default ${XDG_CACHE_HOME:-$HOME/.cache}/temporal-verify.
-# Tools: VERIFY_TOOLS (space separated), default "python jdk quint apalache cargo-mutants kani".
+# Tools: VERIFY_TOOLS (space separated), default "python jdk quint apalache cargo-mutants kani temporal postgres".
+#   temporal  the Temporal CLI dev server of the agent-runtime conformance test (T082).
+#   postgres  the PostgreSQL image of tools/with-postgres.sh, pulled by its digest and tagged
+#             postgres:<tag of deploy/environments/base/kustomization.yaml> (T082). Needs docker.
 #
 # Usage: setup.sh [install|check|env]
 #   install  Download, check the SHA-256, install. Reuses a cached archive if its checksum matches.
@@ -15,8 +18,10 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 ci_yml="${VERIFY_CI_YML:-$root/.github/workflows/ci.yml}"
+# The PostgreSQL version pin (ADR-0011), as tools/with-postgres.sh reads it.
+pg_pin_file="${VERIFY_POSTGRES_PIN_FILE:-$root/deploy/environments/base/kustomization.yaml}"
 cache="${VERIFY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/temporal-verify}"
-tools="${VERIFY_TOOLS:-python jdk quint apalache cargo-mutants kani}"
+tools="${VERIFY_TOOLS:-python jdk quint apalache cargo-mutants kani temporal postgres}"
 mode="${1:-install}"
 
 die() { echo "verify:setup: $*" >&2; exit 3; }
@@ -34,12 +39,21 @@ case "$(uname -s)-$(uname -m)" in
   *) [ "$mode" = env ] || die "unsupported platform $(uname -s)-$(uname -m); the pins are for Linux x86_64" ;;
 esac
 
-QUINT_VERSION="$(pin QUINT_VERSION)"
-QUINT_EVALUATOR_VERSION="$(pin QUINT_EVALUATOR_VERSION)"
-APALACHE_VERSION="$(pin APALACHE_VERSION)"
-JDK_VERSION="$(pin JDK_VERSION)"
-KANI_VERSION="$(pin KANI_VERSION)"
-CARGO_MUTANTS_VERSION="$(pin CARGO_MUTANTS_VERSION)"
+# needs <tool>: read the pins of a tool only if VERIFY_TOOLS has it (`env` reads all).
+needs() { [ "$mode" = env ] && return 0; case " $tools " in *" $1 "*) return 0;; *) return 1;; esac; }
+QUINT_VERSION="$(needs quint && pin QUINT_VERSION || true)"
+QUINT_EVALUATOR_VERSION="$(needs quint && pin QUINT_EVALUATOR_VERSION || true)"
+APALACHE_VERSION="$(needs apalache && pin APALACHE_VERSION || true)"
+JDK_VERSION="$(needs jdk && pin JDK_VERSION || true)"
+KANI_VERSION="$(needs kani && pin KANI_VERSION || true)"
+CARGO_MUTANTS_VERSION="$(needs cargo-mutants && pin CARGO_MUTANTS_VERSION || true)"
+TEMPORAL_CLI_VERSION="$(needs temporal && pin TEMPORAL_CLI_VERSION || true)"
+POSTGRES_DIGEST="$(needs postgres && pin POSTGRES_DIGEST || true)"
+POSTGRES_TAG=""
+if needs postgres; then
+  POSTGRES_TAG="$(awk '/- name: postgres$/{f=1;next} f&&/newTag:/{gsub(/"/,"",$2);print $2;exit}' "$pg_pin_file")"
+  [ -n "$POSTGRES_TAG" ] || die "no PostgreSQL pin in $pg_pin_file"
+fi
 
 bin="$cache/bin"
 quint_home="$cache/quint-home"
@@ -63,6 +77,8 @@ want_version() { # want_version <tool>: the pinned version of a tool
     apalache) echo "$APALACHE_VERSION" ;;
     cargo-mutants) echo "$CARGO_MUTANTS_VERSION" ;;
     kani) echo "$KANI_VERSION" ;;
+    temporal) echo "$TEMPORAL_CLI_VERSION" ;;
+    postgres) echo "$POSTGRES_TAG@$POSTGRES_DIGEST" ;;
     *) die "unknown tool $1 (VERIFY_TOOLS)" ;;
   esac
 }
@@ -79,6 +95,22 @@ record() { # record <tool>: write the pinned version of a tool into the stamp fi
   mv "$tmp" "$stamp"
 }
 
+# present <tool>: true if the installed files are still there. The stamp file cannot see a removed image.
+present() {
+  case "$1" in
+    temporal) [ -x "$bin/temporal" ] ;;
+    postgres) pg_has_digest ;;
+    *) return 0 ;;
+  esac
+}
+
+# pg_has_digest: the local image postgres:<tag> is the pinned digest.
+pg_has_digest() {
+  local digests
+  digests="$(docker image inspect --format '{{json .RepoDigests}}' "postgres:$POSTGRES_TAG" 2>/dev/null)" || return 1
+  [[ "$digests" == *"postgres@$POSTGRES_DIGEST"* ]]
+}
+
 check() {
   local t fail=0 got want
   for t in $tools; do
@@ -86,6 +118,12 @@ check() {
     got="$(installed_version "$t")"
     if [ "$got" != "$want" ]; then
       echo "verify:setup: $t: installed '${got:-none}', pinned '$want'. Run: task verify:setup" >&2
+      fail=1
+    elif ! present "$t"; then
+      case "$t" in
+        postgres) echo "verify:setup: postgres: no image postgres:$POSTGRES_TAG with digest $POSTGRES_DIGEST. Run: task verify:setup" >&2 ;;
+        *) echo "verify:setup: $t: missing from the cache. Run: task verify:setup" >&2 ;;
+      esac
       fail=1
     fi
   done
@@ -188,6 +226,33 @@ install_kani() {
   link "$kani_root/bin/kani" kani
 }
 
+# The Temporal CLI dev server (T082). Version: the one that the pinned temporalio-sdk downloads by default.
+install_temporal() {
+  local file dir="$cache/temporal-$TEMPORAL_CLI_VERSION" got
+  file="$(fetch "temporal_cli_${TEMPORAL_CLI_VERSION}_linux_amd64.tar.gz" \
+    "https://github.com/temporalio/cli/releases/download/v$TEMPORAL_CLI_VERSION/temporal_cli_${TEMPORAL_CLI_VERSION}_linux_amd64.tar.gz" \
+    "$(pin TEMPORAL_CLI_SHA256)")"
+  rm -rf "$dir" && mkdir -p "$dir"
+  tar -xzf "$file" -C "$dir" temporal
+  got="$("$dir/temporal" --version)"
+  [[ "$got" == "temporal version $TEMPORAL_CLI_VERSION "* ]] || die "temporal --version is '$got', pinned '$TEMPORAL_CLI_VERSION'"
+  link "$dir/temporal" temporal
+}
+
+# The PostgreSQL image (T082): pull by digest (docker checks it), check its version, tag it as with-postgres.sh runs it.
+install_postgres() {
+  local env_lines version
+  command -v docker >/dev/null || die "docker not found (the PostgreSQL image of the conformance tests)"
+  docker pull "postgres@$POSTGRES_DIGEST" >/dev/null || die "docker pull postgres@$POSTGRES_DIGEST failed"
+  env_lines="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "postgres@$POSTGRES_DIGEST")"
+  version="$(sed -n -E 's/^PG_VERSION=//p' <<<"$env_lines")"
+  case "$version" in
+    "$POSTGRES_TAG" | "$POSTGRES_TAG"-*) ;;
+    *) die "postgres@$POSTGRES_DIGEST is PostgreSQL '$version', not PostgreSQL $POSTGRES_TAG ($pg_pin_file). Update POSTGRES_DIGEST in $ci_yml" ;;
+  esac
+  docker tag "postgres@$POSTGRES_DIGEST" "postgres:$POSTGRES_TAG"
+}
+
 case "$mode" in
   env) print_env; exit 0 ;;
   check) check; exit 0 ;;
@@ -199,7 +264,7 @@ command -v curl >/dev/null || die "curl not found"
 mkdir -p "$cache"
 for t in $tools; do
   want_version "$t" >/dev/null
-  if [ "$(installed_version "$t")" = "$(want_version "$t")" ]; then
+  if [ "$(installed_version "$t")" = "$(want_version "$t")" ] && present "$t"; then
     echo "verify:setup: $t $(want_version "$t") (cached)"
     continue
   fi

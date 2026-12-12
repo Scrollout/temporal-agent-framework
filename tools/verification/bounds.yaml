@@ -75,6 +75,8 @@ profiles:
       # Conformance (1,000 traces each, incremental cargo build included), seconds / peak MiB, 2026-12-11:
       # mbt-run-store 177 / 1356, mbt-run-tokens 104 / 789, mbt-run-workflow 90 / 3079; code-defects (3 defects,
       # own target directory, warm) 230 / 3998. A cold build in CI adds minutes: the budgets leave room for it.
+      # T079, 2026-12-12 (reconciler and proxy steps): mbt-run-store 192 s, mbt-run-tokens 194 s / 677 MiB,
+      # mbt-run-workflow 107 s / 2944 MiB (with the history name check of T080).
       mbt-run-store: 8m
       mbt-run-tokens: 8m
       mbt-run-workflow: 8m
@@ -117,8 +119,11 @@ profiles:
       code-mutants: 2h
       code-mutants-control-api: 100m
       code-mutants-agent-runtime: 40m
-    # The weekly parts (Taskfile.yml FULL_PARTS; one CI job each). The estimate of all parts in sequence is 150 to
-    # 170 min, above 2 h: so the parts run in parallel jobs. Each budget is at most time_budget.total (2 h); the
+      # T081: credential-broker, 14 mutants of internal/proxy/mod.rs (the proxy steps of the conformance test).
+      # 2026-12-12, warm: 636 s, peak 2.3 GiB (11 caught, 1 allowed, 2 unviable).
+      code-mutants-credential-broker: 40m
+    # The weekly parts (Taskfile.yml FULL_PARTS; one CI job each). The estimate of all parts in sequence is 160 to
+    # 185 min, above 2 h: so the parts run in parallel jobs. Each budget is at most time_budget.total (2 h); the
     # job timeout (verify-weekly.yml) adds about 15 min for the setup and the cold build.
     part_budget:
       models: 60m                       # ci-tools, model, history, model-mutants
@@ -130,5 +135,6 @@ profiles:
       code-defects: 45m
       code-mutants-control-api: 105m
       code-mutants-agent-runtime: 45m
+      code-mutants-credential-broker: 45m
     memory_budget:
       default: 6GiB

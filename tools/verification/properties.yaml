@@ -87,7 +87,7 @@ checks:
   - id: mbt-run-store
     kind: conformance
     task: task verify:conformance
-    properties: [P-RUN-01, P-RUN-02, P-RUN-03, P-LIMIT-01, P-CHUNK-01, P-CHUNK-02]
+    properties: [P-RUN-01, P-RUN-02, P-RUN-03, P-LIMIT-01, P-CHUNK-01, P-CHUNK-02, P-REC-01]
   - id: mbt-run-tokens
     kind: conformance
     task: task verify:conformance
@@ -100,7 +100,7 @@ checks:
   - id: code-defects
     kind: mutation
     task: task verify:code-defects
-    properties: [P-RUN-01, P-TOKEN-02, P-WF-01]
+    properties: [P-RUN-01, P-TOKEN-02, P-WF-01, P-REC-01, P-AUDIT-01]
   # User Story 2: history trace validation of the committed replay histories (history_trace.py).
   - id: history-trace
     kind: history_trace
@@ -283,13 +283,14 @@ properties:
     statement: Each forwarded request has an audit record written before the forward.
     kind: safety
     source: specs/001-tracer-bullet/data-model.md#credentialuserecord-owner-credential-broker--audit-fr-014
-    checks: [quint-safety-run-audit, quint-mutants, mbt-run-tokens]
+    checks: [quint-safety-run-audit, quint-mutants, mbt-run-tokens, code-defects]
     code:
       - services/credential-broker/migrations/0004_credential_use_pending.sql
       - services/credential-broker/queries/proxy/begin_use.sql
       - services/credential-broker/internal/proxy/mod.rs
     mutants:
       - tools/verification/mutants/P-AUDIT-01/forward-before-pending.qnt
+      - tools/verification/code-mutants/credential-broker/forward-without-record.patch
     levels: [pr, weekly]
     bounds:
       quint-safety-run-audit: "REQUESTS pr 3 (full 4); token check with any outcome"
@@ -403,7 +404,7 @@ properties:
     statement: Each stored run eventually has a workflow or a final state, and never two workflows.
     kind: liveness
     source: specs/001-tracer-bullet/spec.md (FR-010)
-    checks: [quint-safety-run-lifecycle, quint-liveness-run-lifecycle, quint-mutants, probe-control-api]
+    checks: [quint-safety-run-lifecycle, quint-liveness-run-lifecycle, quint-mutants, mbt-run-store, code-defects, probe-control-api]
     code:
       - services/control-api/internal/reconcile.rs
       - services/control-api/internal/temporal.rs
@@ -411,6 +412,7 @@ properties:
     mutants:
       - tools/verification/mutants/P-REC-01/closed-workflow-not-ended.qnt
       - tools/verification/mutants/P-REC-01/start-twice.qnt
+      - tools/verification/code-mutants/control-api/closed-workflow-not-ended.patch
     levels: [pr, weekly, dev, test, prod]
     bounds:
       quint-safety-run-lifecycle: "proof: 1 run, MAX_SEQ 1, MAX_ATTEMPTS and MAX_RESTARTS of the profile; random search: profile runs and run_limit (pr 3 and 2), 2,000 traces of 60 steps (not a proof)"
@@ -418,6 +420,8 @@ properties:
     status: proved
     notes: >-
       Platform assumption: a workflow ID has at most one open execution, so the reconciler start is idempotent.
+      Conformance (T079): mbt-run-store runs the real reconciler pass (reconcile_once) for the steps reconcileScan and
+      reconcileEnd of run_store.qnt, with a fake Temporal side; code-defects has a seeded reconciler defect.
       Runtime form in dev, test, and prod: the control-api invariant probe (running runs older than the
       configured maximum run age).
 

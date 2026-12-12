@@ -27,7 +27,7 @@ vars:
   # .github/workflows/verify-weekly.yml (tests/test_weekly_parts.py checks it).
   FULL_PARTS: >-
     models kani exhaustive conformance-control-api conformance-credential-broker conformance-agent-runtime
-    code-defects code-mutants-control-api code-mutants-agent-runtime
+    code-defects code-mutants-control-api code-mutants-agent-runtime code-mutants-credential-broker
 
 # Task ignores PATH in `env:`. run_check.py puts VERIFY_BIN first on the PATH of each check.
 # Outside run_check.py, call a pinned tool as {{.BIN}}/<tool>.
@@ -42,6 +42,9 @@ env:
   _JAVA_OPTIONS: -Xmx3g -Xss16m -XX:MaxMetaspaceSize=512m -XX:ReservedCodeCacheSize=128m
   # Parallel Rust compile jobs (Kani, cargo-mutants): each rustc job can use more than 1 GiB.
   CARGO_BUILD_JOBS: "4"
+  # The pinned Temporal CLI of setup.sh (T082, FR-016): the agent-runtime conformance test makes no download.
+  # The slice Taskfile reads it from the environment (its own default: download).
+  AGENT_RUNTIME_TEST_TEMPORAL: '{{.BIN}}/temporal'
 
 tasks:
   default:
@@ -118,7 +121,7 @@ tasks:
   # Weekly level (T062, SC-004). Each weekly CI job runs one part: .github/workflows/verify-weekly.yml, matrix
   # `part`; its final job `verify-weekly` passes only if each part passed (tools/promote.sh prod needs it).
   # The 2 h limit of SC-004 is per part (bounds.yaml full.part_budget), not for the local run of all parts.
-  # Estimate of all parts in sequence: 150 to 170 min (above 2 h, so one job does not fit).
+  # Estimate of all parts in sequence: 160 to 185 min (above 2 h, so one job does not fit).
   full:
     desc: "Weekly level. Each part at profile full (full-<part>), one after the other; worst exit code (T062)"
     # Local runs: one heavy check at a time (README.md "Memory budget"). Each part runs on after a failure.
@@ -206,6 +209,12 @@ tasks:
       - task: full-part
         vars: {PART: code-mutants-agent-runtime, TASKS: code-mutants, SLICE: agent-runtime}
 
+  full-code-mutants-credential-broker:
+    desc: "Weekly part: cargo-mutants on credential-broker (mutants/code.yaml slice credential-broker, T081)"
+    cmds:
+      - task: full-part
+        vars: {PART: code-mutants-credential-broker, TASKS: code-mutants, SLICE: credential-broker}
+
   coverage:
     desc: Check properties.yaml against the levels table; each property needs a check, a mutant, a level, and code (FR-010, FR-021)
     cmd: '{{.PYTHON}} coverage.py'
@@ -283,8 +292,9 @@ tasks:
   conformance:
     desc: "Model-based conformance tests of control-api, credential-broker, agent-runtime, e.g. task verify:conformance PROFILE=pr SLICE=control-api (T031)"
     # One run_check.py check per slice: `task conformance` of the slice replays CONFORMANCE_TRACES Quint traces
-    # (bounds.yaml conformance_traces of PROFILE) against its code. PostgreSQL: tools/with-postgres.sh (Docker).
-    # Temporal: the CLI dev server (AGENT_RUNTIME_TEST_TEMPORAL, default download). QUINT_SEED repeats a run.
+    # (bounds.yaml conformance_traces of PROFILE) against its code. PostgreSQL: tools/with-postgres.sh (Docker),
+    # with the image that setup.sh pulled by digest. Temporal: the CLI dev server of setup.sh
+    # (AGENT_RUNTIME_TEST_TEMPORAL). If a tool is missing: `setup.sh check` exits 3 (not_run). QUINT_SEED repeats a run.
     # Each check runs on; the exit code is the worst result (1 conformance failure, else 2 time budget, else 3).
     # SLICE (optional): only the check of that slice (a weekly part, verify:full-conformance-<slice>).
     vars:
@@ -297,8 +307,10 @@ tasks:
         id="${pair%%:*}"; slice="${pair#*:}"
         if [ -n "{{.SLICE}}" ] && [ "$slice" != "{{.SLICE}}" ]; then continue; fi
         ran=$((ran + 1))
+        case "$slice" in agent-runtime) need=temporal;; *) need=postgres;; esac
         CONFORMANCE_TRACES={{.TRACES}} {{.PYTHON}} run_check.py --id "$id" --kind conformance \
-          --task "task verify:conformance" --profile {{.PROFILE}} -- task -d "../../services/$slice" conformance \
+          --task "task verify:conformance" --profile {{.PROFILE}} -- sh -c \
+          "VERIFY_TOOLS='$need' ./setup.sh check && exec task -d '../../services/$slice' conformance" \
           || { c=$?; case "$rc$c" in 0*|21|31|32) rc=$c;; esac; }
       done
       if [ "$ran" = 0 ]; then echo "verify:conformance: no slice {{.SLICE}}" >&2; exit 3; fi
@@ -320,18 +332,23 @@ tasks:
     # cargo-mutants per slice of mutants/code.yaml, one mutant at a time (--jobs 1, CARGO_BUILD_JOBS=4).
     # Report: results/code-mutants-report.json. One slice: task verify:code-mutants SLICE=control-api (check id
     # code-mutants-<slice>, report results/code-mutants-report-<slice>.json; a weekly part each).
+    # The pinned tools of the conformance tests (T082): `setup.sh check` exits 3 (not_run) if one is missing.
+    vars:
+      NEED: '{{if eq .SLICE "agent-runtime"}}temporal{{else if .SLICE}}postgres{{else}}temporal postgres{{end}}'
     cmd: >-
       {{.PYTHON}} run_check.py --id code-mutants{{if .SLICE}}-{{.SLICE}}{{end}} --kind mutation
       --task "task verify:code-mutants" --profile full
-      -- {{.PYTHON}} code_mutants.py{{if .SLICE}} --only {{.SLICE}}{{end}} {{.CLI_ARGS}}
+      -- sh -c "VERIFY_TOOLS='{{.NEED}}' ./setup.sh check &&
+      exec {{.PYTHON}} code_mutants.py{{if .SLICE}} --only {{.SLICE}}{{end}} {{.CLI_ARGS}}"
 
   code-defects:
     desc: Each seeded code defect (code-mutants/<slice>/*.patch) must fail its conformance driver (T026, SC-003)
     # code_defects.py applies each patch in a temporary git worktree and runs `task conformance` of its slice with
     # conformance_traces of PROFILE (VERIFY_BOUNDS). Logs: results/code-defect-<slice>-<name>.log.
+    # The pinned tools of the conformance tests (T082): `setup.sh check` exits 3 (not_run) if one is missing.
     cmd: >-
       {{.PYTHON}} run_check.py --id code-defects --kind mutation --task "task verify:code-defects" --profile {{.PROFILE}}
-      -- {{.PYTHON}} code_defects.py
+      -- sh -c "VERIFY_TOOLS='temporal postgres' ./setup.sh check && exec {{.PYTHON}} code_defects.py"
 
   release-clean:
     desc: "No release build contains a seeded defect: builds each release binary, then looks for kani_mutant, each mutant id, and each harness name (T042, FR-015a)"

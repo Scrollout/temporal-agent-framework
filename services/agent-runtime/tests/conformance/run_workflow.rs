@@ -44,6 +44,11 @@
 //! is reported. No retries. Report: the seed, the trace, the step sequence and its length, the
 //! expected and the observed attempts, and both outcomes.
 //!
+//! Names (T080; spec US2 scenario 3): each code state and event of a run maps to a model name in
+//! [`CODE_TO_MODEL`]: each activity that the workflow schedules and each signal in its history
+//! (read after each batch), and the run states that `reportState` carries and the workflow
+//! returns. A name that the table does not have fails the trace and names it, e.g. a new activity.
+//!
 //! Setup: `AGENT_RUNTIME_TEST_TEMPORAL` (path of the Temporal CLI, or `download`), `quint` on
 //! `PATH` (`task verify:setup`). Environment: `CONFORMANCE_TRACES` (default 1000, SC-003),
 //! `CONFORMANCE_STEPS` (default 40), `CONFORMANCE_BATCH` (default 250), `QUINT_SEED`.
@@ -86,6 +91,74 @@ const SPEC: &str = concat!(
 );
 const ENV_VAR: &str = "AGENT_RUNTIME_TEST_TEMPORAL";
 const RESULT_TIMEOUT: Duration = Duration::from_secs(180);
+/// The model of the conformance test: the names of [`CODE_TO_MODEL`] must occur in it.
+const MODEL: &str = include_str!("../../verification/run_workflow.qnt");
+
+/// Each code state and event of a run, and its name in `run_workflow.qnt` (T080).
+const CODE_TO_MODEL: &[(&str, &str)] = &[
+    // Activities that the workflow schedules (history `ActivityTaskScheduled`): the step `pc`.
+    ("activity::issueRunToken", "issue"),
+    ("activity::executeInSandbox", "execute"),
+    ("activity::deleteSandboxPod", "delete"),
+    ("activity::revokeRunToken", "revoke"),
+    ("activity::reportState", "report"),
+    // Signals (history `WorkflowExecutionSignaled`).
+    ("signal::stop", "signalStop"),
+    // Final run states (`outcome`): the `reportState` input and the workflow result.
+    ("RunState::Completed", "completed"),
+    ("RunState::Stopped", "stopped"),
+    ("RunState::Failed", "failed"),
+];
+
+/// The model name of a code state or event; an error that names it if the model has none.
+fn model_name(code: &str) -> Result<&'static str, String> {
+    CODE_TO_MODEL
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map(|(_, m)| *m)
+        .ok_or_else(|| {
+            format!(
+                "unknown code state or event `{code}`: run_workflow.qnt has no name for it (T080)"
+            )
+        })
+}
+
+/// The model name of a run state of the code.
+fn state_name(state: &RunState) -> Result<&'static str, String> {
+    let text = format!("{state:?}");
+    let variant = text
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .next()
+        .unwrap_or_default();
+    model_name(&format!("RunState::{variant}"))
+}
+
+/// The code events of a history (`fetch_history().to_json()`): each scheduled activity and each
+/// signal, in order, as `activity::<type>` and `signal::<name>`.
+fn code_events(history: &serde_json::Value) -> Vec<String> {
+    let mut events = Vec::new();
+    for event in history["events"].as_array().into_iter().flatten() {
+        let attributes = &event["attributes"];
+        if let Some(name) =
+            attributes["ActivityTaskScheduledEventAttributes"]["activity_type"]["name"].as_str()
+        {
+            events.push(format!("activity::{name}"));
+        }
+        if let Some(name) =
+            attributes["WorkflowExecutionSignaledEventAttributes"]["signal_name"].as_str()
+        {
+            events.push(format!("signal::{name}"));
+        }
+    }
+    events
+}
+
+/// The first code event of a history that the model has no name for.
+fn unknown_event(history: &serde_json::Value) -> Option<String> {
+    code_events(history)
+        .iter()
+        .find_map(|e| model_name(e).err())
+}
 const CANCEL_WAIT: Duration = Duration::from_secs(60);
 
 // ---------- model state ----------
@@ -627,6 +700,9 @@ impl Fakes {
         input: ReportStateInput,
     ) -> Result<Option<RunOutcome>, ActivityError> {
         let plan = self.begin(&ctx, &input.run_id, Act::Report).await;
+        if let Err(unknown) = state_name(&input.state) {
+            self.scripts.note(&input.run_id, unknown);
+        }
         if let Some(model) = plan.report
             && model != input.state
         {
@@ -699,6 +775,8 @@ async fn worker(runtime: &Runtime, server: &Url, queue: &str, scripts: &Arc<Scri
 struct Observed {
     log: Vec<String>,
     result: Result<RunState, String>,
+    /// The first code event of the history without a model name (T080).
+    unknown: Option<String>,
 }
 
 /// Runs each script as one workflow, in parallel, with one worker restart in the middle.
@@ -777,6 +855,20 @@ async fn run_batch(
         if let Some(tx) = restart_tx.take() {
             let _ = tx.send(());
         }
+        // T080: the code events of each history must have model names.
+        let mut unknown = Vec::new();
+        for h in &handles {
+            let history = h
+                .fetch_history(Default::default())
+                .to_json()
+                .await
+                .ok()
+                .and_then(|json| serde_json::from_slice::<serde_json::Value>(&json).ok());
+            unknown.push(match history {
+                Some(history) => unknown_event(&history),
+                None => Some("the history could not be read".to_owned()),
+            });
+        }
         // Wait for the second worker, then stop it.
         loop {
             if let Some(stop) = second_slot.borrow().as_ref() {
@@ -785,7 +877,7 @@ async fn run_batch(
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        results
+        (results, unknown)
     };
     let restart = async {
         let _ = restart_rx.await;
@@ -796,17 +888,18 @@ async fn run_batch(
         stop_first();
         second.run().await
     };
-    let (results, first_done, second_done) = tokio::join!(body, first.run(), restart);
+    let ((results, unknown), first_done, second_done) = tokio::join!(body, first.run(), restart);
     first_done.expect("first worker stops cleanly");
     second_done.expect("second worker stops cleanly");
 
     let runs = scripts.runs.lock().unwrap();
     batch
         .iter()
-        .zip(results)
-        .map(|((id, _), result)| Observed {
+        .zip(results.into_iter().zip(unknown))
+        .map(|((id, _), (result, unknown))| Observed {
             log: runs.get(id).map(|r| r.log.clone()).unwrap_or_default(),
             result,
+            unknown,
         })
         .collect()
 }
@@ -825,8 +918,14 @@ fn compare(script: &Script, observed: &Observed) -> Option<String> {
         .filter(|l| !l.ends_with(":CancelAtStart"))
         .cloned()
         .collect();
+    if let Some(unknown) = &observed.unknown {
+        return Some(unknown.clone());
+    }
     if let Some(bad) = real.iter().find(|l| {
-        l.starts_with("unexpected") || l.starts_with("reportState") || l.starts_with("no cancel")
+        l.starts_with("unexpected")
+            || l.starts_with("reportState")
+            || l.starts_with("no cancel")
+            || l.starts_with("unknown")
     }) {
         return Some(bad.clone());
     }
@@ -836,6 +935,11 @@ fn compare(script: &Script, observed: &Observed) -> Option<String> {
     if let Some(model) = script.outcome {
         if real.len() != expected.len() {
             return Some("attempts after the model run ended".into());
+        }
+        if let Ok(state) = &observed.result
+            && let Err(unknown) = state_name(state)
+        {
+            return Some(unknown);
         }
         match &observed.result {
             Ok(state) if *state == model => {}
@@ -1016,4 +1120,67 @@ fn run_workflow_conforms_to_the_model() {
         "conformance run_workflow: pass, {} traces, seed={seed}",
         recorded.len()
     );
+}
+
+/// T080 (spec US2 scenario 3): each code state and event has a model name, the model has that
+/// name, and each activity and signal of the committed histories has one.
+#[test]
+fn each_code_state_and_event_has_a_name_in_the_model() {
+    use agent_runtime::activities::{
+        DELETE_SANDBOX_POD, EXECUTE_IN_SANDBOX, ISSUE_RUN_TOKEN, REPORT_STATE, REVOKE_RUN_TOKEN,
+    };
+    for activity in [
+        ISSUE_RUN_TOKEN,
+        EXECUTE_IN_SANDBOX,
+        DELETE_SANDBOX_POD,
+        REVOKE_RUN_TOKEN,
+        REPORT_STATE,
+    ] {
+        model_name(&format!("activity::{activity}")).expect("activity");
+    }
+    for state in [RunState::Completed, RunState::Stopped, RunState::Failed] {
+        state_name(&state).expect("final state");
+    }
+    for (code, name) in CODE_TO_MODEL {
+        assert!(
+            MODEL.contains(&format!("\"{name}\"")) || MODEL.contains(&format!(" {name}(")),
+            "run_workflow.qnt has no state or action {name:?} (code {code})"
+        );
+    }
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/replay/histories");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(dir).expect("histories") {
+        let path = entry.expect("entry").path();
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        let history: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("read")).expect("json");
+        seen += code_events(&history).len();
+        assert_eq!(unknown_event(&history), None, "{}", path.display());
+    }
+    assert!(seen > 0, "no code event in the committed histories");
+}
+
+/// T080 (spec US2 scenario 3): a code state or event that the model does not have fails, and the
+/// failure names it.
+#[test]
+fn an_unknown_code_state_or_event_fails_with_its_name() {
+    let history = serde_json::json!({"events": [
+        {"attributes": {"ActivityTaskScheduledEventAttributes": {"activity_type": {"name": "issueRunToken"}}}},
+        {"attributes": {"ActivityTaskScheduledEventAttributes": {"activity_type": {"name": "notifyOwner"}}}},
+        {"attributes": {"WorkflowExecutionSignaledEventAttributes": {"signal_name": "pause"}}},
+    ]});
+    let unknown = unknown_event(&history).expect("an unknown event");
+    assert!(unknown.contains("`activity::notifyOwner`"), "{unknown}");
+    let signal = serde_json::json!({"events": [
+        {"attributes": {"WorkflowExecutionSignaledEventAttributes": {"signal_name": "pause"}}},
+    ]});
+    assert!(
+        unknown_event(&signal)
+            .expect("unknown signal")
+            .contains("`signal::pause`")
+    );
+    let err = state_name(&RunState::Running).expect_err("running is no final state");
+    assert!(err.contains("`RunState::Running`"), "{err}");
 }

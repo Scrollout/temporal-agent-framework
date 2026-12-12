@@ -11,6 +11,10 @@
 #   tools/verification/**, services/*/verification/**, services/*/tests/conformance/**,
 #   .github/workflows/ci.yml (the tool pins), and each `code` path of tools/verification/properties.yaml at <head>
 #   (a file, or a directory and everything below it).
+#   T093: the inputs of the conformance drivers and the slice check tasks: each file that a driver
+#   (services/*/tests/conformance/*.rs at <head>) reads with include_str! or #[path], e.g. test SQL;
+#   services/* and libs/*: Taskfile.yml (conformance, kani, exhaustive tasks), Cargo.toml, Cargo.lock;
+#   tools/with-postgres.sh (the database of the conformance tests).
 # verify=true runs the formal checks of the CI job `verify`. Else that job passes without them.
 #
 # <base-run-conclusion>: conclusion of the ci.yml push run of <base>. If given and not `success`: code=true
@@ -42,9 +46,21 @@ code_paths="$(git show "$head:tools/verification/properties.yaml" 2>/dev/null | 
   in_code && /^[[:space:]]*$/ { next }
   { in_code = 0 }
 ')" || code_paths=""
+# The files that each conformance driver includes (include_str!("<rel>"), #[path = "<rel>"]), relative to the
+# driver, as paths from the repository root. A path that leaves the repository is ignored.
+driver_inputs="$(git ls-tree -r --name-only "$head" -- services 2>/dev/null \
+  | grep -E '^services/[^/]+/tests/conformance/[^/]+\.rs$' | while IFS= read -r d; do
+    git show "$head:$d" | tr '\n' ' ' \
+      | { grep -oE 'include_str!\([[:space:]]*"[^"]+"|#\[path[[:space:]]*=[[:space:]]*"[^"]+"' || true; } \
+      | sed -E 's/.*"([^"]+)"$/\1/' | while IFS= read -r rel; do
+        p="$(realpath -m -s "/$(dirname "$d")/$rel")"
+        echo "${p#/}"
+      done
+  done)" || driver_inputs=""
+code_paths="$code_paths"$'\n'"$driver_inputs"
 verify=false
 while IFS= read -r f; do
-  if [[ "$f" =~ ^(tools/verification/|services/[^/]+/verification/|services/[^/]+/tests/conformance/|\.github/workflows/ci\.yml$) ]]; then
+  if [[ "$f" =~ ^(tools/verification/|services/[^/]+/verification/|services/[^/]+/tests/conformance/|\.github/workflows/ci\.yml$|tools/with-postgres\.sh$|(services|libs)/[^/]+/(Taskfile\.yml|Cargo\.toml|Cargo\.lock)$) ]]; then
     verify=true; break
   fi
   while IFS= read -r p; do

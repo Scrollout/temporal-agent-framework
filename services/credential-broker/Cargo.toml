@@ -43,6 +43,8 @@ serde_yaml = "0.9"
 quint-connect = "=0.1.2"
 itf = "=0.4.0"
 anyhow = "1"
+# The conformance test calls the proxy router in process (spec 002, T079): `ServiceExt::oneshot`.
+tower = { version = "0.5", default-features = false, features = ["util"] }
 
 [[test]]
 name = "access_control"
