@@ -180,6 +180,10 @@ profiles:
       # 19 caught, 1,092 s, peak 2.9 GiB.
       # Each mutant: an incremental build of the conformance test, then the test until its first failure.
       # One check per slice (task verify:code-mutants SLICE=<slice>). code-mutants: both slices in one check.
+      # Weekly runs 48971489454 / 48996915431 (CI): kani-mutants 1,670 s pass, then a timeout at 1,800 s (the
+      # header-empty-token mutant alone took 466 s at 16 bytes). 50m: the kani part (90 min) then holds the three
+      # proofs (at most 1,130 s) plus 3,000 s.
+      kani-mutants: 50m
       code-mutants: 2h
       code-mutants-control-api: 100m
       code-mutants-agent-runtime: 40m
