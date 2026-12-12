@@ -91,7 +91,14 @@ profiles:
       mbt-run-store: 8m
       mbt-run-tokens: 8m
       mbt-run-workflow: 8m
-      code-defects: 10m  # T099: at most the part limit of 10 min (SC-004); was 15m
+      code-defects: 10m  # each defect in one check (verify:code-defects); T099: at most the part limit; was 15m
+      # The PR parts: one slice of code-mutants/ each (code-defects-<slice>; CI run 48966676998: the six defects in
+      # one job hit 600 s after five). Measured cold 2026-12-12 (fresh target/code-defects, task
+      # verify:ci-code-defects-<slice>, 8 cores, CARGO_BUILD_JOBS=4), seconds / peak GiB: control-api 272 / 3.2,
+      # credential-broker 194 / 1.4, agent-runtime 224 / 4.0. At 1.6x on the runner: 435, 310, 359 s.
+      code-defects-control-api: 9m         # closed-workflow-not-ended, final-state-overwritten
+      code-defects-credential-broker: 8m   # consume-ignores-limit, forward-without-record, sweep-age-in-minutes
+      code-defects-agent-runtime: 8m       # skip-revoke-on-stop
       # T077 (FR-015a): four release builds (control-api, worker, credential-broker, cli), then a byte search.
       # T099: at most the part limit of 10 min (SC-004); was 15m.
       release-clean: 10m
@@ -120,7 +127,9 @@ profiles:
       conformance-control-api: 10m        # mbt-run-store
       conformance-credential-broker: 10m  # mbt-run-tokens
       conformance-agent-runtime: 10m      # mbt-run-workflow
-      code-defects: 10m
+      code-defects-control-api: 10m
+      code-defects-credential-broker: 10m
+      code-defects-agent-runtime: 10m
       release-clean-control-api: 10m
       release-clean-agent-runtime: 10m
       release-clean-credential-broker: 10m
@@ -130,6 +139,9 @@ profiles:
       # cargo builds with CARGO_BUILD_JOBS=4 plus the Temporal dev server.
       mbt-run-workflow: 6GiB
       code-defects: 6GiB
+      # The code-defects PR parts, cold (2026-12-12): control-api 3.2 GiB, agent-runtime 4.0 GiB (with Temporal).
+      code-defects-control-api: 6GiB
+      code-defects-agent-runtime: 6GiB
       # Cold release build of agent-runtime: peak 3.7 GiB (2026-12-12).
       release-clean-agent-runtime: 6GiB
   full:

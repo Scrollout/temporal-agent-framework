@@ -457,8 +457,8 @@ jobs:
     # (Kani mutants, mutants/kani.yaml `part`),
     # exhaustive (bounded exhaustive tests and their mutants), conformance-<slice> (model traces against the code
     # of one slice, a job each; the pinned PostgreSQL image in Docker or the pinned Temporal CLI, from verify:setup),
-    # code-defects (seeded code defects), release-clean-<slice> (no release binary contains a seeded defect,
-    # FR-015a; one cold release build per job).
+    # code-defects-<slice> (the seeded code defects of one slice, code-mutants/<slice>), release-clean-<slice>
+    # (no release binary contains a seeded defect, FR-015a; one cold release build per job).
     # Local runs keep the parts in sequence.
     # Each job always runs, so `image` can need `verify` (all parts). Its steps run only if `verify` of the
     # `changes` job is true: a change to a model, a seeded defect, a conformance test, the tool, its pins, a
@@ -485,7 +485,9 @@ jobs:
           - { part: conformance-control-api, tools: python quint postgres crates, rust: true }
           - { part: conformance-credential-broker, tools: python quint postgres crates, rust: true }
           - { part: conformance-agent-runtime, tools: python quint temporal crates, rust: true }
-          - { part: code-defects, tools: python quint temporal postgres crates, rust: true }
+          - { part: code-defects-control-api, tools: python quint postgres crates, rust: true }
+          - { part: code-defects-credential-broker, tools: python quint postgres crates, rust: true }
+          - { part: code-defects-agent-runtime, tools: python quint temporal crates, rust: true }
           - { part: release-clean-control-api, tools: python crates, rust: true }
           - { part: release-clean-agent-runtime, tools: python crates, rust: true }
           - { part: release-clean-credential-broker, tools: python crates, rust: true }

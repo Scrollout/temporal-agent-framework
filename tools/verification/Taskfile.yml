@@ -72,7 +72,9 @@ tasks:
       - task: ci-conformance-control-api
       - task: ci-conformance-credential-broker
       - task: ci-conformance-agent-runtime
-      - task: ci-code-defects
+      - task: ci-code-defects-control-api
+      - task: ci-code-defects-credential-broker
+      - task: ci-code-defects-agent-runtime
       - task: ci-release-clean-control-api
       - task: ci-release-clean-agent-runtime
       - task: ci-release-clean-credential-broker
@@ -135,7 +137,7 @@ tasks:
 
   # User Story 2. Rust, Quint, and per slice Docker (PostgreSQL) or the pinned Temporal CLI. One part per slice
   # (SC-004, owner decision 2026-12-12): the three in one job took 393 s warm; a cold build of each slice adds
-  # minutes. Each part builds its slice; code-defects builds the three slices in its own job.
+  # minutes. Each part builds its slice; code-defects-<slice> builds it again for the seeded defects, a job each.
   ci-conformance-control-api:
     desc: "PR part: the model-based conformance test of control-api (mbt-run-store)"
     cmds:
@@ -154,11 +156,25 @@ tasks:
       - task: part
         vars: {PART: conformance-agent-runtime, PROFILE: pr, TASKS: conformance, SLICE: agent-runtime}
 
-  ci-code-defects:
-    desc: "PR part: the seeded code defects (each must fail its conformance test)"
+  # The seeded code defects: one part per slice of code-mutants/ (SC-004). The six defects in one job hit the 600 s
+  # part budget after five of them on a GitHub runner (CI run 48966676998): each slice is a cold build.
+  ci-code-defects-control-api:
+    desc: "PR part: the seeded code defects of control-api (each must fail its conformance test)"
     cmds:
       - task: part
-        vars: {PART: code-defects, PROFILE: pr, TASKS: code-defects}
+        vars: {PART: code-defects-control-api, PROFILE: pr, TASKS: code-defects, SLICE: control-api}
+
+  ci-code-defects-credential-broker:
+    desc: "PR part: the seeded code defects of credential-broker (each must fail its conformance test)"
+    cmds:
+      - task: part
+        vars: {PART: code-defects-credential-broker, PROFILE: pr, TASKS: code-defects, SLICE: credential-broker}
+
+  ci-code-defects-agent-runtime:
+    desc: "PR part: the seeded code defects of agent-runtime (each must fail its conformance test)"
+    cmds:
+      - task: part
+        vars: {PART: code-defects-agent-runtime, PROFILE: pr, TASKS: code-defects, SLICE: agent-runtime}
 
   # FR-015a, T077: no release build contains a seeded defect. Builds the release binaries of the Containerfiles
   # from source. The CI job `image` also checks the binaries of each built image (T097).
@@ -423,13 +439,19 @@ tasks:
       exec {{.PYTHON}} code_mutants.py{{if .SLICE}} --only {{.SLICE}}{{end}} {{.CLI_ARGS}}"
 
   code-defects:
-    desc: Each seeded code defect (code-mutants/<slice>/*.patch) must fail its conformance driver (T026, SC-003)
+    desc: "Each seeded code defect (code-mutants/<slice>/*.patch) must fail its conformance driver, e.g. task verify:code-defects SLICE=control-api (T026, SC-003)"
     # code_defects.py applies each patch in a temporary git worktree and runs `task conformance` of its slice with
     # conformance_traces of PROFILE (VERIFY_BOUNDS). Logs: results/code-defect-<slice>-<name>.log.
+    # SLICE (optional): only the defects of that slice (PR part verify:ci-code-defects-<SLICE>, SC-004); check id
+    # code-defects-<SLICE>. Without SLICE: each defect, check id code-defects (full-code-defects).
     # The pinned tools of the conformance tests (T082): `setup.sh check` exits 3 (not_run) if one is missing.
+    vars:
+      NEED: '{{if eq .SLICE "agent-runtime"}}temporal{{else if .SLICE}}postgres{{else}}temporal postgres{{end}}'
     cmd: >-
-      {{.PYTHON}} run_check.py --id code-defects --kind mutation --task "task verify:code-defects" --profile {{.PROFILE}}
-      -- sh -c "VERIFY_TOOLS='quint temporal postgres crates' ./setup.sh check && exec {{.PYTHON}} code_defects.py"
+      {{.PYTHON}} run_check.py --id code-defects{{if .SLICE}}-{{.SLICE}}{{end}} --kind mutation
+      --task "task verify:code-defects" --profile {{.PROFILE}}
+      -- sh -c "VERIFY_TOOLS='quint crates {{.NEED}}' ./setup.sh check &&
+      exec {{.PYTHON}} code_defects.py{{if .SLICE}} --only {{.SLICE}}{{end}}"
 
   release-clean:
     desc: "No release build contains a seeded defect: builds each release binary, then looks for kani_mutant, each mutant id, and each harness name (T042, FR-015a)"

@@ -94,6 +94,7 @@ def test_each_split_check_has_its_own_budget_within_its_part():
     pr = run_check.load_bounds(TOOL_DIR / "bounds.yaml")["pr"]
     checks = [f"kani-mutants-{g}" for g in set(kani_mutant_groups().values())]
     checks += [f"release-clean-{s}" for s in RELEASE_SLICES]
+    checks += [f"code-defects-{s}" for s in code_defect_slices()]
     for check in checks:
         assert check in pr["time_budget"], check
         assert (run_check.parse_duration(pr["time_budget"][check])
@@ -104,6 +105,10 @@ def test_each_split_check_has_its_own_budget_within_its_part():
     release_clean = tasks()["release-clean"]["cmd"]
     assert "--id release-clean{{if .SLICE}}-{{.SLICE}}{{end}}" in release_clean
     assert "release_clean.sh{{if .SLICE}} --only {{.SLICE}}{{end}}" in release_clean
+
+    code_defects = tasks()["code-defects"]["cmd"]
+    assert "--id code-defects{{if .SLICE}}-{{.SLICE}}{{end}}" in code_defects
+    assert "code_defects.py{{if .SLICE}} --only {{.SLICE}}{{end}}" in code_defects
 
 
 # SC-004 PR part budget (owner decision 2026-12-12): each conformance slice is its own PR part (one CI job), as in
@@ -129,6 +134,34 @@ def test_each_conformance_slice_is_its_own_pr_part():
         part_vars = tasks()[f"ci-{part}"]["cmds"][0]["vars"]
         assert part_vars["TASKS"].split() == ["conformance"], part
         assert part_vars["SLICE"] == slice_, part
+
+
+# SC-004 (CI run 48966676998, job 150607950539): the six seeded code defects in one job hit the 600 s part budget
+# after five of them; each slice is a cold build of its conformance test. So each slice of code-mutants/ is its own
+# PR part (one CI job), as the conformance slices are. Each defect still runs on each PR.
+def code_defect_slices():
+    return {p.parent.name for p in (TOOL_DIR / "code-mutants").glob("*/*.patch")}
+
+
+def test_each_code_defect_slice_is_its_own_pr_part():
+    assert "code-defects" not in matrix()
+    assert "ci-code-defects" not in tasks()
+    assert code_defect_slices() == set(CONFORMANCE_SLICES)
+    assert {p for p in matrix() if p.startswith("code-defects")} == {f"code-defects-{s}" for s in code_defect_slices()}
+    for slice_ in code_defect_slices():
+        part = f"code-defects-{slice_}"
+        assert matrix()[part]["rust"] is True, part
+        assert set(matrix()[part]["tools"].split()) == {"python", "quint", "crates", CONFORMANCE_SLICES[slice_]}, part
+        part_vars = tasks()[f"ci-{part}"]["cmds"][0]["vars"]
+        assert part_vars["TASKS"].split() == ["code-defects"], part
+        assert part_vars["SLICE"] == slice_, part
+
+
+def test_the_code_defects_task_checks_only_the_tool_of_its_slice():
+    """A part installs only the tools of its slice (temporal or postgres): `setup.sh check` asks for that one."""
+    task = tasks()["code-defects"]
+    assert "VERIFY_TOOLS='quint crates {{.NEED}}' ./setup.sh check" in task["cmd"]
+    assert task["vars"]["NEED"] == tasks()["code-mutants"]["vars"]["NEED"]
 
 
 # T099 (SC-004, FR-013): each PR part (one CI job) has a part budget of at most 10 minutes. Above it, the part

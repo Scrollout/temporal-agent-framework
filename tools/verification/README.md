@@ -71,7 +71,7 @@ Notes:
 | `exhaustive_check.py` | Runs one bounded exhaustive test, or their mutants (`task verify:exhaustive`, `task verify:mutants`). |
 | `mutants/exhaustive.yaml` | The mutants of the bounded exhaustive tests: `#[cfg(kani_mutant = "<id>")]` variants (FR-015). |
 | `history_trace.py` | `task verify:history DIR=<path>`: each Temporal history must be a path of `run_workflow.qnt` (User Story 2). |
-| `code_defects.py` | `task verify:code-defects`: applies each seeded code defect, then runs the conformance test of its slice. |
+| `code_defects.py` | `task verify:code-defects`: applies each seeded code defect, then runs the conformance test of its slice. `--only <slice>`: the defects of one slice (PR part `ci-code-defects-<slice>`). |
 | `code-mutants/<slice>/*.patch` | One seeded code defect per file; its conformance driver must fail (SC-003). |
 | `code_mutants.py` | `task verify:code-mutants` (weekly): cargo-mutants on the Rust code files, with the conformance tests. |
 | `mutants/code.yaml` | The code mutant scope per slice, the excluded files, and the allowed survivors, each with a reason. |
@@ -381,7 +381,9 @@ Peak memory: `peak_memory_bytes` of `results/<check-id>.json` (the highest check
 | `ci-kani-mutants-token-text-last-byte` | Kani mutant `token-text-last-byte` (cold) | 197 s | 3.2 GiB |
 | `ci-exhaustive` | 3 exhaustive tests, their mutants | 24 s | 1.8 GiB |
 | `ci-conformance` | `mbt-run-store` 184 s, `mbt-run-tokens` 103 s, `mbt-run-workflow` 107 s | 393 s | 2.9 GiB |
-| `ci-code-defects` | 3 seeded code defects | 117 s | 3.9 GiB |
+| `ci-code-defects-control-api` | seeded code defects `closed-workflow-not-ended`, `final-state-overwritten` (cold) | 272 s | 3.2 GiB |
+| `ci-code-defects-credential-broker` | seeded code defects `consume-ignores-limit`, `forward-without-record`, `sweep-age-in-minutes` (cold) | 194 s | 1.4 GiB |
+| `ci-code-defects-agent-runtime` | seeded code defect `skip-revoke-on-stop` (cold) | 224 s | 4.0 GiB |
 | `ci-release-clean-control-api` | release build of `control-api` (cold) | 249 s | 2.9 GiB |
 | `ci-release-clean-agent-runtime` | release build of `worker` (cold) | 334 s | 3.7 GiB |
 | `ci-release-clean-credential-broker` | release build of `credential-broker` (cold) | 136 s | 1.4 GiB |
@@ -395,6 +397,9 @@ Peak memory: `peak_memory_bytes` of `results/<check-id>.json` (the highest check
   `ci-release-clean` hit 600 s in its third cold release build. Each is now split: one part per group of Kani
   mutants (`mutants/kani.yaml` `part`) and one part per release build (`release_clean.sh --only <slice>`).
   Each mutant still runs on each PR. The times above are cold: a fresh Kani mutant target and a fresh `CARGO_TARGET_DIR`.
+- 2026-12-12 (CI run 48966676998): `ci-code-defects` hit its 600 s part budget after 5 of 6 seeded code defects.
+  It is now one part per slice of `code-mutants/` (`code_defects.py --only <slice>`). Each defect still runs on each PR.
+  The times above are cold: a fresh `target/code-defects` of the slice. At 1.6x on the runner: at most 435 s.
 - SC-004, weekly level: not measured locally. See "Weekly run".
 - SC-006: pass. One command (`task verify`, the same as `verify:ci`) runs all PR checks, without a cluster or a credential.
 - SC-008: not measured locally. It needs a cluster (T055).

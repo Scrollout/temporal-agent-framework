@@ -161,7 +161,7 @@ def test_conformance_tasks_use_the_pinned_tools():
 
 @pytest.mark.parametrize("workflow,parts", [
     ("ci.yml", ["conformance-control-api", "conformance-credential-broker", "conformance-agent-runtime",
-                "code-defects"]),
+                "code-defects-control-api", "code-defects-credential-broker", "code-defects-agent-runtime"]),
     ("verify-weekly.yml", ["conformance-control-api", "conformance-credential-broker",
                            "conformance-agent-runtime", "code-defects", "code-mutants-control-api",
                            "code-mutants-agent-runtime", "code-mutants-credential-broker"]),
@@ -265,7 +265,7 @@ NEEDS = {
     "exhaustive": {"crates"},
     "exhaustive-mutants": {"crates"},
     "conformance": {"quint", "crates"},  # and temporal or postgres, per slice
-    "code-defects": {"quint", "temporal", "postgres", "crates"},
+    "code-defects": {"quint", "crates"},  # and temporal or postgres, per slice (all: both)
     "code-mutants": {"quint", "cargo-mutants", "crates"},  # and temporal or postgres, per slice
     "release-clean": {"crates"},
 }

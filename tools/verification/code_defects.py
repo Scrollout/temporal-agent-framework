@@ -15,11 +15,13 @@ The patch header (lines before the diff that start with `#`) names `property`, `
 conformance test target that step 4 builds), and `defect`.
 
 Usage:
-  code_defects.py [run] [--only <slice>/<name>]   run each defect (default)
-  code_defects.py list                             print the defects
+  code_defects.py [run] [--only <slice>|<slice>/<name>]   run each defect (default)
+  code_defects.py list [--only ...]                        print the defects
+  --only <slice>: only the defects of that slice (PR part verify:ci-code-defects-<slice>, SC-004);
+  --only <slice>/<name>: only that defect.
 
 Environment: CONFORMANCE_TRACES (default: bounds of VERIFY_PROFILE, else 1000), QUINT_SEED.
-Exit codes: 0 each defect killed, 1 a defect survived or no longer applies, 3 environment error.
+Exit codes: 0 each defect killed, 1 a defect survived or no longer applies, 3 environment error or no defect found.
 """
 
 from __future__ import annotations
@@ -70,8 +72,9 @@ def parse_header(path: Path) -> dict[str, str]:
 
 
 def defects(only: str | None = None) -> list[Defect]:
+    """Each defect; `only`: a slice (each defect of it) or one defect (<slice>/<name>)."""
     found = [Defect(p, parse_header(p)) for p in sorted(DEFECTS.glob("*/*.patch"))]
-    return [d for d in found if only in (None, d.name)]
+    return [d for d in found if only in (None, d.slice, d.name)]
 
 
 def traces() -> str:
@@ -169,7 +172,7 @@ def check(defect: Defect, log_dir: Path) -> tuple[bool, str]:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description="Seeded code defects of the conformance drivers.")
     ap.add_argument("cmd", nargs="?", default="run", choices=["run", "list"])
-    ap.add_argument("--only")
+    ap.add_argument("--only", help="a slice, e.g. credential-broker, or one defect, e.g. control-api/final-state-overwritten")
     ap.add_argument("--log-dir", type=Path, default=TOOL_DIR / "results")
     args = ap.parse_args(argv)
     found = defects(args.only)
@@ -178,7 +181,7 @@ def main(argv: list[str]) -> int:
             print(f"{d.name} property={d.header.get('property', '?')} {d.header.get('defect', '')}")
         return 0
     if not found:
-        print("code_defects: no seeded code defect found")
+        print("code_defects: no seeded code defect found" + (f" for {args.only}" if args.only else ""))
         return 3
     for tool in ("git", "cargo", "task"):
         if shutil.which(tool) is None:
