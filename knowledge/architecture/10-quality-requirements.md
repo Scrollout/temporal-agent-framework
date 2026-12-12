@@ -4,7 +4,7 @@ title: "10. Quality Requirements"
 description: "arc42 section 10: all relevant quality requirements, refining the top quality goals with concrete scenarios."
 tags: [arc42, architecture, arc42-section-10]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T19:25:43Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-12T00:17:38Z" }
 sources:
   - id: constitution-v3-0-1
     resource: https://github.com/Scrollout/temporal-agent-framework/blob/1efef05c48e0b73284ecb5a3b0fb65e0b790ddf5/.specify/memory/constitution.md
@@ -56,13 +56,13 @@ sources:
     title: "plan.md Constitution Check IX: own Cargo projects, libs/telemetry by version tag"
     last_modified: "2026-12-09T22:43:42+02:00"
   - id: properties
-    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/37a281cecb2510d06bdfa912119a68084fcf92e4/tools/verification/properties.yaml"
-    title: "properties.yaml at 37a281c: 19 properties of spec 002 with source, checks, levels, status; 14 proved at pr bounds"
-    last_modified: "2026-12-11T20:53:06+02:00"
-  - id: properties-bounded
-    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/c81aae68f7e9306920f0895a934190c838641075/tools/verification/properties.yaml"
-    title: "properties.yaml at c81aae6: P-FN-01 to P-FN-04 status bounded"
-    last_modified: "2026-12-11T21:32:10+02:00"
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/2d116a2a54ea67194a8f7d22c1bc4d07e0688a32/tools/verification/properties.yaml"
+    title: "properties.yaml at 2d116a2: 21 properties of spec 002 with source, checks, levels, status; 13 proved, 4 bounded, 1 conformance_checked (P-TOKEN-02), 3 not_covered"
+    last_modified: "2026-12-12T01:03:26+02:00"
+  - id: plan-deviations
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/ddcabccf414d0dd66c42b5807eccf8c946bd1849/specs/002-formal-verification/plan.md?plain=1#L175-L176"
+    title: "spec 002 plan.md Complexity Tracking at ddcabcc: FR-012a amended (proof at 1 run, random search and run-limit proof at 3 and 6 runs), P-AUDIT-03 runtime monitor; owner decisions 2026-12-12"
+    last_modified: "2026-12-12T01:10:40+02:00"
   - id: us1-commit
     resource: "https://github.com/Scrollout/temporal-agent-framework/commit/1a427839260467caabc77a3806677d6410dcc7c8"
     title: "commit 1a42783: Quint models checked with TLC at pr bounds (143 s), 19 model mutants killed"
@@ -158,10 +158,10 @@ Status `proved` holds only within the bounds of its check; `bounded` is a bounde
 | P-CHUNK-01 | No chunk is stored after its run is final. | safety | proved |
 | P-CHUNK-02 | Chunk sequence numbers strictly increase; a replayed chunk changes nothing. | safety | proved |
 | P-TOKEN-01 | One run has at most one active token. | safety | proved |
-| P-TOKEN-02 | A token never allows more requests than its limit; a revoked or expired token allows none. | safety | proved |
+| P-TOKEN-02 | A token never allows more requests than its limit; a revoked or expired token allows none. | safety | conformance_checked |
 | P-AUDIT-01 | Each forwarded request has an audit record written before the forward. | safety | proved |
 | P-AUDIT-02 | A final audit outcome never changes. | safety | proved |
-| P-AUDIT-03 | No audit record stays `pending` longer than the configured age. | liveness | not covered (runtime probe only) |
+| P-AUDIT-03 | No audit record stays `pending` longer than the configured age. | liveness | not covered (runtime monitor) |
 | P-WF-01 | Each run that ends eventually has its sandbox deleted and its token revoked. | liveness | proved |
 | P-WF-02 | No chunk reaches control-api after `reportState`. | safety | proved |
 | P-WF-03 | A replayed workflow step changes nothing. | safety | proved |
@@ -170,12 +170,16 @@ Status `proved` holds only within the bounds of its check; `bounded` is a bounde
 | P-FN-02 | `sanitize_reason` output holds no secret marker and is at most 500 characters. | function | bounded |
 | P-FN-03 | Token format and `runId` validation accept only well-formed values. | function | bounded |
 | P-FN-04 | The checked functions never panic, overflow, or read out of bounds. | function | bounded |
+| P-CRED-01 | The credential, or a value derived from it, reaches only the credential broker and the model provider. | safety | not covered |
+| P-CRED-02 | Each flow of the dev network policies and service configuration is a flow of the information-flow model. | safety | not covered |
 
-Sources: the coverage list at commit `37a281c`[^properties] and, for P-FN-01 to P-FN-04, the coverage list at commit `c81aae6`.[^properties-bounded]
+Source: the coverage list at commit `2d116a2`. Counts: 21 properties; 13 `proved`, 4 `bounded`, 1 `conformance_checked`, 3 not covered.[^properties]
 
-* PR bounds: 3 runs, a run limit of 2, 2 worker restarts, 2 retries per step; weekly bounds double each.[^spec-002]
+* PR bounds: 3 runs, a run limit of 2, 2 worker restarts, 2 retries per step; weekly bounds double each.[^spec-002] The protocol properties are proved at 1 run; at the PR and weekly runs, a random search checks them and the run limit is proved (FR-012a, amended 2026-12-12).[^plan-deviations]
 * The bounds, reductions, and trusted assumptions are risks: [Risks and Technical Debts](11-risks-and-technical-debt.md).
-* No property is `conformance_checked` yet: the conformance drivers (User Story 2) are not built.[^properties]
+* P-TOKEN-02 is `conformance_checked`: its rule is SQL, so no model proves the code; the conformance check links the run-token model to the SQL.[^properties]
+* P-AUDIT-03 is a runtime monitor: the code does not end old `pending` records, so the broker invariant probe counts them; no formal check (owner decision 2026-12-12).[^plan-deviations]
+* P-CRED-01 and P-CRED-02 wait for the information-flow model (spec 002 User Story 4, deferred).[^properties]
 
 [^constitution-v3-0-1]: constitution v3.0.1 principles I, IV, V, VI, VII, IX: credential test, sandbox, control, budgets, test-first, slices
 [^owner-decisions]: Owner decisions 2026-12-08: evals-based budgets; agent work in microVMs
@@ -190,7 +194,7 @@ Sources: the coverage list at commit `37a281c`[^properties] and, for P-FN-01 to 
 [^test-readme]: test README.md: T189 record, dev and test on images of CI run 48578016966
 [^test-readme-t084]: test README.md: T084 e2e record (37 passed, retries 33.4/5.9/5.4 s, Playwright 7/7)
 [^plan]: plan.md Constitution Check IX: own Cargo projects, libs/telemetry by version tag
-[^properties]: properties.yaml at 37a281c: 19 properties of spec 002 with source, checks, levels, status; 14 proved at pr bounds
-[^properties-bounded]: properties.yaml at c81aae6: P-FN-01 to P-FN-04 status bounded
+[^properties]: properties.yaml at 2d116a2: 21 properties of spec 002 with source, checks, levels, status; 13 proved, 4 bounded, 1 conformance_checked (P-TOKEN-02), 3 not_covered
+[^plan-deviations]: spec 002 plan.md Complexity Tracking at ddcabcc: FR-012a amended (proof at 1 run, random search and run-limit proof at 3 and 6 runs), P-AUDIT-03 runtime monitor; owner decisions 2026-12-12
 [^spec-002]: spec 002 SC-001 to SC-004: properties proved or conformance-checked, seeded defects, PR checks under 10 min
 [^us1-commit]: commit 1a42783: Quint models checked with TLC at pr bounds (143 s), 19 model mutants killed

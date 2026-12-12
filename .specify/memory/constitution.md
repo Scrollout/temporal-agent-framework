@@ -25,15 +25,22 @@ Sync Impact Report (amendment 3.1.0; approved)
      - Workflow and reconciler (spec 001 FR-005, FR-010, FR-011, FR-012; Principle II): P-WF-01, P-WF-02, P-WF-03, P-REC-01.
      - Credential functions (spec 001 FR-016, run-token format; Principle I): P-FN-01, P-FN-02, P-FN-03;
        P-FN-04 (no panic, overflow, or out-of-bounds read) comes from spec 002 User Story 3.
-  2. State on 2026-12-11: 14 properties proved by Quint models at the pull request bounds;
-     P-FN-01 to P-FN-04 checked by Kani proofs and bounded exhaustive tests (status bounded);
-     each covered property has a seeded defect that makes its check fail.
+  2. State on 2026-12-12: 21 properties in tools/verification/properties.yaml.
+     13 proved by Quint models (protocol properties at 1 run; the run limit and a random search at the
+     pull request bounds; spec 002 FR-012a, amended 2026-12-12).
+     4 bounded: P-FN-01 to P-FN-04, checked by Kani proofs and bounded exhaustive tests.
+     1 conformance_checked: P-TOKEN-02 (its rule is SQL; a conformance check links the model to it).
+     3 not_covered: P-AUDIT-03, P-CRED-01, P-CRED-02.
+     Each covered property has a seeded defect that makes its check fail.
+     Built in spec 002: the conformance checks of the run store, the run tokens, and RunWorkflow
+     (User Story 2), the history checker, the runtime checks (run in dev; test is undeployed), the weekly run,
+     and the prod gate.
   3. Open gaps, owned by spec 002 or a later feature:
-     - P-AUDIT-03 is a runtime-only property: an invariant probe, no formal check (status not_covered).
+     - P-AUDIT-03 is a runtime monitor: an invariant probe, no formal check (status not_covered).
+       The code does not end old pending records. Owner decision 2026-12-12 (spec 002 plan.md, Complexity Tracking).
      - The credential information flow of spec 001 (Principle I: an agent cannot read the credential)
        has no formal model yet. Spec 002 User Story 4 is deferred to a later feature (FR-008).
        Until then, the credential probe test stays the evidence; the coverage list shows P-CRED-* as not covered.
-     - Conformance between the models and the code (spec 002 User Story 2) is not built yet.
   4. Each new spec states its properties and which need a formal check (spec template, T067).
      A plan that changes a modelled protocol updates the model first (spec 002 FR-019).
   5. Existing features with an open gap record it in Complexity Tracking of their plan until it is closed.

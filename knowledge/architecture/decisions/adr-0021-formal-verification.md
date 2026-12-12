@@ -3,7 +3,7 @@ type: Architecture Decision
 title: "ADR-0021: Formal verification with Quint models, model-based conformance, Kani proofs, and environment levels"
 description: "Quint models checked with TLC prove the run lifecycle and run-token protocol at stated bounds, model-based tests link the models to the code, Kani proves small Rust functions with bounded exhaustive tests where Kani does not fit, and each environment runs runtime checks scaled to its role; this supersedes ADR-0016."
 tags: [adr, verification, quint, tlc, kani, conformance, security, testing]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T22:14:30Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-12T00:17:38Z" }
 sources:
   - id: spec
     resource: "https://github.com/Scrollout/temporal-agent-framework/blob/581b302f8230f025fce7194e6446b4505f2407fe/specs/002-formal-verification/spec.md"
@@ -70,6 +70,14 @@ sources:
     resource: "https://github.com/Scrollout/temporal-agent-framework/pull/2"
     title: "Pull request #2, merged by the project owner 2026-12-11T22:12:21Z (merge commit 1679825): its body asked to approve ADR-0021 and constitution 3.1.0; the merge is that approval"
     last_modified: "2026-12-11T22:12:21Z"
+  - id: plan-deviations
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/ddcabccf414d0dd66c42b5807eccf8c946bd1849/specs/002-formal-verification/plan.md?plain=1#L175-L176"
+    title: "spec 002 plan.md Complexity Tracking at ddcabcc: P-AUDIT-03 runtime monitor, not a formal check; FR-012a amended (proof at 1 run); owner decisions 2026-12-12"
+    last_modified: "2026-12-12T01:10:40+02:00"
+  - id: properties-audit
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/2d116a2a54ea67194a8f7d22c1bc4d07e0688a32/tools/verification/properties.yaml"
+    title: "properties.yaml at 2d116a2: P-AUDIT-03 not_covered, check probe-credential-broker, levels dev, test, prod; seeded defect in the probe test"
+    last_modified: "2026-12-12T01:03:26+02:00"
   - id: adr-log
     resource: /log.md
     title: "Bundle log 2026-12-11: ADR-0021 added as draft (proposed), then accepted; ADR-0016 superseded"
@@ -322,7 +330,27 @@ owners above the run limit.[^research]
 * Built after this ADR was written (commits f7396a4, 03e448a, 9a51ad4): the conformance drivers and the history checker (User Story 2), `verify:runtime`,
   the prod gate in `promote.sh`, and the weekly workflow.[^plan]
 
+### P-AUDIT-03 as a runtime monitor (2026-12-12)
+
+* Decision: P-AUDIT-03 (no audit record stays `pending` longer than the configured age) is a
+  runtime monitor, not a formal check. The project owner decided it on 2026-12-12.[^plan-deviations]
+* Reason: the code does not ensure the property. A record stays `pending` by design if the broker
+  stops after the upstream call, and no step ends old records. A model with these failure steps
+  fails the property; a model without them proves it only by assumption.[^plan-deviations][^properties-audit]
+* Check: the credential-broker invariant probe counts old `pending` records in dev, test, and prod.
+  Its seeded defect is an old `pending` record in the probe test. The coverage list shows the
+  property as not covered.[^properties-audit]
+* Consequence: a deviation from Principle VII (a formal check for each credential property),
+  recorded in the Complexity Tracking of spec 002.[^plan-deviations]
+* Rejected for now: a broker step that ends old `pending` records, then a model with a seeded
+  defect. It is a product change outside the scope of spec 002.[^plan-deviations]
+* The same day, the owner amended FR-012a: the protocol properties are proved at 1 run; at 3 and
+  6 runs a random search checks them, and the run limit is proved.[^plan-deviations]
+
 ### When to revisit
+
+* If a broker step ends old `pending` audit records: model P-AUDIT-03 with a seeded defect and
+  close the deviation.[^plan-deviations]
 
 * If `quint-connect` changes its API: move the drivers to the `itf` crate.[^research]
 * If a newer Kani fits `redact`, `sanitize_reason`, or `format_token` in its budget: replace the
@@ -346,4 +374,6 @@ owners above the run limit.[^research]
 [^adr-0016]: ADR-0016 (proposed): Verus for pure, synchronous security-boundary Rust functions
 [^adr-0017]: ADR-0017 (proposed): runtime role NOBYPASSRLS, forced RLS on owner_id, SECURITY DEFINER consume_run_token
 [^owner-acceptance]: Pull request #2, merged by the project owner 2026-12-11T22:12:21Z (merge commit 1679825): its body asked to approve ADR-0021 and constitution 3.1.0; the merge is that approval
+[^plan-deviations]: spec 002 plan.md Complexity Tracking at ddcabcc: P-AUDIT-03 runtime monitor, not a formal check; FR-012a amended (proof at 1 run); owner decisions 2026-12-12
+[^properties-audit]: properties.yaml at 2d116a2: P-AUDIT-03 not_covered, check probe-credential-broker, levels dev, test, prod; seeded defect in the probe test
 [^adr-log]: Bundle log 2026-12-11: ADR-0021 added as draft (proposed), then accepted; ADR-0016 superseded

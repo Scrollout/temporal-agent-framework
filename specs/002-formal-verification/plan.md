@@ -54,13 +54,13 @@ Each property has a seeded defect that must make its check fail. Otherwise CI bl
 | IV. Isolation | No change to sandboxes or NetworkPolicies. Proofs run in CI, not in sandboxes. | PASS | PASS |
 | V. Human control | No change to user control. The probe endpoint is internal and for operators. | PASS | PASS |
 | VI. Budgets | The probe timer adds a small idle cost per service: one indexed count query, `SELECT 1`, and (control-api) two Temporal describe calls, every 5 min by default. A task measures idle CPU and memory with and without the timers on dev, because test (and its evals gate) is undeployed; `service.yaml` budgets stay unless the measurement says otherwise. | PASS | PASS (measured by a Phase 6 task) |
-| VII. Test-first, observable | A seeded defect for each property comes before the property is marked proved. No live model calls. The probes emit a metric and logs without secrets. The constitution amendment adds formal checks (FR-020). | PASS | PASS |
+| VII. Test-first, observable | A seeded defect for each property comes before the property is marked proved. No live model calls. The probes emit a metric and logs without secrets. The constitution amendment adds formal checks (FR-020). Two deviations are recorded in Complexity Tracking: P-AUDIT-03 is a runtime monitor without a formal check; FR-012a proves the protocol at 1 run only (amended 2026-12-12). | PASS | PASS with recorded deviations (P-AUDIT-03, FR-012a; Complexity Tracking) |
 | VIII. Externalized configuration | The probe interval and thresholds come from configuration. Probe SQL is in `queries/`. Each environment runs the same probe code; only the pipeline differs by level. | PASS | PASS |
 | IX. Vertical slices | Each slice owns its component model, its conformance test, and its probe. The root protocol model imports slice models; no slice imports root files. | PASS | PASS |
 | Constraints: environments | prod gets light checks only, and no synthetic runs. Test data and histories stay in their environment's CI artifacts. Prod promotion needs a weekly verify pass (FR-023). | PASS | PASS |
 | Workflow: ADR, Constitution Check | ADR-0021 supersedes ADR-0016 (proposed). The constitution goes 3.0.1 → 3.1.0 with its full amendment steps. | PASS | PASS |
 
-Result: no unjustified violation. Deviations from simpler options are in Complexity Tracking.
+Result: no unjustified violation. Deviations from simpler options, and the two Principle VII deviations, are in Complexity Tracking.
 
 ## Verification levels (environment mapping)
 
@@ -165,6 +165,13 @@ Checklist review (2026-12-11; the owner delegated these choices):
 6. Exported histories stay on the runner of their environment; only results leave it.
 7. A prod violation → an issue + an operator decision about a rollback; alerting waits for a telemetry backend.
 8. No bypass of the weekly gate; rerun it on demand.
+
+Decision of 2026-12-12 (FR-013, FR-014; T116):
+
+9. Each check has a memory budget besides its time budget: `memory_budget` in `tools/verification/bounds.yaml` (`pr` default 4 GiB, `full` default 6 GiB; an entry per check may raise it).
+   `run_check.py` sums the resident memory of the check processes. Above the budget it ends the check: result `timeout`, limit `memory`, exit 2.
+   A memory result is an environment result, apart from property results (FR-014). If less memory is available than the budget: the check does not start (`not_run`, exit 3).
+   Reason: the WSL VM of the developer machine ran out of memory twice on 2026-12-11 during model checks. A budget per check stops one check, not the machine.
 
 ## Complexity Tracking
 
