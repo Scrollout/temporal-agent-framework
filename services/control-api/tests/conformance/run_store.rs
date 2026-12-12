@@ -22,9 +22,18 @@
 //!   the scanned run; there the fake waits. A pass that ends without that call fails the step (the
 //!   scan did not list the run). `reconcileEnd` answers it: the workflow exists and is closed with
 //!   the state of the step. For `failed` on an even trace, the start is rejected instead (the
-//!   other path to `failed`). The pass then stores the final state. Other runs of the pass answer
-//!   "workflow running": the pass leaves them alone. A second scan of a run, and the end of a
-//!   trace, cancel the open pass: the fake answers "outcome unknown", and the pass writes nothing.
+//!   other path to `failed`). The pass then stores the final state. Other runs of the pass get
+//!   one answer per trace (trace number mod 3): "workflow running", "no workflow: started now", or
+//!   "describe failed". None of them writes to the store, so the pass leaves them alone. A second
+//!   scan of a run, and the end of a trace, cancel the open pass: the fake answers "outcome
+//!   unknown", and the pass writes nothing.
+//! - Counts of a pass (T101 follow-up): the driver checks the whole `ReconcileReport` of each pass.
+//!   The scanned run counts as `ended` if `reconcileEnd` changes it in the model (it was running
+//!   before the step), else as `already_started`; a cancelled pass counts it as `failed`. Each
+//!   other listed run counts by the answer of the fake: `already_started`, `recovered`, or
+//!   `failed`. Store fault: on a rejected start of a run that is final already (no change in the
+//!   model), every fourth trace closes the own database pool of the pass first. The final state
+//!   write then fails, and the run counts as `failed`; the store stays as the model says.
 //! - `endedWrites`: 0 without `ended_at`; 1 with the first `ended_at` seen; 2 if it changes.
 //!
 //! Names (T080; spec US2 scenario 3): each code state and event that the driver sees maps to a model
@@ -49,6 +58,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -64,7 +74,7 @@ use quint_connect::runner::{self, RunConfig};
 use quint_connect::{Driver, Result, State, Step, switch};
 use serde::Deserialize;
 use sqlx::migrate::Migrator;
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 use sqlx::{Connection, PgConnection};
 
 const CREATE_DATABASE: &str = include_str!("../integration/sql/create_database.sql");
@@ -100,6 +110,10 @@ const CODE_TO_MODEL: &[(&str, &str)] = &[
     // A reconciler pass (reconcileEnd): the run ended, or it had ended already.
     ("ReconcileReport::ended", "reconcileEnd"),
     ("ReconcileReport::already_started", "reconcileEnd"),
+    // A listed run that the pass leaves running (reconcileScan): its workflow is started now, or
+    // its check failed (or the pass was cancelled); the next pass tries again.
+    ("ReconcileReport::recovered", "reconcileScan"),
+    ("ReconcileReport::failed", "reconcileScan"),
 ];
 
 /// The variant name of a value: the first word of its `Debug` text.
@@ -205,11 +219,39 @@ enum Decision {
     Rejected,
 }
 
+/// What the fake Temporal side answers for each listed run other than the scanned one. No answer
+/// writes to the store, so the pass leaves these runs running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Others {
+    /// The workflow exists and runs (`already_started`).
+    Running,
+    /// The run had no workflow; it is started now (`recovered`).
+    New,
+    /// The workflow exists, but the describe call fails (`failed`).
+    DescribeFails,
+}
+
+impl Others {
+    fn of_trace(trace: usize) -> Self {
+        match trace % 3 {
+            0 => Self::Running,
+            1 => Self::New,
+            _ => Self::DescribeFails,
+        }
+    }
+}
+
 /// The Temporal side of one reconciler pass (T079). The pass targets the run of one
 /// `reconcileScan`: at its start call, the fake tells the driver and waits for `reconcileEnd`.
-/// Every other run has a running workflow, so the pass leaves it alone.
+/// Every other run gets the answer `others`; the pass leaves it alone.
 struct PassStarter {
     target: String,
+    others: Others,
+    /// Start calls of other runs: the runs of the pass besides the target.
+    listed: AtomicU32,
+    /// The own pool of the pass, if this pass may inject a store fault (closed before the answer).
+    fault: Option<PgPool>,
+    inject: std::sync::atomic::AtomicBool,
     reached: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     decision: Mutex<Option<tokio::sync::oneshot::Receiver<Decision>>>,
     closed: Mutex<Option<FinalState>>,
@@ -219,7 +261,11 @@ impl WorkflowStarter for PassStarter {
     fn start_run(&self, input: RunWorkflowInput) -> StartFuture<'_> {
         Box::pin(async move {
             if input.run_id != self.target {
-                return Ok(Started::Existing);
+                self.listed.fetch_add(1, Ordering::SeqCst);
+                return match self.others {
+                    Others::New => Ok(Started::New),
+                    Others::Running | Others::DescribeFails => Ok(Started::Existing),
+                };
             }
             if let Some(reached) = self.reached.lock().expect("lock").take() {
                 let _ = reached.send(());
@@ -234,6 +280,11 @@ impl WorkflowStarter for PassStarter {
                     Ok(Started::Existing)
                 }
                 Ok(Decision::Rejected) => {
+                    if self.inject.load(Ordering::SeqCst)
+                        && let Some(pool) = &self.fault
+                    {
+                        pool.close().await;
+                    }
                     Err(StartError::Rejected("conformance: start rejected".into()))
                 }
                 Err(_) => Err(StartError::Unknown("conformance: pass cancelled".into())),
@@ -252,6 +303,9 @@ impl WorkflowStarter for PassStarter {
             {
                 return Ok(WorkflowStatus::Closed(state));
             }
+            if run_id != self.target && self.others == Others::DescribeFails {
+                return Err("conformance: describe failed".to_owned());
+            }
             Ok(WorkflowStatus::Running)
         })
     }
@@ -261,6 +315,65 @@ impl WorkflowStarter for PassStarter {
 struct Pass {
     decide: tokio::sync::oneshot::Sender<Decision>,
     handle: tokio::task::JoinHandle<std::result::Result<ReconcileReport, StoreError>>,
+    starter: Arc<PassStarter>,
+}
+
+impl Pass {
+    /// The report the pass must return: the other listed runs by the answer of the fake, plus
+    /// the scanned run in `target` (`ended`, `already_started`, or `failed`).
+    fn expected(
+        starter: &PassStarter,
+        target: fn(&mut ReconcileReport) -> &mut u32,
+    ) -> ReconcileReport {
+        let mut report = ReconcileReport::default();
+        let others = starter.listed.load(Ordering::SeqCst);
+        match starter.others {
+            Others::Running => report.already_started += others,
+            Others::New => report.recovered += others,
+            Others::DescribeFails => report.failed += others,
+        }
+        *target(&mut report) += 1;
+        report
+    }
+
+    /// Answers the waiting start call (`None`: outcome unknown), then waits for the pass. Its
+    /// report must equal the expected one (T101 follow-up).
+    fn finish(
+        self,
+        rt: &tokio::runtime::Runtime,
+        decision: Option<Decision>,
+        target: fn(&mut ReconcileReport) -> &mut u32,
+    ) -> Result {
+        let Pass {
+            decide,
+            handle,
+            starter,
+        } = self;
+        match decision {
+            Some(decision) => {
+                let _ = decide.send(decision);
+            }
+            None => drop(decide),
+        }
+        let report = rt.block_on(handle)??;
+        let expected = Self::expected(&starter, target);
+        for (field, count) in [
+            ("recovered", report.recovered),
+            ("already_started", report.already_started),
+            ("ended", report.ended),
+            ("failed", report.failed),
+        ] {
+            if count > 0 {
+                model_name(&format!("ReconcileReport::{field}"))?;
+            }
+        }
+        anyhow::ensure!(
+            report == expected,
+            "reconciler pass counts {report:?}, expected {expected:?} (others answered {:?})",
+            starter.others
+        );
+        Ok(())
+    }
 }
 
 struct StoreDriver {
@@ -277,6 +390,8 @@ struct StoreDriver {
     stop_pending: BTreeSet<String>,
     /// The open reconciler pass of each scanned run (`scanPending` of the model).
     passes: BTreeMap<String, Pass>,
+    /// The connection of the runtime role: the own pool of a pass with a store fault.
+    db: PgConnectOptions,
 }
 
 impl Driver for StoreDriver {
@@ -290,7 +405,7 @@ impl Driver for StoreDriver {
         );
         self.log.borrow_mut().steps.push(line);
         switch!(step {
-            init => self.init(),
+            init => self.init()?,
             startLockStep(r: String, o: String) => self.start_lock(r, o)?,
             startCountStep(r: String) => self.start_count(r)?,
             startInsertStep(r: String) => self.start_insert(r)?,
@@ -316,7 +431,7 @@ fn final_state(st: &str, with_reason: bool) -> Result<FinalState> {
 }
 
 impl StoreDriver {
-    fn init(&mut self) {
+    fn init(&mut self) -> Result {
         let mut log = self.log.borrow_mut();
         log.trace += 1;
         log.steps.clear();
@@ -329,17 +444,18 @@ impl StoreDriver {
         self.stop_pending.clear();
         drop(log);
         for r in self.passes.keys().cloned().collect::<Vec<_>>() {
-            self.cancel_pass(&r);
+            self.cancel_pass(&r)?;
         }
+        Ok(())
     }
 
     /// Ends the open pass of the run, if any: its start call answers "outcome unknown", so the
-    /// pass writes nothing for the run.
-    fn cancel_pass(&mut self, r: &str) {
+    /// pass writes nothing for the run and counts it as `failed`.
+    fn cancel_pass(&mut self, r: &str) -> Result {
         if let Some(pass) = self.passes.remove(r) {
-            drop(pass.decide);
-            let _ = self.rt.block_on(pass.handle);
+            pass.finish(&self.rt, None, |p| &mut p.failed)?;
         }
+        Ok(())
     }
 
     fn id(&mut self, r: &str) -> String {
@@ -453,19 +569,36 @@ impl StoreDriver {
 
     /// Starts a pass of the real reconciler; it must reach the start call of the run (T079).
     fn reconcile_scan(&mut self, r: String) -> Result {
-        self.cancel_pass(&r);
+        self.cancel_pass(&r)?;
         let id = self.id(&r);
+        let trace = self.log.borrow().trace;
         let (reached, reached_rx) = tokio::sync::oneshot::channel();
         let (decide, decision) = tokio::sync::oneshot::channel();
+        // Every fourth trace: the pass gets its own pool, so it can inject a store fault.
+        let fault = trace.is_multiple_of(4).then(|| {
+            let _runtime = self.rt.enter();
+            PgPoolOptions::new()
+                .max_connections(1)
+                .connect_lazy_with(self.db.clone())
+        });
+        let store = match &fault {
+            Some(pool) => RunStore::new(pool.clone()),
+            None => self.store.clone(),
+        };
         let starter = Arc::new(PassStarter {
             target: id,
+            others: Others::of_trace(trace),
+            listed: AtomicU32::new(0),
+            fault,
+            inject: std::sync::atomic::AtomicBool::new(false),
             reached: Mutex::new(Some(reached)),
             decision: Mutex::new(Some(decision)),
             closed: Mutex::new(None),
         });
-        let (store, owner) = (self.store.clone(), self.owner.clone());
+        let owner = self.owner.clone();
+        let pass_starter = starter.clone();
         let mut handle = self.rt.spawn(async move {
-            reconcile_once(&store, starter.as_ref(), &owner, Duration::ZERO).await
+            reconcile_once(&store, pass_starter.as_ref(), &owner, Duration::ZERO).await
         });
         let listed = self.block(async {
             tokio::select! {
@@ -477,7 +610,14 @@ impl StoreDriver {
             listed,
             "the reconciler scan does not list the running run {r}"
         );
-        self.passes.insert(r, Pass { decide, handle });
+        self.passes.insert(
+            r,
+            Pass {
+                decide,
+                handle,
+                starter,
+            },
+        );
         Ok(())
     }
 
@@ -488,24 +628,28 @@ impl StoreDriver {
             .passes
             .remove(&r)
             .ok_or_else(|| anyhow::anyhow!("reconcileEnd of {r} without reconcileScan"))?;
-        let decision = if st == "failed" && self.log.borrow().trace.is_multiple_of(2) {
+        let rejected = st == "failed" && self.log.borrow().trace.is_multiple_of(2);
+        let decision = if rejected {
             Decision::Rejected
         } else {
             Decision::Closed(final_state(st, st == "failed")?)
         };
-        let _ = pass.decide.send(decision);
-        let report = self.block(pass.handle)??;
-        for (field, count) in [
-            ("recovered", report.recovered),
-            ("already_started", report.already_started),
-            ("ended", report.ended),
-            ("failed", report.failed),
-        ] {
-            if count > 0 {
-                model_name(&format!("ReconcileReport::{field}"))?;
-            }
-        }
-        Ok(())
+        // The model step changes the run only if it is running (finalWrite). The comparison
+        // after the previous step makes the stored state equal to the model state before this one.
+        let id = self.id(&r);
+        let running = self
+            .block(self.store.get(&self.owner, &id))?
+            .is_some_and(|run| run.state == RunState::Running);
+        let inject = rejected && !running && pass.starter.fault.is_some();
+        pass.starter.inject.store(inject, Ordering::SeqCst);
+        let target: fn(&mut ReconcileReport) -> &mut u32 = if running {
+            |p| &mut p.ended
+        } else if inject {
+            |p| &mut p.failed
+        } else {
+            |p| &mut p.already_started
+        };
+        pass.finish(&self.rt, Some(decision), target)
     }
 
     /// The observed state of each model run: rows of the store, read through `RunStore`.
@@ -554,8 +698,9 @@ impl StoreDriver {
     }
 }
 
-/// A new database with the migrations, and a store that connects as `control_api_runtime`.
-async fn new_store() -> RunStore {
+/// A new database with the migrations, and a store that connects as `control_api_runtime`; also
+/// the connection options of that role.
+async fn new_store() -> (RunStore, PgConnectOptions) {
     let url = std::env::var("CONTROL_API_TEST_DATABASE_URL")
         .expect("CONTROL_API_TEST_DATABASE_URL is not set (task conformance starts PostgreSQL)");
     let admin =
@@ -581,12 +726,13 @@ async fn new_store() -> RunStore {
         .expect("migrations");
     migrated.close().await.expect("close");
     // One connection: the calls run one after the other (T030).
+    let runtime = options.options([("role", "control_api_runtime")]);
     let pool = PgPoolOptions::new()
         .max_connections(1)
-        .connect_with(options.options([("role", "control_api_runtime")]))
+        .connect_with(runtime.clone())
         .await
         .expect("connect as control_api_runtime");
-    RunStore::new(pool)
+    (RunStore::new(pool), runtime)
 }
 
 fn env_number(name: &str, default: usize) -> usize {
@@ -611,7 +757,7 @@ fn replay(seed: &str, traces: usize, steps: usize) -> Option<String> {
             .build()
             .expect("runtime"),
     );
-    let store = rt.block_on(new_store());
+    let (store, db) = rt.block_on(new_store());
     let log = Rc::new(RefCell::new(Log::default()));
     let driver = StoreDriver {
         rt,
@@ -624,6 +770,7 @@ fn replay(seed: &str, traces: usize, steps: usize) -> Option<String> {
         ended: RefCell::new(BTreeMap::new()),
         stop_pending: BTreeSet::new(),
         passes: BTreeMap::new(),
+        db,
     };
     let config = runner::Config {
         test_name: "run_store conformance".to_owned(),
@@ -705,6 +852,8 @@ fn each_code_state_and_event_has_a_name_in_the_model() {
         model_of("FinalOutcome", &FinalOutcome::NotFound),
         model_name("ReconcileReport::ended"),
         model_name("ReconcileReport::already_started"),
+        model_name("ReconcileReport::recovered"),
+        model_name("ReconcileReport::failed"),
     ];
     for name in seen {
         let name = name.expect("a model name");
@@ -746,6 +895,9 @@ fn an_unknown_code_state_or_event_fails_with_its_name() {
         err.to_string().contains("`AppendOutcome::Throttled`"),
         "{err}"
     );
-    let err = model_name("ReconcileReport::failed").expect_err("a failed pass");
-    assert!(err.to_string().contains("ReconcileReport::failed"), "{err}");
+    let err = model_name("ReconcileReport::skipped").expect_err("a new count of a pass");
+    assert!(
+        err.to_string().contains("ReconcileReport::skipped"),
+        "{err}"
+    );
 }

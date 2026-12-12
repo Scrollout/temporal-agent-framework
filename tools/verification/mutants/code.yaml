@@ -33,13 +33,9 @@ slices:
     # driver calls one pass at a time) and the metric. The integration tests of reconcile.rs cover them.
     examine: >-
       \bRunStore::(start|begin|get|append_chunks|chunks_after|set_final_state|stale_running)\b|\bget_in\b|\bparse_state\b|\bis_uuid\b|\bRunState::(as_str|parse)\b|\bFinalState::(state|reason)\b|\b(reconcile_once|end_if_closed)\b
-    # T101: the counters of ReconcileReport (`+=` in reconcile_once) feed only the pass log and the metric
-    # control_api.runs.recovered; no run state and no answer depends on them, so no conformance step can see them.
-    # Measured 2026-12-12 (full, 1,000 traces): 19 mutants of reconcile.rs in 45 min; 12 counter mutants survived,
-    # each one ran all traces (about 3.5 min). Allowing them would add about 42 min to code-mutants-control-api
-    # (budget 100 min). So they are excluded, not allowed. With the exclusion, the added scope (3 mutants of
-    # reconcile.rs, 7 of RunStore::stale_running) took 417 s, peak 3.0 GiB: 3 caught, 7 unviable, 0 missed.
-    exclude: 'reconcile\.rs:\d+:\d+: replace \+= with (-=|\*=) in reconcile_once'
+    # T101 follow-up (owner decision 2026-12-12): the driver checks each count of the ReconcileReport of a pass
+    # (the `+=` in reconcile_once) against the model step and the answers of its fake Temporal side, so the counter
+    # mutants are examined, not excluded. Results: README.md "Code mutants".
     allow: []
 
   - slice: agent-runtime

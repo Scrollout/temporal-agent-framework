@@ -91,13 +91,16 @@ profiles:
     # 10 min. Sums of the check budgets above are larger: the part budget is the binding limit. Measured warm,
     # 2026-12-11/12 (seconds): models 143 + history 20; kani 264; kani-mutants 242; conformance 192 + 194 + 107;
     # code-defects 230. A cold build in CI adds minutes: above 10 min the part exits 2 (an environment result).
+    # Conformance: one part per slice (owner decision 2026-12-12), so each slice and its cold build has 10 min.
     part_budget:
       tools: 10m
       models: 10m
       kani: 10m
       kani-mutants: 10m
       exhaustive: 10m
-      conformance: 10m
+      conformance-control-api: 10m        # mbt-run-store
+      conformance-credential-broker: 10m  # mbt-run-tokens
+      conformance-agent-runtime: 10m      # mbt-run-workflow
       code-defects: 10m
       release-clean: 10m
     memory_budget:
@@ -132,6 +135,8 @@ profiles:
       mbt-run-store: 45m
       # cargo-mutants, one mutant at a time: control-api 83 mutants (+10 of T101: reconcile.rs and stale_running,
       # 417 s), agent-runtime 18 (mutants/code.yaml).
+      # T101 follow-up (2026-12-12): reconcile.rs alone, with its 16 counter mutants now examined: 19 mutants,
+      # 19 caught, 1,092 s, peak 2.9 GiB.
       # Each mutant: an incremental build of the conformance test, then the test until its first failure.
       # One check per slice (task verify:code-mutants SLICE=<slice>). code-mutants: both slices in one check.
       code-mutants: 2h

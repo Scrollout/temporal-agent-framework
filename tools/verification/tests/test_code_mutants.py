@@ -231,8 +231,11 @@ def test_reconciler_is_mutated_with_the_run_store_driver():
     control = next(s for s in cfg["slices"] if s["slice"] == "control-api")
     assert "internal/reconcile.rs" in control["files"]
     assert "reconcile_once" in control["examine"] and "end_if_closed" in control["examine"]
-    # The report counters only feed logs and a metric: excluded with a reason (they cost 42 min as survivors).
+    # T101 follow-up (owner decision 2026-12-12): the driver checks the ReconcileReport counts, so the counter
+    # mutants are examined: no exclusion of reconcile.rs mutants, and no allow entry for them.
     import re
-    assert re.search(control["exclude"], "internal/reconcile.rs:80:34: replace += with *= in reconcile_once")
-    assert not re.search(control["exclude"], "internal/reconcile.rs:126:5: replace end_if_closed -> Result<bool, String> with Ok(true)")
+    counter = "internal/reconcile.rs:80:34: replace += with *= in reconcile_once"
+    assert re.search(control["examine"], "in reconcile_once")
+    assert not control.get("exclude") or not re.search(control["exclude"], counter)
+    assert not any(re.search(a["mutant"], code_mutants.without_location(counter)) for a in control.get("allow") or [])
     assert all(e["file"] != "services/control-api/internal/reconcile.rs" for e in cfg.get("excluded") or [])

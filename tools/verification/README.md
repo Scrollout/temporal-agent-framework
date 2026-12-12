@@ -310,7 +310,7 @@ Code mutants (`task verify:code-mutants`; one slice: `SLICE=control-api`):
 - `code_mutants.py` runs cargo-mutants per slice of `mutants/code.yaml`, one mutant at a time (`--jobs 1`).
 - The test command is the conformance test of the slice, with `code_mutant_traces` traces (bounds.yaml).
 - Each Rust file in a `code` list of `properties.yaml` must be mutated or excluded with a reason. Else: exit 3.
-- Slices: control-api (`internal/store/mod.rs`), agent-runtime (`internal/workflows/run.rs`),
+- Slices: control-api (`internal/store/mod.rs`, `internal/reconcile.rs`), agent-runtime (`internal/workflows/run.rs`),
   credential-broker (`internal/proxy/mod.rs`, the proxy steps of the conformance test; T081).
 - **SQL exemption (T081, SC-003):** no code mutation of the SQL in `queries/` and `migrations/`.
   Reason: cargo-mutants mutates Rust only, and no pinned tool mutates SQL.
@@ -322,6 +322,10 @@ Code mutants (`task verify:code-mutants`; one slice: `SLICE=control-api`):
   A tmpfs `/tmp` holds the build in memory. Measured 2026-12-11: the copy filled an 8 GiB tmpfs.
 - Smoke run 2026-12-11 (control-api, 3 mutants, 100 traces): 207 s, peak 3.0 GiB.
   Cold baseline: 134 s build, 20 s test. Each mutant: 6 s build, then the test.
+- T101 follow-up (2026-12-12, owner decision): the run store driver checks each count of the `ReconcileReport` of a pass.
+  So the counter mutants (`+=` in `reconcile_once`) are examined; the exclusion in `mutants/code.yaml` is gone.
+  Scoped run (`task verify:code-mutants SLICE=control-api` on `internal/reconcile.rs` only, full, 1,000 traces):
+  19 mutants, 19 caught, 0 missed, 0 unviable; 1,092 s (18 min), peak 2.9 GiB. Before: 12 counter mutants survived.
 
 ## Counterexample reading (SC-005, T071)
 
@@ -377,6 +381,8 @@ Peak memory: `peak_memory_bytes` of `results/<check-id>.json` (the highest check
 | `ci-code-defects` | 3 seeded code defects | 117 s | 3.9 GiB |
 
 - SC-004, PR level: the slowest part is `ci-conformance`, 393 s (6.6 min). Under 10 min.
+- 2026-12-12 (owner decision): `ci-conformance` is now three parts, one CI job each: `ci-conformance-control-api`,
+  `ci-conformance-credential-broker`, `ci-conformance-agent-runtime`. Each has the 10 min part budget, cold build included.
   The local times use warm Cargo caches. A CI job builds cold: T055 records the CI times.
 - SC-004, weekly level: not measured locally. See "Weekly run".
 - SC-006: pass. One command (`task verify`, the same as `verify:ci`) runs all PR checks, without a cluster or a credential.

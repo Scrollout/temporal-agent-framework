@@ -66,7 +66,9 @@ tasks:
       - task: ci-kani
       - task: ci-kani-mutants
       - task: ci-exhaustive
-      - task: ci-conformance
+      - task: ci-conformance-control-api
+      - task: ci-conformance-credential-broker
+      - task: ci-conformance-agent-runtime
       - task: ci-code-defects
       - task: ci-release-clean
       - task: secret-guard
@@ -105,13 +107,26 @@ tasks:
       - task: part
         vars: {PART: exhaustive, PROFILE: pr, TASKS: exhaustive exhaustive-mutants}
 
-  # User Story 2. Rust, Docker (PostgreSQL), Quint, and the Temporal CLI (download). Two parts: each builds the
-  # three slices (no shared target directory).
-  ci-conformance:
-    desc: "PR part: the model-based conformance tests of the three slices"
+  # User Story 2. Rust, Quint, and per slice Docker (PostgreSQL) or the pinned Temporal CLI. One part per slice
+  # (SC-004, owner decision 2026-12-12): the three in one job took 393 s warm; a cold build of each slice adds
+  # minutes. Each part builds its slice; code-defects builds the three slices in its own job.
+  ci-conformance-control-api:
+    desc: "PR part: the model-based conformance test of control-api (mbt-run-store)"
     cmds:
       - task: part
-        vars: {PART: conformance, PROFILE: pr, TASKS: conformance}
+        vars: {PART: conformance-control-api, PROFILE: pr, TASKS: conformance, SLICE: control-api}
+
+  ci-conformance-credential-broker:
+    desc: "PR part: the model-based conformance test of credential-broker (mbt-run-tokens)"
+    cmds:
+      - task: part
+        vars: {PART: conformance-credential-broker, PROFILE: pr, TASKS: conformance, SLICE: credential-broker}
+
+  ci-conformance-agent-runtime:
+    desc: "PR part: the model-based conformance test of agent-runtime (mbt-run-workflow)"
+    cmds:
+      - task: part
+        vars: {PART: conformance-agent-runtime, PROFILE: pr, TASKS: conformance, SLICE: agent-runtime}
 
   ci-code-defects:
     desc: "PR part: the seeded code defects (each must fail its conformance test)"
@@ -313,7 +328,7 @@ tasks:
     # (AGENT_RUNTIME_TEST_TEMPORAL). Quint makes the traces; cargo builds offline (crates, T100). If a tool is missing
     # or differs from its pin: `setup.sh check` exits 3 (not_run). QUINT_SEED repeats a run.
     # Each check runs on; the exit code is the worst result (1 conformance failure, else 2 time budget, else 3).
-    # SLICE (optional): only the check of that slice (a weekly part, verify:full-conformance-<slice>).
+    # SLICE (optional): only the check of that slice (parts verify:ci-conformance-<slice>, full-conformance-<slice>).
     vars:
       TRACES:
         sh: >-

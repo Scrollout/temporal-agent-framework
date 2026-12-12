@@ -160,7 +160,8 @@ def test_conformance_tasks_use_the_pinned_tools():
 
 
 @pytest.mark.parametrize("workflow,parts", [
-    ("ci.yml", ["conformance", "code-defects"]),
+    ("ci.yml", ["conformance-control-api", "conformance-credential-broker", "conformance-agent-runtime",
+                "code-defects"]),
     ("verify-weekly.yml", ["conformance-control-api", "conformance-credential-broker",
                            "conformance-agent-runtime", "code-defects", "code-mutants-control-api",
                            "code-mutants-agent-runtime", "code-mutants-credential-broker"]),

@@ -43,6 +43,31 @@ def test_release_clean_is_a_pr_part():
     assert "release-clean" in cmds[0]["vars"]["TASKS"].split()
 
 
+# SC-004 PR part budget (owner decision 2026-12-12): each conformance slice is its own PR part (one CI job), as in
+# the weekly run. Together the three took 393 s of the 10 min part limit; a cold build in each job adds minutes.
+CONFORMANCE_SLICES = {"control-api": "postgres", "credential-broker": "postgres", "agent-runtime": "temporal"}
+
+
+def weekly_matrix():
+    workflow = WORKFLOW.parent / "verify-weekly.yml"
+    job = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]["part"]
+    return {e["part"]: e for e in job["strategy"]["matrix"]["include"]}
+
+
+def test_each_conformance_slice_is_its_own_pr_part():
+    assert "conformance" not in matrix()
+    assert "ci-conformance" not in tasks()
+    for slice_, need in CONFORMANCE_SLICES.items():
+        part = f"conformance-{slice_}"
+        entry = matrix()[part]
+        assert entry["rust"] is True, part
+        assert set(entry["tools"].split()) == {"python", "quint", "crates", need}, part
+        assert set(entry["tools"].split()) == set(weekly_matrix()[part]["tools"].split()), part
+        part_vars = tasks()[f"ci-{part}"]["cmds"][0]["vars"]
+        assert part_vars["TASKS"].split() == ["conformance"], part
+        assert part_vars["SLICE"] == slice_, part
+
+
 # T099 (SC-004, FR-013): each PR part (one CI job) has a part budget of at most 10 minutes. Above it, the part
 # exits 2, as a weekly part does above full.part_budget.
 PR_PART_LIMIT = 600
