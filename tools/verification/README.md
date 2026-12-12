@@ -416,6 +416,15 @@ Date: 2026-12-12. dev runs CI run 48886736266 (commit 1679825), promoted in 8c73
 | `task verify:runtime -- --context k3s-apps --environment dev` | pass (e2e 40/40, history export, history trace, token revoked) | 133 s (SC-008: ≤ 15 min) |
 | `task evals:measure` + `task evals:check` (with `--node-exec`, quiet stack) | pass | idle CPU 0.1-0.4 m per service; TTFO p90 5.9 s |
 
+
+After the convergence merge (2026-12-12): dev runs CI run 48971460622 (commit f89cd78), promoted in 5caf127 (telemetry 0.2.3, 1 s probe, audit sweeper).
+
+| Check | Result | Time |
+| --- | --- | --- |
+| `task verify:probe -- --context k3s-apps --environment dev` | pass (4 checks) | 0.1-0.2 s each |
+| `task verify:runtime -- --context k3s-apps --environment dev` | pass (probes, health, history export, history trace, token revoked) | history export 151 s, trace 15 s |
+| `task evals:measure` + `task evals:check` (with `--node-exec`, quiet stack) | pass | idle CPU 0.3-0.8 m per service; credential-broker 0.3 m with the sweeper; TTFO p90 7.5 s |
+
 - **Probe timers on vs off:** the off values are `dev-latest.json` before this promotion (images without probes).
   Idle CPU stays at 0.1-1 m in both. Idle memory stays within budget (control-api 19.7 MiB of 24).
   The probe runs 3 small queries per 5 min. No budget change is needed.
