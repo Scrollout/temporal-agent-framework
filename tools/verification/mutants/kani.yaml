@@ -4,7 +4,11 @@
 # `task verify:release-clean`). `task verify:mutants` runs `harness` of `check` (kani.yaml) with each
 # mutant: the harness must fail (mutant killed). A surviving mutant fails the task (exit 1).
 #
-# Fields: id, property, check, harness, file, defect.
+# Fields: id, property, check, part, harness, file, defect.
+# part: the PR part of the mutant: task verify:ci-kani-mutants-<part>, one CI job each (SC-004). Each mutant builds
+#   its slice with Kani in a target directory of its own, a cold build each: 2026-12-12, cold, 8 cores,
+#   CARGO_BUILD_JOBS=4: telemetry 39 s, a credential-broker mutant about 110 s. The five mutants in one job took
+#   more than 480 s on a GitHub runner (CI run 48952063583), so each credential-broker mutant has a part.
 # The mutants of the blocked checks (kani.yaml `blocked`) are in mutants/exhaustive.yaml: the bounded exhaustive
 # test that replaces the check must fail with them. `kani_check.py mutants` still reports a mutant of a blocked
 # check as blocked (not run).
@@ -12,6 +16,7 @@ mutants:
   - id: sensitive-field-case
     property: P-FN-04
     check: kani-is-sensitive-field
+    part: casing-run-id-blank
     harness: proofs::casing_token
     file: libs/telemetry/src/lib.rs
     defect: is_sensitive_field matches only lowercase names.
@@ -19,6 +24,7 @@ mutants:
   - id: run-id-no-trim
     property: P-FN-03
     check: kani-token-validation
+    part: casing-run-id-blank
     harness: tokens::validate::proofs::run_id_accepts_only_non_blank_values
     file: services/credential-broker/internal/tokens/validate.rs
     defect: a whitespace-only runId is valid.
@@ -26,6 +32,7 @@ mutants:
   - id: run-id-length
     property: P-FN-03
     check: kani-token-validation
+    part: run-id-length
     harness: tokens::validate::proofs::run_id_length_limit
     file: services/credential-broker/internal/tokens/validate.rs
     defect: a runId of MAX_RUN_ID_LEN + 1 bytes is valid.
@@ -33,6 +40,15 @@ mutants:
   - id: header-empty-token
     property: P-FN-03
     check: kani-header-extraction
+    part: header-empty-token
     harness: tokens::validate::proofs::header_token_accepts_only_non_empty_visible_ascii
     file: services/credential-broker/internal/tokens/validate.rs
     defect: an empty x-api-key value is a token.
+
+  - id: token-text-last-byte
+    property: P-FN-04
+    check: kani-header-extraction
+    part: token-text-last-byte
+    harness: tokens::validate::proofs::header_token_accepts_only_non_empty_visible_ascii
+    file: services/credential-broker/internal/tokens/validate.rs
+    defect: token_text reads the last byte before the empty check (subtract overflow, out-of-bounds read on an empty value).

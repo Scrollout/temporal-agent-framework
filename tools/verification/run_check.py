@@ -17,7 +17,14 @@ The check gets these environment variables:
   QUINT_SEED      the seed (from --seed, else QUINT_SEED, else random)
   VERIFY_PROFILE  pr, full, or runtime
   VERIFY_BOUNDS   the bound profile from bounds.yaml as JSON ({} for runtime)
+  CARGO_NET_OFFLINE  true, unless set (FR-016: `task verify:setup` fetched the crates)
   PATH            with $VERIFY_BIN first, if set (the cache bin of setup.sh; the Taskfile sets it)
+  VERIFY_APPLIED  a path. A check that applies other constants than the profile (e.g. a proof at 1 run) writes
+                  them there as JSON: a list of {part, engine, exhaustive, bounds, constants}. `bounds` uses the
+                  profile keys (runs, run_limit, worker_restarts, retries_per_step). The result records the list
+                  in applied_bounds, and each exhaustive part below the profile in below_profile (FR-012a). The
+                  <bounds> field of the line then shows each part, e.g. pr:proof{runs=1,...}+simulation{runs=3,...}.
+                  A file that does not parse fails a passed check.
 
 Memory budget (bounds.yaml memory_budget; --memory overrides it):
   A watchdog sums the resident memory (RSS) of all processes of the check session every 0.1 s.
@@ -186,12 +193,18 @@ def load_bounds(path: Path) -> dict:
                 errors.append(f"{name}.time_budget.total is above {MAX_TOTAL[name]} s (SC-004)")
         except ValueError as e:
             errors.append(f"{name}.time_budget: {e}")
-        # Weekly parts (one CI job each): each part budget is at most time_budget.total (SC-004, per job).
+        # Parts (one CI job each; pr: ci.yml job `verify`, T099; full: verify-weekly.yml): each part budget and
+        # each check budget is at most time_budget.total (SC-004, per job).
         try:
             limit = parse_duration(budget.get("total", "0s"))
+            if not isinstance(profile.get("part_budget"), dict) or not profile["part_budget"]:
+                errors.append(f"{name} needs part_budget (one budget per part, SC-004)")
             for part, value in (profile.get("part_budget") or {}).items():
                 if parse_duration(value) > limit:
                     errors.append(f"{name}.part_budget.{part} is above time_budget.total (SC-004)")
+            for check_id, value in budget.items():
+                if parse_duration(value) > limit:
+                    errors.append(f"{name}.time_budget.{check_id} is above time_budget.total (SC-004)")
         except ValueError as e:
             errors.append(f"{name}.part_budget: {e}")
         memory = profile.get("memory_budget") or {}
@@ -221,10 +234,42 @@ def tool_versions(ci_yml: Path) -> dict[str, str]:
     return pins
 
 
-def bounds_label(profile: str, bounds: dict) -> str:
+def bounds_label(profile: str, bounds: dict, applied: list | None = None) -> str:
     if profile == "runtime":
         return "runtime"
+    if applied:
+        parts = [
+            f"{p.get('part', '?')}{{" + ",".join(f"{k}={p['bounds'][k]}" for k in MODEL_BOUNDS if k in p["bounds"]) + "}"
+            for p in applied
+        ]
+        return f"{profile}:" + "+".join(parts).replace(" ", "")
     return f"{profile}:" + ",".join(f"{k}={bounds[k]}" for k in MODEL_BOUNDS if k in bounds)
+
+
+def read_applied(path: Path) -> list:
+    """The applied constants that the check wrote to VERIFY_APPLIED. ValueError if the file breaks the format."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        raise ValueError(f"cannot read {path.name}: {e}") from e
+    if not isinstance(data, list) or not all(
+        isinstance(p, dict) and isinstance(p.get("part"), str) and isinstance(p.get("bounds"), dict)
+        and isinstance(p.get("exhaustive"), bool) for p in data
+    ):
+        raise ValueError(f"{path.name}: expected a list of {{part, exhaustive, bounds, ...}}")
+    return data
+
+
+def below_profile(applied: list | None, bounds: dict) -> list[str]:
+    """Each bound of an exhaustive part (a proof) below the profile bound, e.g. `proof: runs 1 < 3`."""
+    out = []
+    for p in applied or []:
+        if not p["exhaustive"]:
+            continue
+        for k in MODEL_BOUNDS:
+            if k in p["bounds"] and k in bounds and p["bounds"][k] < bounds[k]:
+                out.append(f"{p['part']}: {k} {p['bounds'][k]} < {bounds[k]}")
+    return out
 
 
 class Parser(argparse.ArgumentParser):
@@ -359,6 +404,9 @@ def main(argv: list[str]) -> int:
     limit = None
     peak = 0
     log: Path | None = None
+    applied: list | None = None
+    applied_path = args.results_dir / f"{args.id}.applied.json"
+    applied_path.unlink(missing_ok=True)
     available = available_memory() if memory is not None and args.not_run is None else None
     if args.not_run is not None:
         status, reason = "not_run", args.not_run
@@ -369,12 +417,23 @@ def main(argv: list[str]) -> int:
         reason = f"available memory {available // 1024**2} MiB is below the memory budget {memory // 1024**2} MiB"
         log_path.unlink(missing_ok=True)
     else:
-        env = dict(os.environ, QUINT_SEED=str(seed), VERIFY_PROFILE=args.profile, VERIFY_BOUNDS=json.dumps(bounds))
+        env = dict(os.environ, QUINT_SEED=str(seed), VERIFY_PROFILE=args.profile, VERIFY_BOUNDS=json.dumps(bounds),
+                   VERIFY_APPLIED=str(applied_path))
+        # FR-016 (T100): the checks build offline; `task verify:setup` fetched the crates. Set here, not in the global
+        # env of Taskfile.yml: Task merges that env into each task of the root Taskfile (e.g. cargo-deny needs the network).
+        env.setdefault("CARGO_NET_OFFLINE", "true")
         if env.get("VERIFY_BIN"):
             # The pinned tools of setup.sh come first. Task ignores PATH in `env:`, so it sets VERIFY_BIN.
             env["PATH"] = env["VERIFY_BIN"] + os.pathsep + env.get("PATH", "")
         status, child_code, reason, limit, peak = run_command(command, env, budget, memory, args.rlimit_as, log_path)
         log = log_path
+        if applied_path.exists():
+            try:
+                applied = read_applied(applied_path)
+            except ValueError as e:
+                if status == "pass":
+                    status, reason = "fail", f"the check wrote bad applied bounds: {e}"
+            applied_path.unlink(missing_ok=True)
         leaked = find_markers(log_path.read_bytes())
         if args.counterexample and args.counterexample.exists():
             leaked += find_markers(args.counterexample.read_bytes())
@@ -405,6 +464,8 @@ def main(argv: list[str]) -> int:
         "memory_budget_bytes": memory,
         "peak_memory_bytes": peak,
         "bounds": bounds,
+        "applied_bounds": applied,
+        "below_profile": below_profile(applied, bounds),
         "tool_versions": tool_versions(args.ci_yml),
         "command": command,
         "log": str(log) if log else None,
@@ -419,7 +480,7 @@ def main(argv: list[str]) -> int:
             result = {k: result[k] for k in ("id", "kind", "profile", "status", "category", "reason", "exit_code", "seed")}
     (args.results_dir / f"{args.id}.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
 
-    line = f"{args.id} {status} {duration:.1f}s {bounds_label(args.profile, bounds)} seed={seed}"
+    line = f"{args.id} {status} {duration:.1f}s {bounds_label(args.profile, bounds, applied)} seed={seed}"
     if status == "timeout" or status == "not_run":
         line += f" reason={json.dumps(reason)}"
     print(line, flush=True)

@@ -16,15 +16,26 @@
 #   allow      surviving mutants that do not fail the check: `mutant` (a regex on "<file>: <description>",
 #              without line and column) and `reason` (why no conformance step can see it). Each needs a reason.
 # A surviving mutant that no `allow` entry matches fails the check (exit 1).
+#
+# SQL (T081, SC-003): exempt from code mutation. Reason: cargo-mutants mutates Rust code only; no pinned tool
+# mutates the SQL of queries/ and migrations/. The SQL rules have seeded code defects instead (code-mutants/*.patch,
+# e.g. credential-broker/consume-ignores-limit.patch, control-api/final-state-overwritten.patch). Each pull request
+# and each weekly run checks that the conformance test kills each of them (task verify:code-defects).
 slices:
   - slice: control-api
     test: conformance_run_store
     database: CONTROL_API_TEST_DATABASE_URL
-    files: [internal/store/mod.rs]
+    files: [internal/store/mod.rs, internal/reconcile.rs]
     # The driver calls start, append_chunks, set_final_state, get, chunks_after (tests/conformance/run_store.rs).
     # RunState::is_final: only the HTTP handlers call it (smoke run 2026-12-11: its mutant survived).
+    # T101: the steps reconcileScan and reconcileEnd run the real reconciler pass (reconcile_once, end_if_closed),
+    # which lists the runs with RunStore::stale_running. Not examined: `run` (the interval loop and its shutdown; the
+    # driver calls one pass at a time) and the metric. The integration tests of reconcile.rs cover them.
     examine: >-
-      \bRunStore::(start|begin|get|append_chunks|chunks_after|set_final_state)\b|\bget_in\b|\bparse_state\b|\bis_uuid\b|\bRunState::(as_str|parse)\b|\bFinalState::(state|reason)\b
+      \bRunStore::(start|begin|get|append_chunks|chunks_after|set_final_state|stale_running)\b|\bget_in\b|\bparse_state\b|\bis_uuid\b|\bRunState::(as_str|parse)\b|\bFinalState::(state|reason)\b|\b(reconcile_once|end_if_closed)\b
+    # T101 follow-up (owner decision 2026-12-12): the driver checks each count of the ReconcileReport of a pass
+    # (the `+=` in reconcile_once) against the model step and the answers of its fake Temporal side, so the counter
+    # mutants are examined, not excluded. Results: README.md "Code mutants".
     allow: []
 
   - slice: agent-runtime
@@ -38,6 +49,26 @@ slices:
     exclude: '\bproofs::|run\.rs:313:'
     allow: []
 
+  - slice: credential-broker
+    test: conformance_run_tokens
+    database: CREDENTIAL_BROKER_TEST_DATABASE_URL
+    files: [internal/proxy/mod.rs, internal/sweep.rs]
+    # T081. The driver sends each proxy request of the model through the proxy router (tests/conformance/run_tokens.rs,
+    # T079). Examined: the token check, the audit records, and the outcome of a request (handle, proxy, check_token,
+    # record, begin_use, complete_use, classify_failure). The anchor `in`/`replace` keeps the path internal/proxy/ out.
+    # Not examined: the request rewrite (has_body, upstream_url, upstream_headers, response_headers, is_hop_by_hop,
+    # connection_tokens) and the metrics. The driver sends one fixed path with a chunked body and reads no header but
+    # the credential; the unit tests of proxy/mod.rs and tests/contract/broker_api.rs cover them.
+    # T095: the steps tick and sweep call sweep::end_stale (the SQL sweep of the service). Not examined: SweepConfig::new
+    # (the driver passes the model's sweep age; the unit tests of sweep.rs and config.rs cover it), Sweeper::run_once
+    # and Sweeper::run (deadline, metric, log, timer; tests/integration/audit_sweep.rs covers them).
+    examine: >-
+      \b(in|replace) (handle|proxy|check_token|record|begin_use|complete_use|classify_failure|end_stale)\b
+    exclude: '\btests::'
+    allow:
+      - mutant: 'internal/proxy/mod\.rs: delete ! in complete_use'
+        reason: The condition only chooses the error log of a failed completion; no state or answer depends on it.
+
 excluded:
   - file: services/control-api/internal/http/ingest.rs
     reason: The conformance driver calls the store, not the HTTP handlers. The contract tests (tests/contract/ingest_api.rs) cover them.
@@ -45,18 +76,16 @@ excluded:
     reason: The conformance driver calls the store, not the HTTP handlers. The contract tests (tests/contract/runs_api.rs) cover them.
   - file: services/control-api/internal/http/stop.rs
     reason: The conformance driver calls the store, not the HTTP handlers. The contract tests (tests/contract/stop_api.rs) cover them.
-  - file: services/control-api/internal/reconcile.rs
-    reason: No conformance driver covers the reconciler (P-REC-01 is a model and probe property). Its integration tests cover it.
   - file: services/control-api/internal/temporal.rs
     reason: No conformance driver covers the Temporal client. tests/integration/workflow_starter.rs covers it.
   - file: services/credential-broker/internal/tokens/mod.rs
-    reason: The conformance driver of the broker replays the token and audit SQL directly, not the Rust code (tests/conformance/run_tokens.rs).
-  - file: services/credential-broker/internal/proxy/mod.rs
-    reason: The conformance driver of the broker replays the token and audit SQL directly, not the Rust code (tests/conformance/run_tokens.rs).
+    reason: The conformance driver of the broker replays the token SQL directly, not the token API (tests/conformance/run_tokens.rs). Its proxy steps call internal/proxy/mod.rs.
   - file: services/credential-broker/internal/tokens/validate.rs
     reason: No conformance driver calls it. kani-token-validation and kani-mutants check it (P-FN-03, P-FN-04).
   - file: services/credential-broker/internal/tokens/validate_exhaustive.rs
     reason: A bounded exhaustive test, not product code.
+  - file: services/credential-broker/internal/config.rs
+    reason: Startup configuration; the conformance driver passes the model's sweep age directly. The unit tests of config.rs check the sweep age rule (T095).
   - file: services/credential-broker/tests/integration/invariants.rs
     reason: A test, not product code.
   - file: services/agent-runtime/internal/activities/mod.rs

@@ -149,6 +149,12 @@ def _get(attrs: dict, snake: str):
     return attrs.get(snake, attrs.get(camel))
 
 
+def _id(attrs: dict, snake: str) -> int | None:
+    """An event id attribute as int. The Temporal CLI writes 64-bit ids as strings (protobuf JSON)."""
+    v = _get(attrs, snake)
+    return int(v) if v is not None and str(v).lstrip("-").isdigit() else None
+
+
 def _payload_json(payloads) -> dict | None:
     """The first JSON payload of a Payloads object, decoded; None if there is none."""
     items = (payloads or {}).get("payloads") or []
@@ -204,7 +210,7 @@ def to_trace(doc) -> Trace:
     for eid, kind, a in evs:
         if kind in NEUTRAL:
             if kind == "activitytaskstarted":
-                attempt[_get(a, "scheduled_event_id")] = int(_get(a, "attempt") or 1)
+                attempt[_id(a, "scheduled_event_id")] = int(_get(a, "attempt") or 1)
             continue
         if kind == "markerrecorded":
             continue
@@ -225,11 +231,11 @@ def to_trace(doc) -> Trace:
             if name == EXECUTE:
                 add("execStart", "", eid)
         elif kind == "activitytaskcancelrequested":
-            if scheduled.get(_get(a, "scheduled_event_id")) != EXECUTE:
+            if scheduled.get(_id(a, "scheduled_event_id")) != EXECUTE:
                 raise Unknown(f"cancel of an activity other than {EXECUTE} (event {eid})")
             add("stopSeen", "", eid)
         elif kind in CLOSE:
-            sid = _get(a, "scheduled_event_id")
+            sid = _id(a, "scheduled_event_id")
             name = scheduled.get(sid)
             if name is None:
                 raise Unknown(f"{kind} of an activity that was not scheduled (event {eid})")

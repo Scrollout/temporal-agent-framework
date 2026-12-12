@@ -42,6 +42,7 @@ module closed_workflow_not_ended {
     P::wfTokenExpiresStep,
     P::wfLocalStep,
   }
+  // The environment of quint-liveness-run-lifecycle (stepNoProxy of the model, T109): no proxy requests.
   action step = any { systemStep, P::apiLockStep, P::apiStopReadStep, P::workerRestart }
   temporal P_REC_01_LIVE = weakFair(systemStep, P::codeVars).implies(P::recProgress)
 }

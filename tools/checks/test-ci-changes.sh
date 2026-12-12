@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Test tools/checks/ci-changes.sh (T201): only a diff of overlay pins may skip the CI build and test jobs.
 # The `verify` output (spec 002, T013): only a change to a model, a seeded defect, a conformance test, the
-# verification tool, its pins, or a code path of the coverage list runs the formal checks.
+# verification tool, its pins, a code path of the coverage list, or a conformance driver input (T093) runs the
+# formal checks.
 # Offline: a temp Git repository; no network.
 # Usage: tools/checks/test-ci-changes.sh
 set -euo pipefail
@@ -47,6 +48,16 @@ properties:
       - "services/credential-broker/internal/tokens/"
     levels: [pr, weekly]
 YAML
+# A conformance driver that reads files outside tests/conformance/ (include_str! and #[path]), relative to itself.
+mkdir -p "$tmp/services/control-api/tests/conformance"
+cat >"$tmp/services/control-api/tests/conformance/run_store.rs" <<'RS'
+const CREATE_DATABASE: &str = include_str!("../integration/sql/create_database.sql");
+const QUERY: &str = include_str!(
+    "../../queries/runs/stale_running.sql"
+);
+#[path = "../support/fakes.rs"]
+mod fakes;
+RS
 c0="$(commit services/control-api/src/main.rs)"
 c_pins="$(pins services/control-api/deploy/overlays/test/kustomization.yaml \
   services/agent-runtime/deploy/overlays/dev/kustomization.yaml \
@@ -69,6 +80,19 @@ c_unlisted="$(commit services/control-api/queries/runs/get.sql)"
 c_prefix="$(commit services/control-api/queries/runs/set_final_state.sql.bak)"
 c_pins3="$(pins services/control-api/deploy/overlays/dev/kustomization.yaml)"
 c_other_tests="$(commit services/control-api/tests/integration/store.rs)"
+c_test_sql="$(commit services/control-api/tests/integration/sql/create_database.sql)"
+c_other_sql="$(commit services/control-api/tests/integration/sql/count_runs.sql)"
+c_included_query="$(commit services/control-api/queries/runs/stale_running.sql)"
+c_support="$(commit services/control-api/tests/support/fakes.rs)"
+c_other_support="$(commit services/agent-runtime/tests/support/span_capture.rs)"
+c_taskfile="$(commit services/agent-runtime/Taskfile.yml)"
+c_lock="$(commit services/credential-broker/Cargo.lock)"
+c_manifest="$(commit services/control-api/Cargo.toml)"
+c_lib_taskfile="$(commit libs/telemetry/Taskfile.yml)"
+c_lib_lock="$(commit libs/telemetry/Cargo.lock)"
+c_with_pg="$(commit tools/with-postgres.sh)"
+c_root_taskfile="$(commit Taskfile.yml)"
+c_runner_lock="$(commit services/agent-runtime/runner/package-lock.json)"
 
 expect false false "promotion commit (overlay pins only), base run success" "$c0" "$c_pins" success
 expect true  true  "promotion commit, base run cancelled (its digests are lost)" "$c0" "$c_pins" cancelled
@@ -97,4 +121,18 @@ expect true  false "path with a listed path as prefix, not below it" "$c_unliste
 expect false false "overlay pins only (no verification change)" "$c_prefix" "$c_pins3" success
 expect true  false "other tests of a slice (not conformance)" "$c_pins3" "$c_other_tests"
 expect true  true  "range with one listed file among others" "$c_conf" "$c_other_tests" success
+# T093 (FR-011): the inputs of the conformance drivers and of the slice check tasks.
+expect true  true  "test SQL that a conformance driver includes" "$c_other_tests" "$c_test_sql"
+expect true  false "test SQL that no conformance driver includes" "$c_test_sql" "$c_other_sql"
+expect true  true  "query file that a conformance driver includes (not in the coverage list)" "$c_other_sql" "$c_included_query"
+expect true  true  "module that a conformance driver includes with #[path]" "$c_included_query" "$c_support"
+expect true  false "test support file that no conformance driver includes" "$c_support" "$c_other_support"
+expect true  true  "slice Taskfile (conformance and kani tasks)" "$c_other_support" "$c_taskfile"
+expect true  true  "slice Cargo.lock" "$c_taskfile" "$c_lock"
+expect true  true  "slice Cargo.toml (conformance test target, kani cfg)" "$c_lock" "$c_manifest"
+expect true  true  "library Taskfile (kani and exhaustive tasks)" "$c_manifest" "$c_lib_taskfile"
+expect true  true  "library Cargo.lock" "$c_lib_taskfile" "$c_lib_lock"
+expect true  true  "tools/with-postgres.sh (the conformance database)" "$c_lib_lock" "$c_with_pg"
+expect true  false "root Taskfile" "$c_with_pg" "$c_root_taskfile"
+expect true  false "npm lockfile of a slice part (not Rust)" "$c_root_taskfile" "$c_runner_lock"
 exit "$fail"

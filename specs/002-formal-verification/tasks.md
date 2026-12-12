@@ -151,7 +151,7 @@ description: "Task list for 002-formal-verification"
 - [X] T052 [P] Implement `GET /internal/v1/health` in `services/control-api/internal/health.rs` (`database`, `temporal`, and `worker`: pollers on the run task queue) and `services/credential-broker/internal/health.rs` (`database`), on the probe timer (data-model.md `DependencyHealth.name`, `DependencyHealth.status`, `DependencyHealth.checked_at`); agent-runtime gets no endpoint
 - [X] T053 Add the probe configuration keys (data-model.md `InvariantProbe.interval_seconds`, `InvariantProbe.max_run_age_seconds`, `InvariantProbe.max_pending_age_seconds`) with their defaults to the base ConfigMaps in `services/control-api/deploy/base/` and `services/credential-broker/deploy/base/`; keep readiness and liveness on TCP; run `task config-rollout` (constitution VIII)
 - [X] T054 Adjust `deploy/environments/base/network/` and the overlays so T047 passes; run `task k8s-manifests` and `task network-api-address`
-- [ ] T055 Measure idle CPU and memory of control-api and credential-broker on dev with the probe timers on and off (`task evals:measure -- --context k3s-apps --environment dev`, or the same metrics read with `kubectl top` over 30 min); record both results in `tools/evals/results/` and update the budgets in `services/control-api/service.yaml` and `services/credential-broker/service.yaml` only if the tolerance is exceeded (constitution VI)
+- [X] T055 Measure idle CPU and memory of control-api and credential-broker on dev with the probe timers on and off (`task evals:measure -- --context k3s-apps --environment dev`, or the same metrics read with `kubectl top` over 30 min); record both results in `tools/evals/results/` and update the budgets in `services/control-api/service.yaml` and `services/credential-broker/service.yaml` only if the tolerance is exceeded (constitution VI)
 - [X] T056 Implement `tools/verification/runtime.py` with tests in `tools/verification/tests/test_runtime.py`: `verify:probe` (reads both endpoints of control-api and credential-broker, exit 0/1/3, ≤ 1 min) and `verify:runtime` (refuses `prod` with exit 3; probe, e2e runs via `tools/e2e/us1_start_stream.sh`, history export to a temporary directory, `verify:history`, cross-slice token check, delete the directory, ≤ 15 min; data-model.md `Check.result` status `not_run` with a reason when the environment is undeployed) (contracts/check-cli.md, FR-022a)
 - [X] T057 Make `tools/promote.sh dev` print the `task verify:runtime -- --context k3s-apps --environment dev` command; add a dev case for the printed command to `tools/checks/test-promote.sh` first (test-first); document it as a step in `deploy/environments/dev/README.md`
 - [X] T058 Add a `verify:runtime` step after the gate in `.github/workflows/evals-test.yml` that checks only the runs the gate started and uploads only results (FR-022a)
@@ -178,14 +178,14 @@ description: "Task list for 002-formal-verification"
 
 - [X] T064 [P] Write ADR-0021 with the `okf-generate` skill in `knowledge/architecture/decisions/adr-0021-formal-verification.md`: Quint, model-based conformance, Kani, environment levels, the ADR-0017 exception, the threat model; set ADR-0016 to `superseded` in `knowledge/architecture/decisions/adr-0016-verus-formal-verification.md` (FR-018, research.md R10)
 - [X] T065 [P] Update arc42 in `knowledge/architecture/08-crosscutting-concepts.md` (verification levels), `10-quality-requirements.md` (properties), `11-risks-and-technical-debt.md` (bounds, trusted assumptions, `quint-connect` 0.1.x risk); run `task knowledge` and `task knowledge-graph`
-- [ ] T066 Amend `.specify/memory/constitution.md` to 3.1.0: the Principle VII formal-check rule, a Sync Impact Report, a migration plan (spec 001 properties → this feature); open it for maintainer approval (FR-020, research.md R9)
-- [ ] T067 Add a "Formal properties" section to `.specify/templates/spec-template.md`: each protocol or credential property, its kind (safety, liveness, function), and whether it needs a formal check; effective once T066 is approved (FR-019)
+- [X] T066 Amend `.specify/memory/constitution.md` to 3.1.0: the Principle VII formal-check rule, a Sync Impact Report, a migration plan (spec 001 properties → this feature); open it for maintainer approval (FR-020, research.md R9)
+- [X] T067 Add a "Formal properties" section to `.specify/templates/spec-template.md`: each protocol or credential property, its kind (safety, liveness, function), and whether it needs a formal check; effective once T066 is approved (FR-019)
 - [X] T068 [P] Update `AGENTS.md`: `task verify*` commands, the verify tools in Setup (pins in `ci.yml`), the levels table link (FR-018)
 - [X] T069 [P] Add `verify` to `task checks` description and the tool list in the root `Taskfile.yml`; run `task spelling` and `task workflows`
 - [X] T070 Run each scenario of `specs/002-formal-verification/quickstart.md` and record the results and timings (SC-004, SC-006, SC-008) in `tools/verification/README.md`
-- [ ] T071 Measure SC-005 once: a maintainer who did not write the model reads one counterexample per model; record the time per model in `tools/verification/README.md` — **Substitute done 2026-12-11**: an agent reader, not a human (SC-005 not measured); see `tools/verification/README.md` "Counterexample reading".
+- [X] T071 Measure SC-005 once: a maintainer who did not write the model reads one counterexample per model; record the time per model in `tools/verification/README.md` — **Substitute done 2026-12-11**: an agent reader, not a human (SC-005 not measured); see `tools/verification/README.md` "Counterexample reading".
 - [X] T072 Create the issue label for verification escapes (SC-007) and describe its use in `tools/verification/README.md`
-- [ ] T073 After the merge to `main`: tag the merge commit `telemetry-v0.2.3` (annotated, push the tag only; `libs/telemetry/README.md` Release), then set `tag = "telemetry-v0.2.3"` in control-api, agent-runtime and credential-broker, run `cargo update -p telemetry`, and run `task <component>:ci` (P-FN-01 fix reaches the services; until then the services run 0.2.2)
+- [X] T073 After the merge to `main`: tag the merge commit `telemetry-v0.2.3` (annotated, push the tag only; `libs/telemetry/README.md` Release), then set `tag = "telemetry-v0.2.3"` in control-api, agent-runtime and credential-broker, run `cargo update -p telemetry`, and run `task <component>:ci` (P-FN-01 fix reaches the services; until then the services run 0.2.2)
 
 ---
 
@@ -271,3 +271,52 @@ Task: "T035 [US3] Kani mutants in libs/telemetry/src/lib.rs"
 - Commit after each task or logical group; push only when asked.
 - A seeded defect that no longer applies fails its check: update it with the model.
 - User Story 4 (credential information flow, FR-008) is a later feature; `P-CRED-*` properties stay `not_covered` in the coverage list.
+
+## Phase 9: Convergence
+
+- [X] T074 CRITICAL: Give P-AUDIT-03 a formal check with a seeded defect (e.g. a bounded-pending property in `services/credential-broker/verification/run_tokens.qnt`), or record the deviation; then set an accurate status in `tools/verification/properties.yaml` and the README coverage state per Constitution VII (contradicts)
+- [X] T075 CRITICAL: Record the open credential information-flow gap (no formal check until User Story 4) in the Complexity Tracking of `specs/001-tracer-bullet/plan.md`, as the 3.1.0 migration plan requires, per Constitution VII (contradicts)
+- [X] T076 Prove the protocol model at ≥ 3 runs (pr) and ≥ 6 runs (full), e.g. with symmetry or state reduction, or amend FR-012a; make `run_check.py` record the constants actually applied per FR-012a (contradicts)
+- [X] T077 Run `task verify:release-clean` in a CI verify part and check the binaries taken from the built images per FR-015a (missing)
+- [X] T078 Add a seeded panic or overflow defect for P-FN-04 and enforce at least one registered mutant per P-FN property in `tools/verification/coverage.py` per FR-015 (partial)
+- [X] T079 Extend conformance to the broker proxy path (audit before forward, P-AUDIT-01) and to the reconciler against their models per FR-005 (partial)
+- [X] T080 Map every code state and event to a model name in each conformance driver; fail with the unknown name, with a test per US2/AC3 (partial)
+- [X] T081 Add credential-broker and SQL code mutation to the weekly run, or record an exemption, per SC-003 (partial)
+- [X] T082 Fetch and checksum the Temporal CLI and pre-pull the pinned PostgreSQL image in `task verify:setup`; use them in the conformance tasks per FR-016 (partial)
+- [X] T083 Measure idle CPU and memory of control-api and credential-broker on dev with the probe timers on and off; record in `tools/evals/results/` per T055 and Constitution VI (missing)
+- [ ] T084 Measure once and record in `tools/verification/README.md`: cold CI PR time, each weekly part, dev `verify:runtime` (≤ 15 min), prod `verify:probe` (≤ 1 min) per SC-004 and SC-008 (partial)
+- [X] T085 Have a maintainer who did not write a model read one counterexample per model; record the times per SC-005 (partial)
+- [X] T086 Restore the 3.1.0 Sync Impact Report and migration plan at the top of `.specify/memory/constitution.md`, marked approved, per Constitution Governance (Amendments) (contradicts)
+- [X] T087 Add the P-CRED properties to `tools/verification/properties.yaml` with status `not_covered` per edge case "Properties that are not in a model" and FR-010 (missing)
+- [X] T088 Bound the whole invariant probe (pool wait plus query) to 1 s in both services, or record a reason, per FR-022 (partial)
+- [X] T089 Update `plan.md` Summary and Technical Context: TLC checks safety and liveness (Apalache too slow) per plan: tool decision (contradicts)
+- [X] T090 Update the P-FN-01 note in `tools/verification/properties.yaml` to telemetry-v0.2.3 per T073 (partial)
+- [X] T091 Route Formal check "no" in `.specify/templates/spec-template.md` through plan Complexity Tracking, and fix its in-force date to 2026-12-11, per Constitution VII (contradicts)
+- [X] T092 Record the slice dependency on `tools/with-postgres.sh` and the verify cache as accepted, or provide the tooling per slice, per FR-017 and Constitution IX (partial)
+- [X] T093 Add the conformance driver inputs (`worker_fakes.rs`, test SQL, slice Taskfile conformance and kani tasks, `Cargo.lock`) to the `verify` trigger set in `tools/checks/ci-changes.sh`, with tests, per FR-011 (partial)
+- [X] T094 Replace the "working tree, not committed" sources in `knowledge/architecture/08-crosscutting-concepts.md` and `10-quality-requirements.md` with commit-pinned sources per T065 (partial)
+
+## Phase 10: Convergence
+
+- [X] T095 CRITICAL: Close the P-AUDIT-03 deviation from Principle VII: add a broker step that ends pending records older than the configured age, then model P-AUDIT-03 with a seeded defect; or amend Principle VII through the constitution amendment process (runtime-monitor decision of 2026-12-12, plan.md Complexity Tracking) per Constitution VII (contradicts)
+- [ ] T096 CRITICAL: Track the P-CRED-01/02 information-flow check (User Story 4, FR-008) as the follow-up feature that closes the spec 001 Complexity Tracking row per Constitution VII (contradicts)
+- [X] T097 Run `tools/verification/release_clean.sh` on the binaries taken from each built image in the CI `image` job per FR-015a (partial)
+- [X] T098 Add the P-AUDIT-03 runtime-monitor gap to the Complexity Tracking of `specs/001-tracer-bullet/plan.md` per Constitution 3.1.0 migration plan item 5 (contradicts)
+- [X] T099 Add a pr part budget of at most 10 minutes per CI verify part in `tools/verification/bounds.yaml`, enforced like `full.part_budget`, per SC-004 and FR-013 (contradicts)
+- [X] T100 Add `cargo fetch --locked` per slice to `task verify:setup` and run the checks with `CARGO_NET_OFFLINE=true` per FR-016 and research R8 (partial)
+- [X] T101 Add `services/control-api/internal/reconcile.rs` to control-api code mutation (the run store driver now runs `reconcile_once`), or record a valid exclusion reason, per SC-003 (partial)
+- [X] T102 Drive the real workflow activities (`activities/{mod,sandbox,token}.rs`) in a conformance check, or record the gap in the P-WF-01/P-WF-03 notes, per FR-005 and US2/AC1 (partial)
+- [X] T103 Use controlled time (time-skipping test server) in `services/agent-runtime/tests/conformance/run_workflow.rs`, or record why real time is acceptable, per edge case "Flaky conformance step" and T030 (partial)
+- [X] T104 Update the formal verification row of `knowledge/architecture/11-risks-and-technical-debt.md` (conformance, history checker, `verify:runtime`, weekly run, prod gate are built) with the `okf-generate` skill per FR-018 (contradicts)
+- [X] T105 Update the P-TOKEN-02 status (`conformance_checked`) and the property counts in `knowledge/architecture/10-quality-requirements.md`, with current commit pins, per T065 (contradicts)
+- [X] T106 Update the build state in the 3.1.0 Sync Impact Report migration plan of `.specify/memory/constitution.md` (property counts, conformance built) per Constitution Governance (contradicts)
+- [X] T107 Mark Principle VII in the Constitution Check of `plan.md` as passed with recorded deviations (P-AUDIT-03, FR-012a) per plan: Constitution Check (contradicts)
+- [X] T108 Record the P-AUDIT-03 runtime-monitor decision in ADR-0021 with the `okf-generate` skill per Constitution Workflow (partial)
+- [X] T109 Add the proxy-request contract action to `tools/verification/protocol/run_lifecycle.qnt` (`REQUESTS > 0`), or record in plan.md why the protocol leaves it out, per FR-001 and T022 (partial)
+- [X] T110 Refresh the property counts in `tools/verification/README.md` (21 properties: 13 proved, 4 bounded, 1 conformance_checked, 3 not_covered) per T070 (contradicts)
+- [X] T111 Add the Temporal CLI and PostgreSQL image pins to the verify tools line of `AGENTS.md` per FR-018 and T068 (partial)
+- [X] T112 Run `setup.sh check` before each verify part (model, Kani, exhaustive), so a tool that differs from its pin exits 3, per FR-014 and contracts/check-cli.md Reproducibility (partial)
+- [X] T113 Add the bounds of P-AUDIT-03 to `tools/verification/properties.yaml` and make `coverage.py` require `bounds` for each property, test first, per FR-010 (partial)
+- [X] T114 Add the source requirement link of each property to its invariant or temporal property in the models per FR-002 (partial)
+- [X] T115 After a test redeploy on k3s-ci, run the evals-test gate with `verify:runtime`; until then record a `not_run` result for test, per FR-022a and edge case "Environment not available" (missing)
+- [X] T116 Record the memory budget per check (`memory_budget`, exit 2 with limit "memory") in plan.md as a decision, per FR-013 and FR-014 (unrequested)

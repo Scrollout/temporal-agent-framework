@@ -223,3 +223,19 @@ def test_only_runs_one_slice(tmp_path, monkeypatch):
     report = json.loads((tmp_path / "code-mutants-report-agent-runtime.json").read_text(encoding="utf-8"))
     assert [s["slice"] for s in report["slices"]] == ["agent-runtime"]
     assert not (tmp_path / "code-mutants-report.json").exists()
+
+
+def test_reconciler_is_mutated_with_the_run_store_driver():
+    """T101 (SC-003): the run store driver runs reconcile_once (T079), so reconcile.rs is mutated, not excluded."""
+    cfg = code_mutants.load_config(code_mutants.CONFIG)
+    control = next(s for s in cfg["slices"] if s["slice"] == "control-api")
+    assert "internal/reconcile.rs" in control["files"]
+    assert "reconcile_once" in control["examine"] and "end_if_closed" in control["examine"]
+    # T101 follow-up (owner decision 2026-12-12): the driver checks the ReconcileReport counts, so the counter
+    # mutants are examined: no exclusion of reconcile.rs mutants, and no allow entry for them.
+    import re
+    counter = "internal/reconcile.rs:80:34: replace += with *= in reconcile_once"
+    assert re.search(control["examine"], "in reconcile_once")
+    assert not control.get("exclude") or not re.search(control["exclude"], counter)
+    assert not any(re.search(a["mutant"], code_mutants.without_location(counter)) for a in control.get("allow") or [])
+    assert all(e["file"] != "services/control-api/internal/reconcile.rs" for e in cfg.get("excluded") or [])

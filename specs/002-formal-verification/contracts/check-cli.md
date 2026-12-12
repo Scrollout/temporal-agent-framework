@@ -10,7 +10,7 @@ CI calls the same tasks (AGENTS.md: edit the Taskfile, not `ci.yml`).
 | Command | Level (FR-021) | Runs | Needs |
 | --- | --- | --- | --- |
 | `task verify` | local | `verify:ci` | Node 24, JDK, Rust, Docker (PostgreSQL), Kani |
-| `task verify:ci` | PR | `coverage`, `model`, `mutants`, `kani`, `exhaustive`, `conformance`, `history` at profile `pr`; in parts `ci-tools`, `ci-models`, `ci-kani`, `ci-kani-mutants`, `ci-exhaustive`, `ci-conformance`, `ci-code-defects` (CI runs each part as a parallel job, SC-004) | same |
+| `task verify:ci` | PR | `coverage`, `model`, `mutants`, `kani`, `exhaustive`, `conformance`, `history` at profile `pr`; in parts `ci-tools`, `ci-models`, `ci-kani`, `ci-kani-mutants-casing-run-id-blank`, `ci-kani-mutants-run-id-length`, `ci-kani-mutants-header-empty-token`, `ci-kani-mutants-token-text-last-byte`, `ci-exhaustive`, `ci-conformance-control-api`, `ci-conformance-credential-broker`, `ci-conformance-agent-runtime`, `ci-code-defects-control-api`, `ci-code-defects-credential-broker`, `ci-code-defects-agent-runtime`, `ci-release-clean-control-api`, `ci-release-clean-agent-runtime`, `ci-release-clean-credential-broker`, `ci-release-clean-cli` (CI runs each part as a parallel job, SC-004) | same |
 | `task verify:full` | weekly | the same at profile `full`, plus `code-mutants`; in parts `full-<part>` (CI runs each part as a parallel job of at most 2 h, SC-004; locally the parts run in sequence, with no total limit) | same |
 | `task verify:full-<part>` | weekly | one weekly part at profile `full`, under its `part_budget` (bounds.yaml): `models`, `kani`, `exhaustive`, `conformance-<slice>`, `code-defects`, `code-mutants-<slice>` | same |
 | `task verify:coverage` | PR | checks `properties.yaml` (each property has a check, a mutant, and a level) | Python 3 |
@@ -42,6 +42,7 @@ Each slice also has `task <slice>:conformance` and `task <slice>:kani` in its ow
 ## Output
 
 - One line per check on stdout: `<check-id> <pass|fail|timeout> <duration> <bounds> seed=<seed>`.
+- `<bounds>` states the bounds actually checked (FR-012a). If a check applies other constants than the profile, it shows each part, e.g. `pr:proof{runs=1,...}+simulation{runs=3,...}`. The JSON result records them in `applied_bounds`, and each proof bound below the profile in `below_profile`.
 - On a failure, the readable counterexample follows (FR-004). Format: [../data-model.md](../data-model.md), "Counterexample".
 - One JSON file per check in `tools/verification/results/` (git-ignored). CI uploads the directory as an artifact (30 days).
 - No output contains a credential or a token (FR-016a). Kani failing inputs are printed as escaped hex bytes. The history checker fails on `rtk_` or `sk-ant-` in an input file, as the replay harness does.

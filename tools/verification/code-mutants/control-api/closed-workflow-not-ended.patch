@@ -1,0 +1,22 @@
+# Seeded code defect (spec 002, T079, SC-003). Header lines start with `#`; git apply skips them.
+# property: P-REC-01
+# driver: task conformance (services/control-api, tests/conformance/run_store.rs, steps reconcileScan and reconcileEnd)
+# test: conformance_run_store
+# defect: the reconciler takes a closed workflow as running, so the run of a closed workflow never gets its final state.
+--- a/services/control-api/internal/reconcile.rs
++++ b/services/control-api/internal/reconcile.rs
+@@ -123,9 +123,11 @@ async fn end_if_closed(
+     owner_id: &str,
+     id: &str,
+ ) -> Result<bool, String> {
+-    let final_state = match starter.describe_run(id.to_owned()).await? {
+-        WorkflowStatus::Closed(final_state) => final_state,
+-        WorkflowStatus::Running | WorkflowStatus::NotFound => return Ok(false),
++    let final_state: FinalState = match starter.describe_run(id.to_owned()).await? {
++        // Seeded defect: a closed workflow counts as running, so its run never ends.
++        WorkflowStatus::Closed(_) | WorkflowStatus::Running | WorkflowStatus::NotFound => {
++            return Ok(false);
++        }
+     };
+     let outcome = store
+         .set_final_state(owner_id, id, &final_state)

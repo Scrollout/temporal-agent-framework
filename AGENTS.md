@@ -27,8 +27,9 @@ Temporal Agent Framework: a framework that runs Claude agents as durable Tempora
 - Install cargo-deny at the version pinned in `.github/workflows/ci.yml` (`CARGO_DENY_VERSION`) for `task deps-policy`.
 - Install cargo-fuzz (`CARGO_FUZZ_VERSION` in `.github/workflows/fuzz.yml`) for the fuzz tasks. The tasks install the pinned nightly.
 - Install Schemathesis at the version pinned in `.github/workflows/ci.yml` (`SCHEMATHESIS_VERSION`) for `task control-api:api-fuzz`.
-- Run `task verify:setup` for the verify tools (Quint, Apalache, JDK, Kani, cargo-mutants, Python tools).
-  It reads the pins from `.github/workflows/ci.yml` and installs into a cache outside the checkout.
+- Run `task verify:setup` for the verify tools (Quint, Apalache, JDK, Kani, cargo-mutants, Temporal CLI, Python tools).
+  It also pulls the PostgreSQL image of the conformance tests (`POSTGRES_DIGEST`; needs Docker).
+  It reads the pins from `.github/workflows/ci.yml` (e.g. `TEMPORAL_CLI_VERSION`, `POSTGRES_DIGEST`) and installs into a cache outside the checkout.
 - Dev cluster: k3s-apps (kube context `k3s-apps`), synced by ArgoCD. Setup and Secrets: `deploy/environments/dev/README.md`.
 
 ## Build, test, and run

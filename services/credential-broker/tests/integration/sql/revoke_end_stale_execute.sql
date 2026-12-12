@@ -1,0 +1,1 @@
+REVOKE EXECUTE ON FUNCTION end_stale_credential_uses(integer) FROM credential_broker_runtime

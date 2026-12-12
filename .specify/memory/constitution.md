@@ -1,21 +1,20 @@
 <!--
-Sync Impact Report (amendment 3.1.0; draft, awaits maintainer approval)
+Sync Impact Report (amendment 3.1.0; approved)
 
-- Status: DRAFT. Not in force until a maintainer approves the pull request (Governance, Amendments).
-  The project owner asked for this amendment on 2026-12-11 (spec 002, FR-020; research.md R9).
+- Status: APPROVED. In force since 2026-12-11: the maintainer approved it by the merge of PR #2
+  (Governance, Amendments). The project owner asked for this amendment on 2026-12-11 (spec 002, FR-020; research.md R9).
 - Version change: 3.0.1 → 3.1.0.
 - Bump rationale: MINOR. Principle VII gets a new rule (formal checks); guidance is materially expanded.
   No principle or governance rule is removed or redefined.
 - Modified principles: VII. Test-First and Observable (title unchanged; one rule and its definition added).
 - Added sections: none. Removed sections: none.
 - Architecture decision: ADR-0021 (knowledge/architecture/decisions/adr-0021-formal-verification.md),
-  status proposed. It supersedes ADR-0016.
+  status accepted. It supersedes ADR-0016.
 - Templates and guidance:
-  - .specify/templates/spec-template.md: PENDING. Section "Formal properties" (task T067).
-    It is drafted with this amendment and applies once the amendment is approved.
+  - .specify/templates/spec-template.md: DONE. Section "Formal properties" (task T067).
   - .specify/templates/plan-template.md: NO CHANGE. Its Constitution Check gates come from this file.
   - .specify/templates/tasks-template.md: NO CHANGE. Seeded defects are tasks of the features that add properties.
-  - AGENTS.md: PENDING. The verify commands and tools (task T068).
+  - AGENTS.md: DONE. The verify commands and tools (task T068).
 - Migration plan (affected code and documentation):
   1. Spec 001 (tracer bullet) lists protocol properties of the run lifecycle, the run token, and the audit.
      Spec 002 takes them over: tools/verification/properties.yaml is the coverage list.
@@ -26,21 +25,29 @@ Sync Impact Report (amendment 3.1.0; draft, awaits maintainer approval)
      - Workflow and reconciler (spec 001 FR-005, FR-010, FR-011, FR-012; Principle II): P-WF-01, P-WF-02, P-WF-03, P-REC-01.
      - Credential functions (spec 001 FR-016, run-token format; Principle I): P-FN-01, P-FN-02, P-FN-03;
        P-FN-04 (no panic, overflow, or out-of-bounds read) comes from spec 002 User Story 3.
-  2. State on 2026-12-11: 14 properties proved by Quint models at the pull request bounds;
-     P-FN-01 to P-FN-04 checked by Kani proofs and bounded exhaustive tests (status bounded);
-     each covered property has a seeded defect that makes its check fail.
+  2. State on 2026-12-12: 21 properties in tools/verification/properties.yaml.
+     13 proved by Quint models (protocol properties at 1 run; the run limit and a random search at the
+     pull request bounds; spec 002 FR-012a, amended 2026-12-12).
+     4 bounded: P-FN-01 to P-FN-04, checked by Kani proofs and bounded exhaustive tests.
+     2 conformance_checked: P-TOKEN-02 and P-AUDIT-03 (their rules are SQL; a conformance check links the
+     model to them). P-AUDIT-03 since spec 002 T095 (the audit sweeper).
+     2 not_covered: P-CRED-01, P-CRED-02.
+     Each covered property has a seeded defect that makes its check fail.
+     Built in spec 002: the conformance checks of the run store, the run tokens, and RunWorkflow
+     (User Story 2), the history checker, the runtime checks (run in dev; test is undeployed), the weekly run,
+     and the prod gate.
   3. Open gaps, owned by spec 002 or a later feature:
-     - P-AUDIT-03 is a runtime-only property: an invariant probe, no formal check (status not_covered).
+     - CLOSED 2026-12-12 (spec 002, T095): P-AUDIT-03. The credential-broker audit sweeper ends old pending
+       records; a model check with seeded defects and the conformance check cover it (status conformance_checked).
+       Owner decision 2026-12-12, "add a sweeper"; it replaces the runtime-monitor decision (spec 002 plan.md,
+       Complexity Tracking).
      - The credential information flow of spec 001 (Principle I: an agent cannot read the credential)
        has no formal model yet. Spec 002 User Story 4 is deferred to a later feature (FR-008).
        Until then, the credential probe test stays the evidence; the coverage list shows P-CRED-* as not covered.
-     - Conformance between the models and the code (spec 002 User Story 2) is not built yet.
   4. Each new spec states its properties and which need a formal check (spec template, T067).
      A plan that changes a modelled protocol updates the model first (spec 002 FR-019).
   5. Existing features with an open gap record it in Complexity Tracking of their plan until it is closed.
-- Follow-up TODOs:
-  - Maintainer approval of this amendment and of ADR-0021.
-  - After approval: remove "(draft)" from the version line, and apply T067 (spec template).
+- Follow-up TODOs: none open for this amendment.
 -->
 # Temporal Agent Framework Constitution
 
@@ -208,4 +215,4 @@ Rationale: the project can grow into distributed microservices without a rewrite
   - PATCH: clarifications and wording.
 - **Compliance review**: maintainers review this constitution once per minor release.
 
-**Version**: 3.1.0 (draft) | **Ratified**: 2026-12-08 | **Last Amended**: 2026-12-11
+**Version**: 3.1.0 | **Ratified**: 2026-12-08 | **Last Amended**: 2026-12-11

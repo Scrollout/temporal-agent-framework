@@ -6,7 +6,8 @@
 //! - A timer ([`Prober::run`]) runs the probe at startup and then every
 //!   `INVARIANT_PROBE_INTERVAL_SECONDS`. Each probe calls the read-only SQL function
 //!   `invariant_violations(max_running, max_run_age_seconds)` (migration 0004) with a statement
-//!   timeout of 1 s, and the dependency health checks ([`crate::health`]).
+//!   timeout of 1 s, and the dependency health checks ([`crate::health`]). The whole probe, with
+//!   the wait for a pool connection, ends within 1 s ([`PROBE_DEADLINE`]).
 //! - For each property it records the gauge `control_api.invariant.violations{property}`. For
 //!   each count above 0 it logs one warning with the property id and the count only.
 //! - `GET /internal/v1/invariants` and `GET /internal/v1/health` return the last result. They
@@ -38,8 +39,9 @@ pub const METRIC_INVARIANT_VIOLATIONS: &str = "control_api.invariant.violations"
 pub const PROPERTIES: [&str; 4] = ["P-LIMIT-01", "P-CHUNK-01", "P-CHUNK-02", "P-REC-01"];
 /// Statement timeout of one probe (data-model.md `InvariantProbe.statement_timeout`).
 pub const STATEMENT_TIMEOUT: Duration = Duration::from_secs(1);
-/// Upper bound of one probe, including the wait for a pool connection.
-const PROBE_DEADLINE: Duration = Duration::from_secs(5);
+/// Upper bound of the whole probe: the wait for a pool connection, the transaction, and the query
+/// (FR-022: a light check ends within 1 s; T088). A probe above it is `database_unavailable`.
+pub const PROBE_DEADLINE: Duration = Duration::from_secs(1);
 /// A result older than this many intervals is `stale`.
 pub const STALE_AFTER_INTERVALS: u32 = 3;
 

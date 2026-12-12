@@ -15,14 +15,19 @@ sources:
     title: "ADR-0013: one Collector with debug exporter, no backend; bounded metric attributes"
   - id: adr-0021
     resource: /architecture/decisions/adr-0021-formal-verification.md
-    title: "ADR-0021 (draft): Quint models with TLC, model-based conformance, Kani, bounded exhaustive tests, environment levels"
+    title: "ADR-0021 (accepted): Quint models with TLC, model-based conformance, Kani, bounded exhaustive tests, environment levels"
   - id: verify-readme
     resource: "https://github.com/Scrollout/temporal-agent-framework/blob/37a281cecb2510d06bdfa912119a68084fcf92e4/tools/verification/README.md"
     title: "tools/verification README at 37a281c: tasks, levels table, memory budget, blocked Kani checks, reductions"
     last_modified: "2026-12-11T20:53:06+02:00"
-  - id: verify-wip
-    resource: "working tree of branch 002-formal-verification on 2026-12-11, not committed: tools/verification/exhaustive.yaml and the split of the CI job verify into parallel parts"
-    title: "Working tree 2026-12-11 (uncommitted, in progress): bounded exhaustive tests; verify job split into parallel parts"
+  - id: exhaustive
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/c81aae68f7e9306920f0895a934190c838641075/tools/verification/exhaustive.yaml"
+    title: "exhaustive.yaml at c81aae6: bounded exhaustive tests where Kani does not fit; status bounded"
+    last_modified: "2026-12-11T21:32:10+02:00"
+  - id: ci-verify-parts
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/c81aae68f7e9306920f0895a934190c838641075/.github/workflows/ci.yml?plain=1#L445-L456"
+    title: "ci.yml at c81aae6: job verify split into one parallel job per part of task verify:ci"
+    last_modified: "2026-12-11T21:32:10+02:00"
   - id: adr-0017
     resource: /architecture/decisions/adr-0017-data-ownership-rls-cls.md
     title: "ADR-0017: database per service, migrator and runtime roles, RLS on owner_id, column grants"
@@ -281,7 +286,7 @@ tests; they do not replace them.[^adr-0021]
 | Conformance (planned) | `quint-connect` | Model traces replayed against the real component | `verify:conformance` |
 | Invariant probe | SQL function per service, `GET /internal/v1/invariants` | Counts per property, read-only (control-api, credential-broker) | `verify:probe` (planned) |
 
-Sources: ADR-0021 and the tool README.[^adr-0021][^verify-readme][^verify-wip]
+Sources: ADR-0021 and the tool README.[^adr-0021][^verify-readme][^exhaustive][^ci-verify-parts]
 
 * Each slice owns its model in `services/<slice>/verification/`. The root tool `tools/verification/` imports the slice models; no slice depends on it.[^adr-0021]
 * Each property in `tools/verification/properties.yaml` has a check, a seeded defect, its bounds with a reason, and its levels. `task verify:coverage` fails on a gap.[^verify-readme]
@@ -307,9 +312,10 @@ Source: ADR-0021.[^adr-0021]
 
 [^constitution-v3-0-1]: constitution v3.0.1 I, VII, VIII, Governance: audited credential use, test-first, no secrets in telemetry, one artifact
 [^adr-0013]: ADR-0013: one Collector with debug exporter, no backend; bounded metric attributes
-[^adr-0021]: ADR-0021 (draft): Quint models with TLC, model-based conformance, Kani, bounded exhaustive tests, environment levels
+[^adr-0021]: ADR-0021 (accepted): Quint models with TLC, model-based conformance, Kani, bounded exhaustive tests, environment levels
 [^verify-readme]: tools/verification README at 37a281c: tasks, levels table, memory budget, blocked Kani checks, reductions
-[^verify-wip]: Working tree 2026-12-11 (uncommitted, in progress): bounded exhaustive tests; verify job split into parallel parts
+[^exhaustive]: exhaustive.yaml at c81aae6: bounded exhaustive tests where Kani does not fit; status bounded
+[^ci-verify-parts]: ci.yml at c81aae6: job verify split into one parallel job per part of task verify:ci
 [^adr-0017]: ADR-0017: database per service, migrator and runtime roles, RLS on owner_id, column grants
 [^adr-0018]: ADR-0018: the sandbox runner exports no telemetry; agent-runtime emits its events
 [^broker-code]: credential-broker tokens/mod.rs and proxy/mod.rs headers: rtk_ tokens, hash only, atomic check, fixed errors, audit

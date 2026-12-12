@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use credential_broker::config::{self, ConfigError, ServeConfig};
 use credential_broker::invariants::{Prober, Probes};
+use credential_broker::sweep::Sweeper;
 use credential_broker::{CredentialKind, app};
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::watch;
@@ -139,6 +140,16 @@ async fn serve() -> Result<(), String> {
         )
         .run(probe_rx),
     );
+    // Audit sweeper (spec 002, T095; P-AUDIT-03): ends old pending records, at startup and then
+    // at an interval. It stops with the probe.
+    let sweeper = tokio::spawn(
+        Sweeper::new(
+            pool.clone(),
+            cfg.sweep,
+            &telemetry::meter("credential-broker"),
+        )
+        .run(probe_stop.subscribe()),
+    );
     let apps = app(cfg.broker, pool).with_probes(probes);
     let (stop_tx, stop_rx) = watch::channel(());
     tokio::spawn(async move {
@@ -157,6 +168,7 @@ async fn serve() -> Result<(), String> {
     let served = tokio::try_join!(proxy, tokens).map_err(|e| format!("server error: {e}"));
     let _ = probe_stop.send(true);
     prober.abort();
+    sweeper.abort();
     served?;
     tracing::info!("credential-broker stopped");
     Ok(())

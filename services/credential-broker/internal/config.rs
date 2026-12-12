@@ -9,6 +9,7 @@ use std::time::Duration;
 use axum::http::HeaderValue;
 
 use crate::invariants::InvariantConfig;
+use crate::sweep::SweepConfig;
 use crate::{BrokerConfig, CredentialKind};
 
 pub const ENV_DATABASE_URL: &str = "DATABASE_URL";
@@ -34,6 +35,14 @@ pub const ENV_MAX_PENDING_AGE_SECONDS: &str = "INVARIANT_MAX_PENDING_AGE_SECONDS
 pub const DEFAULT_PROBE_INTERVAL_SECS: u64 = 300;
 /// Default maximum age of a `pending` audit record: 15 min.
 pub const DEFAULT_MAX_PENDING_AGE_SECS: u64 = 900;
+/// Time between two audit sweeps (spec 002, T095; `crate::sweep`). Optional: default
+/// [`DEFAULT_AUDIT_SWEEP_INTERVAL_SECS`]. The sweep age is the maximum pending age minus this
+/// interval minus the sweep deadline ([`SweepConfig::new`]).
+pub const ENV_AUDIT_SWEEP_INTERVAL_SECONDS: &str = "BROKER_AUDIT_SWEEP_INTERVAL_SECONDS";
+/// Default sweep interval: 1 min.
+pub const DEFAULT_AUDIT_SWEEP_INTERVAL_SECS: u64 = 60;
+/// Bounds of the sweep interval: 10 s to 1 h.
+const AUDIT_SWEEP_INTERVAL_SECS: (u64, u64) = (10, 3_600);
 /// Bounds of the probe interval: at least 60 s (contracts/invariant-probe.md), at most 1 day.
 const PROBE_INTERVAL_SECS: (u64, u64) = (60, 86_400);
 /// Bounds of the maximum pending age: 1 min to 7 days (the SQL argument is an `integer`).
@@ -83,6 +92,8 @@ pub struct ServeConfig {
     pub broker: BrokerConfig,
     /// Invariant probe and dependency health check (spec 002, FR-022).
     pub invariants: InvariantConfig,
+    /// Audit sweeper (spec 002, T095; P-AUDIT-03).
+    pub sweep: SweepConfig,
 }
 
 /// Reads `DATABASE_URL` for the `migrate` mode (login `<db>`, Secret `<svc>-db-migrate`).
@@ -293,6 +304,22 @@ impl ServeConfig {
                 &mut invalid,
             ),
         };
+        let sweep_interval = optional_secs(
+            &lookup,
+            ENV_AUDIT_SWEEP_INTERVAL_SECONDS,
+            DEFAULT_AUDIT_SWEEP_INTERVAL_SECS,
+            AUDIT_SWEEP_INTERVAL_SECS,
+            &mut invalid,
+        );
+        let sweep = SweepConfig::new(invariants.max_pending_age, sweep_interval);
+        if sweep.is_none() {
+            invalid.push(format!(
+                "{ENV_MAX_PENDING_AGE_SECONDS} minus {ENV_AUDIT_SWEEP_INTERVAL_SECONDS} minus {} s \
+                 must be at least {} s, the longest wait of a live request",
+                crate::sweep::SWEEP_DEADLINE.as_secs(),
+                crate::proxy::LONGEST_PENDING_USE.as_secs()
+            ));
+        }
         err.invalid = invalid;
         if !err.is_empty() {
             return Err(err);
@@ -311,6 +338,7 @@ impl ServeConfig {
                 request_limit: limit.expect("checked"),
             },
             invariants,
+            sweep: sweep.expect("checked"),
         })
     }
 }
@@ -386,6 +414,56 @@ mod tests {
             assert!(text.contains(name), "{text}");
             assert!(!text.contains(&format!("={bad}")), "{text}");
         }
+    }
+
+    /// Spec 002, T095 (P-AUDIT-03): the sweep interval is optional with a default; the sweep age
+    /// is the maximum pending age minus the interval and the sweep deadline, and it stays above
+    /// the longest wait of a live request.
+    #[test]
+    fn audit_sweep_settings_default_and_keep_live_requests() {
+        let secs = Duration::from_secs;
+        let c = load(&env(&[]), SECRET).ok().unwrap();
+        assert_eq!(c.sweep.interval, secs(DEFAULT_AUDIT_SWEEP_INTERVAL_SECS));
+        assert_eq!(c.sweep.interval, secs(60));
+        assert_eq!(c.sweep.min_age, secs(900 - 60 - 5));
+        let c = load(
+            &env(&[
+                (ENV_AUDIT_SWEEP_INTERVAL_SECONDS, "300"),
+                (ENV_MAX_PENDING_AGE_SECONDS, "1800"),
+            ]),
+            SECRET,
+        )
+        .ok()
+        .unwrap();
+        assert_eq!(c.sweep.interval, secs(300));
+        assert_eq!(c.sweep.min_age, secs(1800 - 300 - 5));
+        for bad in ["9", "3601", "x"] {
+            let Err(e) = load(&env(&[(ENV_AUDIT_SWEEP_INTERVAL_SECONDS, bad)]), SECRET) else {
+                panic!("{ENV_AUDIT_SWEEP_INTERVAL_SECONDS}={bad} must be rejected");
+            };
+            assert_eq!(e.invalid.len(), 1, "{bad}: {e}");
+            assert!(e.to_string().contains(ENV_AUDIT_SWEEP_INTERVAL_SECONDS));
+        }
+        // A sweep age below the longest wait of a live request (310 s) would end live records.
+        for (age, interval) in [("60", "10"), ("374", "60"), ("900", "600")] {
+            let Err(e) = load(
+                &env(&[
+                    (ENV_MAX_PENDING_AGE_SECONDS, age),
+                    (ENV_AUDIT_SWEEP_INTERVAL_SECONDS, interval),
+                ]),
+                SECRET,
+            ) else {
+                panic!("max pending age {age} with sweep interval {interval} must be rejected");
+            };
+            let text = e.to_string();
+            assert!(text.contains(ENV_MAX_PENDING_AGE_SECONDS), "{text}");
+            assert!(text.contains(ENV_AUDIT_SWEEP_INTERVAL_SECONDS), "{text}");
+            assert!(!text.contains(&format!("={age}")), "{text}");
+        }
+        let c = load(&env(&[(ENV_MAX_PENDING_AGE_SECONDS, "375")]), SECRET)
+            .ok()
+            .unwrap();
+        assert_eq!(c.sweep.min_age, secs(310));
     }
 
     #[test]

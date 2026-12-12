@@ -310,32 +310,38 @@ module run_store {
 
   // ---- properties (tools/verification/properties.yaml)
   // P-RUN-01: a final state never changes.
+  // Source: specs/001-tracer-bullet/data-model.md#state-transitions
   val P_RUN_01 = RUNS.forall(r =>
     seenFinal.get(r) != "" implies runs.get(r).state == seenFinal.get(r))
 
   // P-RUN-02: ended_at is set once, on the first move to a final state
   // (migration 0002: CHECK (state = 'running') = (ended_at IS NULL)).
+  // Source: specs/001-tracer-bullet/data-model.md#state-transitions
   val P_RUN_02 = RUNS.forall(r => and {
     runs.get(r).endedWrites <= 1,
     isFinal(runs.get(r).state) iff runs.get(r).endedWrites == 1,
   })
 
   // P-RUN-03: a stop on a final run changes nothing (no run field, no chunk).
+  // Source: specs/001-tracer-bullet/spec.md (FR-004, FR-006)
   val P_RUN_03 = stopProbe.rid != "" implies and {
     runs.get(stopProbe.rid) == stopProbe.before,
     chunks.get(stopProbe.rid) == stopProbe.chunksBefore,
   }
 
   // P-LIMIT-01: the running runs of one owner never exceed the limit.
+  // Source: specs/001-tracer-bullet/spec.md (FR-007b)
   val P_LIMIT_01 = OWNERS.forall(o => runningOf(o) <= RUN_LIMIT)
 
   // P-CHUNK-01: no chunk is stored after its run is final.
+  // Source: specs/001-tracer-bullet/spec.md (FR-005)
   val P_CHUNK_01 = RUNS.forall(r =>
     seenFinal.get(r) != "" implies chunks.get(r) == finalChunks.get(r))
 
   // P-CHUNK-02: seqs per run start at 1, last_seq is the highest stored seq and never goes down,
   // and a stored chunk never changes (a replayed chunk changes nothing). The primary key
   // (run_id, seq) makes seqs unique, so a read in seq order strictly increases.
+  // Source: specs/001-tracer-bullet/data-model.md#outputchunk-owner-control-api
   val P_CHUNK_02 = RUNS.forall(r =>
     val stored = chunks.get(r)
     val seen = seenChunks.get(r)

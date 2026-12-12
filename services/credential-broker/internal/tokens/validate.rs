@@ -55,9 +55,25 @@ pub(crate) fn header_token(value: Option<&HeaderValue>) -> Option<&str> {
 
 /// The bytes as text if they are not empty and each is visible ASCII or a tab: the bytes that
 /// `HeaderValue::to_str` accepts (test `token_text_accepts_what_to_str_accepts`).
-#[cfg(not(kani_mutant = "header-empty-token"))]
+#[cfg(not(any(
+    kani_mutant = "header-empty-token",
+    kani_mutant = "token-text-last-byte"
+)))]
 pub(crate) fn token_text(bytes: &[u8]) -> Option<&str> {
     if bytes.is_empty() || !bytes.iter().all(|b| *b == b'\t' || (32..127).contains(b)) {
+        return None;
+    }
+    std::str::from_utf8(bytes).ok()
+}
+
+/// Kani mutant (spec 002, T078; P-FN-04): reads the last byte before the empty check. Same result as
+/// `token_text` on each non-empty value, but an empty value overflows `len - 1` and reads out of bounds.
+#[cfg(kani_mutant = "token-text-last-byte")]
+pub(crate) fn token_text(bytes: &[u8]) -> Option<&str> {
+    if bytes[bytes.len() - 1] == 0
+        || bytes.is_empty()
+        || !bytes.iter().all(|b| *b == b'\t' || (32..127).contains(b))
+    {
         return None;
     }
     std::str::from_utf8(bytes).ok()

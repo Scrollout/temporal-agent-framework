@@ -28,7 +28,7 @@ flowchart LR
     n30["<b>ADR-0018: Components and the scope of telemetry</b><br/>[Architecture Decision: accepted]"]:::t1accepted
     n31["<b>ADR-0019: dev on k3s-apps through ArgoCD; test and prod undeployed</b><br/>[Architecture Decision: proposed]"]:::t1proposed
     n32["<b>ADR-0020: OSV-Scanner for vulnerability checks in CI</b><br/>[Architecture Decision: accepted]"]:::t1accepted
-    n33["<b>ADR-0021: Formal verification with Quint models, model-based conformance, Kani proofs, and environment levels</b><br/>[Architecture Decision: proposed]"]:::t1proposed
+    n33["<b>ADR-0021: Formal verification with Quint models, model-based conformance, Kani proofs, and environment levels</b><br/>[Architecture Decision: accepted]"]:::t1accepted
   end
   subgraph g2["Architecture Section"]
     n1["<b>1. Introduction and Goals</b><br/>[Architecture Section]"]:::t2
@@ -204,4 +204,4 @@ flowchart LR
 * [ADR-0018: Components and the scope of telemetry](../knowledge/architecture/decisions/adr-0018-components-and-telemetry-scope.md) - Architecture Decision, accepted
 * [ADR-0019: dev on k3s-apps through ArgoCD; test and prod undeployed](../knowledge/architecture/decisions/adr-0019-dev-on-k3s-apps-via-argocd.md) - Architecture Decision, proposed
 * [ADR-0020: OSV-Scanner for vulnerability checks in CI](../knowledge/architecture/decisions/adr-0020-osv-scanner-vulnerability-checks.md) - Architecture Decision, accepted
-* [ADR-0021: Formal verification with Quint models, model-based conformance, Kani proofs, and environment levels](../knowledge/architecture/decisions/adr-0021-formal-verification.md) - Architecture Decision, proposed
+* [ADR-0021: Formal verification with Quint models, model-based conformance, Kani proofs, and environment levels](../knowledge/architecture/decisions/adr-0021-formal-verification.md) - Architecture Decision, accepted

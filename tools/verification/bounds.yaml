@@ -5,10 +5,11 @@
 #   rules, the trace minimums (SC-003), and the totals (SC-004) when it loads the file.
 # FR-013: each check has a time budget. A check that exceeds it fails with exit 2.
 #   time_budget.<check-id>: the budget of one check. time_budget.default: each check without its own entry.
-#   time_budget.total: pr: the budget of all checks of the profile together (SC-004). full: the limit of each weekly
-#     part, one CI job each (SC-004: each weekly job 2 h or less); not of a local run of all parts in sequence.
-# part_budget.<part> (full only): the budget of one weekly part (task verify:full-<part>, one job of
-#   .github/workflows/verify-weekly.yml). Each is at most time_budget.total. Above it, the part exits 2.
+#   time_budget.total: the limit of each part, one CI job each (SC-004: pr 10 min, each weekly job 2 h); not of a
+#     local run of all parts in sequence. Each check budget and each part budget is at most this limit.
+# part_budget.<part>: the budget of one part. pr: task verify:ci-<part>, one job of the `verify` matrix in
+#   .github/workflows/ci.yml (T099). full: task verify:full-<part>, one job of .github/workflows/verify-weekly.yml.
+#   Each is at most time_budget.total. Above it, the part exits 2 (Taskfile.yml task `part`).
 #   The user stories add an entry for each new check. Durations: <n>s, <n>m, or <n>h.
 # Memory: each check has a memory budget. If the check processes together use more resident memory: the check
 #   fails with exit 2, limit "memory" (run_check.py). memory_budget.default: each check without its own entry.
@@ -49,6 +50,8 @@ profiles:
       # run-tokens 6 / 618, run-audit 5 / 759, run-workflow 7 / 1520, run-workflow-legacy 19 / 1104,
       # run-lifecycle 50 / 2696 (proof and simulation), liveness-run-lifecycle 43 / 2231,
       # quint-mutants (19 mutants) 134 / 1770. verify:model total 143 s.
+      # T095 (P-AUDIT-03, clock and sweeper in the audit model), 2026-12-12: run-audit 10 s (full 113 s / 3.0 GiB),
+      # quint-mutants (21 mutants) 155 s, verify:model total 179 s.
       quint-safety-run-store: 1m
       quint-safety-run-limit: 1m
       quint-safety-run-tokens: 1m
@@ -64,7 +67,15 @@ profiles:
       kani-is-sensitive-field: 4m
       kani-token-validation: 3m
       kani-header-extraction: 2m
-      kani-mutants: 8m
+      kani-mutants: 8m  # all five mutants in one check (verify:mutants, full-kani); the PR parts below split them
+      # The PR parts of the Kani mutants (kani-mutants-<group>, mutants/kani.yaml `part`; CI run 48952063583: the
+      # five in one job hit 480 s). Each mutant is a cold Kani build of its slice. Measured cold 2026-12-12 (task
+      # verify:ci-kani-mutants-<group>, 8 cores, CARGO_BUILD_JOBS=4), seconds / peak GiB: casing-run-id-blank
+      # 139 / 1.4, run-id-length 169 / 2.0, header-empty-token 181 / 3.2, token-text-last-byte 197 / 3.2.
+      kani-mutants-casing-run-id-blank: 8m
+      kani-mutants-run-id-length: 8m
+      kani-mutants-header-empty-token: 8m
+      kani-mutants-token-text-last-byte: 8m
       # Bounded exhaustive tests (exhaustive_check.py). Each check includes the cargo build of the unit test binary.
       exhaustive-redact: 2m
       exhaustive-sanitize-reason: 4m
@@ -75,15 +86,64 @@ profiles:
       # Conformance (1,000 traces each, incremental cargo build included), seconds / peak MiB, 2026-12-11:
       # mbt-run-store 177 / 1356, mbt-run-tokens 104 / 789, mbt-run-workflow 90 / 3079; code-defects (3 defects,
       # own target directory, warm) 230 / 3998. A cold build in CI adds minutes: the budgets leave room for it.
+      # T079, 2026-12-12 (reconciler and proxy steps): mbt-run-store 192 s, mbt-run-tokens 194 s / 677 MiB,
+      # mbt-run-workflow 107 s / 2944 MiB (with the history name check of T080).
       mbt-run-store: 8m
       mbt-run-tokens: 8m
       mbt-run-workflow: 8m
-      code-defects: 15m
+      code-defects: 10m  # each defect in one check (verify:code-defects); T099: at most the part limit; was 15m
+      # The PR parts: one slice of code-mutants/ each (code-defects-<slice>; CI run 48966676998: the six defects in
+      # one job hit 600 s after five). Measured cold 2026-12-12 (fresh target/code-defects, task
+      # verify:ci-code-defects-<slice>, 8 cores, CARGO_BUILD_JOBS=4), seconds / peak GiB: control-api 272 / 3.2,
+      # credential-broker 194 / 1.4, agent-runtime 224 / 4.0. At 1.6x on the runner: 435, 310, 359 s.
+      code-defects-control-api: 9m         # closed-workflow-not-ended, final-state-overwritten
+      code-defects-credential-broker: 8m   # consume-ignores-limit, forward-without-record, sweep-age-in-minutes
+      code-defects-agent-runtime: 8m       # skip-revoke-on-stop
+      # T077 (FR-015a): four release builds (control-api, worker, credential-broker, cli), then a byte search.
+      # T099: at most the part limit of 10 min (SC-004); was 15m.
+      release-clean: 10m
+      # The PR parts: one release build each (release-clean-<slice>; CI run 48952063583: the four cold builds in
+      # one job hit 600 s in the third build). Measured cold 2026-12-12 (fresh CARGO_TARGET_DIR, task
+      # verify:ci-release-clean-<slice>), seconds / peak GiB: control-api 249 / 2.9, agent-runtime 334 / 3.7,
+      # credential-broker 136 / 1.4, cli 69 / 0.9. On the runner, control-api and worker together took < 600 s.
+      release-clean-control-api: 8m
+      release-clean-agent-runtime: 9m
+      release-clean-credential-broker: 8m
+      release-clean-cli: 8m
+    # T099 (SC-004, FR-013): each PR part runs as one CI job (ci.yml `verify`, matrix `part`) and must finish in
+    # 10 min. Sums of the check budgets above are larger: the part budget is the binding limit. Measured warm,
+    # 2026-12-11/12 (seconds): models 143 + history 20; kani 264; kani-mutants 242; conformance 192 + 194 + 107;
+    # code-defects 230. A cold build in CI adds minutes: above 10 min the part exits 2 (an environment result).
+    # Conformance: one part per slice (owner decision 2026-12-12), so each slice and its cold build has 10 min.
+    part_budget:
+      tools: 10m
+      models: 10m
+      kani: 10m
+      kani-mutants-casing-run-id-blank: 10m   # sensitive-field-case, run-id-no-trim
+      kani-mutants-run-id-length: 10m
+      kani-mutants-header-empty-token: 10m
+      kani-mutants-token-text-last-byte: 10m
+      exhaustive: 10m
+      conformance-control-api: 10m        # mbt-run-store
+      conformance-credential-broker: 10m  # mbt-run-tokens
+      conformance-agent-runtime: 10m      # mbt-run-workflow
+      code-defects-control-api: 10m
+      code-defects-credential-broker: 10m
+      code-defects-agent-runtime: 10m
+      release-clean-control-api: 10m
+      release-clean-agent-runtime: 10m
+      release-clean-credential-broker: 10m
+      release-clean-cli: 10m
     memory_budget:
       default: 4GiB
       # cargo builds with CARGO_BUILD_JOBS=4 plus the Temporal dev server.
       mbt-run-workflow: 6GiB
       code-defects: 6GiB
+      # The code-defects PR parts, cold (2026-12-12): control-api 3.2 GiB, agent-runtime 4.0 GiB (with Temporal).
+      code-defects-control-api: 6GiB
+      code-defects-agent-runtime: 6GiB
+      # Cold release build of agent-runtime: peak 3.7 GiB (2026-12-12).
+      release-clean-agent-runtime: 6GiB
   full:
     runs: 6
     run_limit: 4
@@ -109,14 +169,20 @@ profiles:
       default: 30m
       # Conformance at 10,000 traces: pr took 177 s for 1,000 (mbt-run-store), so about 30 min, plus a cold build.
       mbt-run-store: 45m
-      # cargo-mutants, one mutant at a time: control-api 83 mutants, agent-runtime 18 (mutants/code.yaml).
+      # cargo-mutants, one mutant at a time: control-api 83 mutants (+10 of T101: reconcile.rs and stale_running,
+      # 417 s), agent-runtime 18 (mutants/code.yaml).
+      # T101 follow-up (2026-12-12): reconcile.rs alone, with its 16 counter mutants now examined: 19 mutants,
+      # 19 caught, 1,092 s, peak 2.9 GiB.
       # Each mutant: an incremental build of the conformance test, then the test until its first failure.
       # One check per slice (task verify:code-mutants SLICE=<slice>). code-mutants: both slices in one check.
       code-mutants: 2h
       code-mutants-control-api: 100m
       code-mutants-agent-runtime: 40m
-    # The weekly parts (Taskfile.yml FULL_PARTS; one CI job each). The estimate of all parts in sequence is 150 to
-    # 170 min, above 2 h: so the parts run in parallel jobs. Each budget is at most time_budget.total (2 h); the
+      # T081: credential-broker, 14 mutants of internal/proxy/mod.rs (the proxy steps of the conformance test).
+      # 2026-12-12, warm: 636 s, peak 2.3 GiB (11 caught, 1 allowed, 2 unviable).
+      code-mutants-credential-broker: 40m
+    # The weekly parts (Taskfile.yml FULL_PARTS; one CI job each). The estimate of all parts in sequence is 160 to
+    # 185 min, above 2 h: so the parts run in parallel jobs. Each budget is at most time_budget.total (2 h); the
     # job timeout (verify-weekly.yml) adds about 15 min for the setup and the cold build.
     part_budget:
       models: 60m                       # ci-tools, model, history, model-mutants
@@ -128,5 +194,6 @@ profiles:
       code-defects: 45m
       code-mutants-control-api: 105m
       code-mutants-agent-runtime: 45m
+      code-mutants-credential-broker: 45m
     memory_budget:
       default: 6GiB

@@ -1,6 +1,6 @@
 # Weekly formal verification (spec 002, T063; FR-012, SC-003, SC-004): each part of `task verify:full` on main,
 # each Monday and on demand. All checks at the full bounds, plus the code mutants (cargo-mutants).
-# All parts in sequence take an estimated 150 to 170 min, above the 2 h limit of SC-004. So each part
+# All parts in sequence take an estimated 160 to 185 min, above the 2 h limit of SC-004. So each part
 # (task verify:full-<part>) runs as its own parallel job, at most 2 h each (bounds.yaml full.part_budget).
 # Commands: tools/verification/Taskfile.yml. Pins: the env block of ci.yml (tools/verification/setup.sh reads it).
 # tools/promote.sh prod needs a passed job `verify-weekly` on main, on the gate commit or an ancestor, at most
@@ -41,14 +41,15 @@ jobs:
       matrix:
         include:
           - { part: models, tools: python jdk quint apalache, rust: false, timeout: 75 }
-          - { part: kani, tools: python kani, rust: true, timeout: 105 }
-          - { part: exhaustive, tools: python, rust: true, timeout: 75 }
-          - { part: conformance-control-api, tools: python quint, rust: true, timeout: 65 }
-          - { part: conformance-credential-broker, tools: python quint, rust: true, timeout: 55 }
-          - { part: conformance-agent-runtime, tools: python quint, rust: true, timeout: 55 }
-          - { part: code-defects, tools: python quint, rust: true, timeout: 60 }
-          - { part: code-mutants-control-api, tools: python quint cargo-mutants, rust: true, timeout: 120 }
-          - { part: code-mutants-agent-runtime, tools: python quint cargo-mutants, rust: true, timeout: 60 }
+          - { part: kani, tools: python kani crates, rust: true, timeout: 105 }
+          - { part: exhaustive, tools: python crates, rust: true, timeout: 75 }
+          - { part: conformance-control-api, tools: python quint postgres crates, rust: true, timeout: 65 }
+          - { part: conformance-credential-broker, tools: python quint postgres crates, rust: true, timeout: 55 }
+          - { part: conformance-agent-runtime, tools: python quint temporal crates, rust: true, timeout: 55 }
+          - { part: code-defects, tools: python quint temporal postgres crates, rust: true, timeout: 60 }
+          - { part: code-mutants-control-api, tools: python quint postgres cargo-mutants crates, rust: true, timeout: 120 }
+          - { part: code-mutants-agent-runtime, tools: python quint temporal cargo-mutants crates, rust: true, timeout: 60 }
+          - { part: code-mutants-credential-broker, tools: python quint postgres cargo-mutants crates, rust: true, timeout: 60 }
     env:
       PART: ${{ matrix.part }}
     steps:

@@ -14,6 +14,8 @@
 // - POST /v1/runs/{id}/stop: read, signal `stop`, store `stopped` (stop.rs)
 // - ingest API (api/v1/internal.md §2): chunks (forward → appendChunk), state (reportState → setFinal)
 // - run token API (internal-contracts.md §3): issue (issueRunToken), revoke (revokeRunToken)
+// - model proxy (internal-contracts.md, broker proxy): the sandbox sends a request with a run token;
+//   the broker checks the token (consume_run_token) and goes on or rejects it (T109, FR-001)
 // - the reconciler (reconcile.rs): start again (idempotent workflow id), or end a run whose
 //   workflow is closed, or whose start was rejected
 // The protocol adds: the unknown start outcome (T203), a control-api restart between store and
@@ -43,8 +45,13 @@
 // - MAX_RESTARTS: worker restarts in the whole system (worker_restarts; pr 2).
 // - MAX_ATTEMPTS: attempts of each short activity (retries_per_step + 1; pr 3). The broker allows
 //   MAX_ATTEMPTS issues per run (each attempt of issueRunToken may mint).
-// - One owner (one fixed owner until sign-in exists; spec 001, FR-007b). REQUEST_LIMIT 1 and no
-//   proxy requests: the proxy is checked in run_tokens.qnt; the protocol needs only issue and revoke.
+// - One owner (one fixed owner until sign-in exists; spec 001, FR-007b).
+// - Proxy requests (T109): REQUESTS 1, REQUEST_LIMIT 1. A sandbox whose pod runs sends one request with
+//   any token of its run, at any point of the protocol (between issue, re-issue, revoke, and expiry). The
+//   protocol models the token check only (proxy steps 1 and 2); the audit steps after it (begin_use,
+//   upstream call, complete_use) are local to the broker and checked in run_tokens.qnt with REQUESTS 3.
+//   One request shows each answer (ok, rejected_limit is unreachable at one request, rejected_token);
+//   more requests multiply the states without a new interaction with the run lifecycle.
 //
 // ## Checks and bound profiles (tools/verification/model_check.py)
 // - quint-safety-run-lifecycle: P_REC_01, P_WF_01, P_TOKEN_01.
@@ -55,7 +62,13 @@
 //      QUINT_SEED. This is a random search, not a proof.
 //   Reason: 3 runs do not fit an exhaustive search. Measured 2026-12-11: one run has 753 states
 //   even with a reduced step, two runs more than 3.2 million with the full step, three did not
-//   end in 280 s. The proof with one run is sound for these properties: each one is per run, and
+//   end in 280 s. Measured again 2026-12-12 (T076, FR-012a), TLC 8 workers, 3 GiB heap: 1 run 485,395
+//   distinct states, depth 34, 13 s; 2 runs 6.8 million distinct states after 240 s at depth 20 of
+//   about 68, the queue still growing (about 2.1 million new states per minute). The state space
+//   grows about as the power of the run count (485,395^2 for 2 runs), so 3 runs (pr) and 6 runs
+//   (full) do not fit any budget; symmetry over the run ids divides it by 2!, 3!, or 6! only.
+//   The result of the check records the constants of each part (applied_bounds, below_profile).
+//   The proof with one run is sound for these properties: each one is per run, and
 //   runs interact only through the run limit (a refused run is never stored and has no
 //   workflow) and worker restarts (a restart is one worker loss for each run with a live
 //   attempt). P_LIMIT_01 is proved on the run store with 3 runs (quint-safety-run-limit), where
@@ -73,7 +86,7 @@ module run_lifecycle {
 
   import run_store(RUNS = RUNS, OWNERS = Set("o1"), RUN_LIMIT = RUN_LIMIT, MAX_SEQ = MAX_SEQ) as S
     from "../../../services/control-api/verification/run_store"
-  import run_tokens(RUNS = RUNS, MAX_ISSUES = MAX_ATTEMPTS, REQUEST_LIMIT = 1, REQUESTS = 0) as T
+  import run_tokens(RUNS = RUNS, MAX_ISSUES = MAX_ATTEMPTS, REQUEST_LIMIT = 1, REQUESTS = 1) as T
     from "../../../services/credential-broker/verification/run_tokens"
   import run_workflow(RUNS = RUNS, MAX_ATTEMPTS = MAX_ATTEMPTS, MAX_WORKER_LOSSES = MAX_RESTARTS,
                       MAX_SEQ = MAX_SEQ, DELETE_POD_PATCH = true, WORKER_LOSS_PATCH = true,
@@ -222,6 +235,13 @@ module run_lifecycle {
     tDo(T::expire(r, T::tokens.get(r).length()), "expire", r),
     S::stutter, keep, event' = { name: "tokenExpires", detail: "" },
   }
+  // ---- model proxy (T109): the sandbox of run r (its pod runs) sends request 1 with token n of the run.
+  action sandboxRequest(r: str, n: int): bool = all {
+    W::world.get(r).pod == "running",
+    tDo(T::checkRequest(r, n, 1), "checkRequest", r),
+    S::stutter, W::stutter, keep, event' = { name: "proxyRequest", detail: "" },
+  }
+
   // A workflow step with no contract call.
   action wfLocal(r: str, name: str): bool = all {
     if (name == "execStart") wDo(W::execStart(r), name)
@@ -270,6 +290,7 @@ module run_lifecycle {
   action wfReportLostStep = nondet r = RUNS.oneOf() wfReportLost(r)
   action wfTokenExpiresStep = nondet r = RUNS.oneOf() wfTokenExpires(r)
   action wfLocalStep = nondet r = RUNS.oneOf() nondet name = LOCAL.oneOf() wfLocal(r, name)
+  action sandboxRequestStep = nondet r = RUNS.oneOf() nondet n = 1.to(MAX_ATTEMPTS).oneOf() sandboxRequest(r, n)
 
   action init = all {
     S::init, T::init, W::init,
@@ -287,19 +308,32 @@ module run_lifecycle {
     wfReportOkStep, wfReportLostStep, wfTokenExpiresStep, wfLocalStep,
   }
 
-  // The steps of the environment: a user starts or stops a run, a worker restarts.
-  action step = any { systemStep, apiLockStep, apiStopReadStep, workerRestart }
+  // The steps of the environment: a user starts or stops a run, a worker restarts, a sandbox sends a
+  // proxy request (no fairness: the sandbox may never send one).
+  action step = any { systemStep, apiLockStep, apiStopReadStep, workerRestart, sandboxRequestStep }
+
+  // The step of the liveness check (quint-liveness-run-lifecycle): `step` without proxy requests (T109).
+  // Sound for P_WF_01_LIVE and P_REC_01_LIVE: a proxy request changes only the token count, `consumed`, and the
+  // request record. No property, no `cleaned` or `final`, and no guard of a system step reads them (issue reads
+  // only `revoked`; `valid` reads `revoked` and `expired`). So removing these steps from a behaviour keeps every
+  // other state and the fairness of each system step. Reason: with them, the check took 120 s (budget 2 min);
+  // without, 43 s (2026-12-12).
+  action stepNoProxy = any { systemStep, apiLockStep, apiStopReadStep, workerRestart }
 
   // ---- properties (tools/verification/properties.yaml)
   // P-REC-01, safety part: never two workflows of one run.
+  // Source: specs/001-tracer-bullet/spec.md (FR-010)
   val P_REC_01 = RUNS.forall(r => execs.get(r) <= 1)
   // P-WF-01, bounded-response form across the components (W's view and the broker agree).
+  // Source: specs/001-tracer-bullet/spec.md (FR-010, FR-011, FR-012)
   val P_WF_01 = and {
     W::P_WF_01,
     RUNS.forall(r => W::wf.get(r).pc == "done" and not(W::wf.get(r).revokeGaveUp)
       implies T::activeIn(T::tokens.get(r)) == 0),
   }
+  // Source: specs/001-tracer-bullet/spec.md (FR-007b)
   val P_LIMIT_01 = S::P_LIMIT_01
+  // Source: specs/001-tracer-bullet/data-model.md#runtoken-owner-credential-broker
   val P_TOKEN_01 = T::P_TOKEN_01
 
   // The variables of the code (no ghost), for the fairness of the liveness properties. A step
@@ -319,10 +353,12 @@ module run_lifecycle {
     noValidToken(r),
   }
   temporal wfProgress = RUNS.forall(r => always(W::wf.get(r).pc != "none" implies eventually(cleaned(r))))
+  // Source: specs/001-tracer-bullet/spec.md (FR-010, FR-011, FR-012)
   temporal P_WF_01_LIVE = weakFair(systemStep, codeVars).implies(wfProgress)
 
   // P-REC-01: each stored run eventually has a final state (through its workflow, or the
   // reconciler), so it never holds a slot of the run limit for good.
   temporal recProgress = RUNS.forall(r => always(stored(r) implies eventually(final(r))))
+  // Source: specs/001-tracer-bullet/spec.md (FR-010)
   temporal P_REC_01_LIVE = weakFair(systemStep, codeVars).implies(recProgress)
 }

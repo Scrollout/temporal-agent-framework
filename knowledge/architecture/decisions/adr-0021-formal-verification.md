@@ -3,8 +3,7 @@ type: Architecture Decision
 title: "ADR-0021: Formal verification with Quint models, model-based conformance, Kani proofs, and environment levels"
 description: "Quint models checked with TLC prove the run lifecycle and run-token protocol at stated bounds, model-based tests link the models to the code, Kani proves small Rust functions with bounded exhaustive tests where Kani does not fit, and each environment runs runtime checks scaled to its role; this supersedes ADR-0016."
 tags: [adr, verification, quint, tlc, kani, conformance, security, testing]
-status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-11T19:25:43Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-12T03:00:00Z" }
 sources:
   - id: spec
     resource: "https://github.com/Scrollout/temporal-agent-framework/blob/581b302f8230f025fce7194e6446b4505f2407fe/specs/002-formal-verification/spec.md"
@@ -42,9 +41,10 @@ sources:
     resource: "https://github.com/Scrollout/temporal-agent-framework/commit/37a281cecb2510d06bdfa912119a68084fcf92e4"
     title: "commit 37a281c: Kani proves is_sensitive_field, run id, header extraction; redact, sanitize_reason, format_token blocked in 4 GiB / 5 min"
     last_modified: "2026-12-11T20:53:06+02:00"
-  - id: exhaustive-wip
-    resource: "working tree of branch 002-formal-verification on 2026-12-11, not committed: tools/verification/exhaustive.yaml, exhaustive_check.py, spec FR-007 and research R4 fallback text"
-    title: "Working tree 2026-12-11 (uncommitted, in progress): bounded exhaustive tests replace the blocked Kani checks; status bounded"
+  - id: exhaustive
+    resource: "https://github.com/Scrollout/temporal-agent-framework/commit/c81aae68f7e9306920f0895a934190c838641075"
+    title: "commit c81aae6: bounded exhaustive tests replace the blocked Kani checks (exhaustive.yaml, exhaustive_check.py, spec FR-007, research R4); status bounded; CI verify split into parallel jobs"
+    last_modified: "2026-12-11T21:32:10+02:00"
   - id: memory-incident
     resource: "Claude Code session of 2026-12-11, relayed to the agent that wrote this change: the WSL VM of the developer machine crashed from memory exhaustion during a model check; not stored in the repository"
     title: "Session note 2026-12-11: local VM crash from memory exhaustion led to the memory budget per check"
@@ -66,9 +66,25 @@ sources:
   - id: adr-0017
     resource: /architecture/decisions/adr-0017-data-ownership-rls-cls.md
     title: "ADR-0017 (proposed): runtime role NOBYPASSRLS, forced RLS on owner_id, SECURITY DEFINER consume_run_token"
+  - id: owner-acceptance
+    resource: "https://github.com/Scrollout/temporal-agent-framework/pull/2"
+    title: "Pull request #2, merged by the project owner 2026-12-11T22:12:21Z (merge commit 1679825): its body asked to approve ADR-0021 and constitution 3.1.0; the merge is that approval"
+    last_modified: "2026-12-11T22:12:21Z"
+  - id: plan-deviations
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/ddcabccf414d0dd66c42b5807eccf8c946bd1849/specs/002-formal-verification/plan.md?plain=1#L175-L176"
+    title: "spec 002 plan.md Complexity Tracking at ddcabcc: P-AUDIT-03 runtime monitor, not a formal check; FR-012a amended (proof at 1 run); owner decisions 2026-12-12"
+    last_modified: "2026-12-12T01:10:40+02:00"
+  - id: properties-audit
+    resource: "https://github.com/Scrollout/temporal-agent-framework/blob/2d116a2a54ea67194a8f7d22c1bc4d07e0688a32/tools/verification/properties.yaml"
+    title: "properties.yaml at 2d116a2: P-AUDIT-03 not_covered, check probe-credential-broker, levels dev, test, prod; seeded defect in the probe test"
+    last_modified: "2026-12-12T01:03:26+02:00"
+  - id: t095-sweeper
+    resource: "https://github.com/Scrollout/temporal-agent-framework/commit/74a5a3a039427918d6e5c7a4362e46360653af8f"
+    title: "commit 74a5a3a (spec 002 T095): audit sweeper internal/sweep.rs, migration 0006 (unknown_result), properties.yaml P-AUDIT-03 conformance_checked, model run_tokens.qnt (tick, sweep), plan.md Complexity Tracking; owner decision 2026-12-12 \"add a sweeper\""
+    last_modified: "2026-12-12T09:46:39+02:00"
   - id: adr-log
     resource: /log.md
-    title: "Bundle log 2026-12-11: ADR-0021 added as draft (proposed); ADR-0016 superseded"
+    title: "Bundle log 2026-12-11: ADR-0021 added as draft (proposed), then accepted; ADR-0016 superseded"
 ---
 
 # Formal verification with Quint models, model-based conformance, Kani proofs, and environment levels
@@ -79,7 +95,7 @@ exhaustive tests replace Kani where it does not fit its budget. Each environment
 checks of the same properties, scaled to its role. This supersedes
 [ADR-0016](adr-0016-verus-formal-verification.md).
 
-**Status:** proposed · **Date:** 2026-12-11 · **Decision-makers:** project owner[^adr-log]
+**Status:** accepted · **Date:** 2026-12-11 (proposed 2026-12-11) · **Decision-makers:** project owner[^owner-acceptance][^adr-log]
 
 ## Context and Problem Statement
 
@@ -167,7 +183,7 @@ code.[^plan][^research]
 * `redact`, `sanitize_reason`, and `format_token` do not fit 4 GiB and 5 minutes even at a 1-byte
   input.[^us3-commit] A bounded exhaustive Rust test checks the same property for every input up
   to a stated length over a stated alphabet. The property status is `bounded`, not
-  `proved`.[^exhaustive-wip]
+  `proved`.[^exhaustive]
 * The token check rule (`consume_run_token`) is SQL. The run-token model proves it, and the
   PostgreSQL conformance check links it to the code.[^research]
 * Kani mutants live behind `#[cfg(kani_mutant = "<id>")]`. `task verify:release-clean` fails if a
@@ -245,7 +261,7 @@ owners above the run limit.[^research]
 * Bad, because the proofs hold only within their bounds and reductions. Protocol safety at 3 runs
   is a random simulation, not a proof.[^verify-readme]
 * Bad, because `redact`, `sanitize_reason`, and `format_token` have no proof, only a bounded
-  exhaustive test over a small alphabet.[^exhaustive-wip]
+  exhaustive test over a small alphabet.[^exhaustive]
 * Bad, because the project adds two tool families: Quint with a JVM, and Kani with its own Rust
   nightly.[^plan][^verify-readme]
 * Bad, because `quint-connect` is at 0.1.x and its API can change. Fallback: a small driver on the
@@ -302,7 +318,8 @@ owners above the run limit.[^research]
 * Records the exception to [ADR-0017](adr-0017-data-ownership-rls-cls.md) for the invariant
   probe functions.[^migration-0004]
 * The constitution amendment 3.1.0 (Principle VII: a formal check for each protocol and credential
-  property) depends on this ADR.[^research]
+  property) depends on this ADR.[^research] The owner approved both with the merge of pull
+  request #2 on 2026-12-11; constitution 3.1.0 is in force.[^owner-acceptance]
 * The owner confirmed on 2026-12-11: Kani replaces Verus, the two services get invariant probes,
   and the prod gate and probe are built and tested offline only, because prod is
   undeployed.[^plan]
@@ -312,10 +329,44 @@ owners above the run limit.[^research]
 * Built: the four Quint models and their mutants (User Story 1), the Kani proofs and Kani mutants,
   the release-clean check, and the probes and health endpoints of control-api and
   credential-broker.[^us1-commit][^us3-commit][^ended-at-fix]
-* In progress: the bounded exhaustive tests; the split of the CI job `verify` into parallel jobs
-  to fit 10 minutes.[^exhaustive-wip]
-* Not built: the conformance drivers and the history checker (User Story 2), `verify:runtime`,
+* Built: the bounded exhaustive tests; the split of the CI job `verify` into parallel jobs
+  to fit 10 minutes.[^exhaustive]
+* Built after this ADR was written (commits f7396a4, 03e448a, 9a51ad4): the conformance drivers and the history checker (User Story 2), `verify:runtime`,
   the prod gate in `promote.sh`, and the weekly workflow.[^plan]
+
+### P-AUDIT-03 as a runtime monitor (2026-12-12; replaced the same day)
+
+* Replaced by the next section: the owner chose the sweeper later on 2026-12-12.[^t095-sweeper]
+
+* Decision: P-AUDIT-03 (no audit record stays `pending` longer than the configured age) is a
+  runtime monitor, not a formal check. The project owner decided it on 2026-12-12.[^plan-deviations]
+* Reason: the code does not ensure the property. A record stays `pending` by design if the broker
+  stops after the upstream call, and no step ends old records. A model with these failure steps
+  fails the property; a model without them proves it only by assumption.[^plan-deviations][^properties-audit]
+* Check: the credential-broker invariant probe counts old `pending` records in dev, test, and prod.
+  Its seeded defect is an old `pending` record in the probe test. The coverage list shows the
+  property as not covered.[^properties-audit]
+* Consequence: a deviation from Principle VII (a formal check for each credential property),
+  recorded in the Complexity Tracking of spec 002.[^plan-deviations]
+* Rejected for now: a broker step that ends old `pending` records, then a model with a seeded
+  defect. It is a product change outside the scope of spec 002.[^plan-deviations]
+* The same day, the owner amended FR-012a: the protocol properties are proved at 1 run; at 3 and
+  6 runs a random search checks them, and the run limit is proved.[^plan-deviations]
+
+### P-AUDIT-03 closed by the audit sweeper (2026-12-12, T095)
+
+* Decision: credential-broker gets an audit sweeper. It ends each `pending` record older than
+  the sweep age with the final outcome `unknown_result`. The project owner chose it on
+  2026-12-12 ("add a sweeper"). It replaces the runtime-monitor decision.[^t095-sweeper]
+* Sweep age: the configured age minus the sweep interval minus the 5 s sweep deadline, at least
+  310 s (the longest wait of a live request).[^t095-sweeper]
+* Check: the run-token model has a clock and a sweep step. TLC proves P-AUDIT-03 under a timing
+  assumption: a sweep runs at least once per interval, and each sweep succeeds. Two model mutants
+  and one code defect are seeded. The conformance check drives the real sweep.[^t095-sweeper]
+* Status: `conformance_checked`, as P-TOKEN-02: the rule is SQL.[^t095-sweeper]
+* Consequence: the Principle VII deviation of P-AUDIT-03 is closed. A broker or database outage
+  breaks the timing assumption; the invariant probe still counts old `pending` records, so it
+  detects that case at runtime.[^t095-sweeper]
 
 ### When to revisit
 
@@ -333,11 +384,15 @@ owners above the run limit.[^research]
 [^ci-verify]: ci.yml at 37a281c: job verify; job image needs verify
 [^us1-commit]: commit 1a42783: three component models and the protocol model, TLC at pr bounds 143 s, 19 model mutants killed, memory budget per check
 [^us3-commit]: commit 37a281c: Kani proves is_sensitive_field, run id, header extraction; redact, sanitize_reason, format_token blocked in 4 GiB / 5 min
-[^exhaustive-wip]: Working tree 2026-12-11 (uncommitted, in progress): bounded exhaustive tests replace the blocked Kani checks; status bounded
+[^exhaustive]: commit c81aae6: bounded exhaustive tests replace the blocked Kani checks (exhaustive.yaml, exhaustive_check.py, spec FR-007, research R4); status bounded; CI verify split into parallel jobs
 [^memory-incident]: Session note 2026-12-11: local VM crash from memory exhaustion led to the memory budget per check
 [^migration-0004]: control-api migration 0004 header: invariant_violations() counts only, SECURITY DEFINER, two SELECT policies for the migrator role, exception to ADR-0017
 [^migration-0005]: credential-broker migration 0005 header: invariant_violations() counts only, SECURITY DEFINER as table owner, no RLS on broker tables
 [^ended-at-fix]: commit 96ac798: set_final_state.sql sets ended_at = clock_timestamp(), fixing a P-CHUNK-01 probe false positive
 [^adr-0016]: ADR-0016 (proposed): Verus for pure, synchronous security-boundary Rust functions
 [^adr-0017]: ADR-0017 (proposed): runtime role NOBYPASSRLS, forced RLS on owner_id, SECURITY DEFINER consume_run_token
-[^adr-log]: Bundle log 2026-12-11: ADR-0021 added as draft (proposed); ADR-0016 superseded
+[^owner-acceptance]: Pull request #2, merged by the project owner 2026-12-11T22:12:21Z (merge commit 1679825): its body asked to approve ADR-0021 and constitution 3.1.0; the merge is that approval
+[^plan-deviations]: spec 002 plan.md Complexity Tracking at ddcabcc: P-AUDIT-03 runtime monitor, not a formal check; FR-012a amended (proof at 1 run); owner decisions 2026-12-12
+[^properties-audit]: properties.yaml at 2d116a2: P-AUDIT-03 not_covered, check probe-credential-broker, levels dev, test, prod; seeded defect in the probe test
+[^t095-sweeper]: commit 74a5a3a (spec 002 T095): audit sweeper internal/sweep.rs, migration 0006 (unknown_result), properties.yaml P-AUDIT-03 conformance_checked, model run_tokens.qnt (tick, sweep), plan.md Complexity Tracking; owner decision 2026-12-12 "add a sweeper"
+[^adr-log]: Bundle log 2026-12-11: ADR-0021 added as draft (proposed), then accepted; ADR-0016 superseded

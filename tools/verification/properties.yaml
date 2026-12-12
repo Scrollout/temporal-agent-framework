@@ -27,7 +27,7 @@ checks:
   - id: quint-safety-run-audit
     kind: model_safety
     task: task verify:model
-    properties: [P-AUDIT-01, P-AUDIT-02]
+    properties: [P-AUDIT-01, P-AUDIT-02, P-AUDIT-03]
   - id: quint-safety-run-workflow
     kind: model_safety
     task: task verify:model
@@ -47,7 +47,7 @@ checks:
   - id: quint-mutants
     kind: mutation
     task: task verify:mutants
-    properties: [P-RUN-01, P-RUN-02, P-RUN-03, P-LIMIT-01, P-CHUNK-01, P-CHUNK-02, P-TOKEN-01, P-TOKEN-02, P-AUDIT-01, P-AUDIT-02, P-WF-01, P-WF-02, P-WF-03, P-REC-01]
+    properties: [P-RUN-01, P-RUN-02, P-RUN-03, P-LIMIT-01, P-CHUNK-01, P-CHUNK-02, P-TOKEN-01, P-TOKEN-02, P-AUDIT-01, P-AUDIT-02, P-AUDIT-03, P-WF-01, P-WF-02, P-WF-03, P-REC-01]
   # User Story 3: Kani function proofs (kani.yaml, kani_check.py). The blocked checks of kani.yaml (kani-redact,
   # kani-sanitize-reason, kani-token-format) are not listed: they do not run, so they cover nothing.
   # Bounded exhaustive tests replace them (exhaustive.yaml, exhaustive_check.py; spec FR-007).
@@ -87,11 +87,11 @@ checks:
   - id: mbt-run-store
     kind: conformance
     task: task verify:conformance
-    properties: [P-RUN-01, P-RUN-02, P-RUN-03, P-LIMIT-01, P-CHUNK-01, P-CHUNK-02]
+    properties: [P-RUN-01, P-RUN-02, P-RUN-03, P-LIMIT-01, P-CHUNK-01, P-CHUNK-02, P-REC-01]
   - id: mbt-run-tokens
     kind: conformance
     task: task verify:conformance
-    properties: [P-TOKEN-01, P-TOKEN-02, P-AUDIT-01, P-AUDIT-02]
+    properties: [P-TOKEN-01, P-TOKEN-02, P-AUDIT-01, P-AUDIT-02, P-AUDIT-03]
   - id: mbt-run-workflow
     kind: conformance
     task: task verify:conformance
@@ -100,7 +100,7 @@ checks:
   - id: code-defects
     kind: mutation
     task: task verify:code-defects
-    properties: [P-RUN-01, P-TOKEN-02, P-WF-01]
+    properties: [P-RUN-01, P-TOKEN-02, P-WF-01, P-REC-01, P-AUDIT-01, P-AUDIT-03]
   # User Story 2: history trace validation of the committed replay histories (history_trace.py).
   - id: history-trace
     kind: history_trace
@@ -283,13 +283,14 @@ properties:
     statement: Each forwarded request has an audit record written before the forward.
     kind: safety
     source: specs/001-tracer-bullet/data-model.md#credentialuserecord-owner-credential-broker--audit-fr-014
-    checks: [quint-safety-run-audit, quint-mutants, mbt-run-tokens]
+    checks: [quint-safety-run-audit, quint-mutants, mbt-run-tokens, code-defects]
     code:
       - services/credential-broker/migrations/0004_credential_use_pending.sql
       - services/credential-broker/queries/proxy/begin_use.sql
       - services/credential-broker/internal/proxy/mod.rs
     mutants:
       - tools/verification/mutants/P-AUDIT-01/forward-before-pending.qnt
+      - tools/verification/code-mutants/credential-broker/forward-without-record.patch
     levels: [pr, weekly]
     bounds:
       quint-safety-run-audit: "REQUESTS pr 3 (full 4); token check with any outcome"
@@ -315,19 +316,44 @@ properties:
     statement: No audit record stays pending longer than the configured age.
     kind: liveness
     source: specs/001-tracer-bullet/data-model.md#credentialuserecord-owner-credential-broker--audit-fr-014
-    checks: [probe-credential-broker]
+    checks: [quint-safety-run-audit, quint-mutants, mbt-run-tokens, code-defects, probe-credential-broker]
     code:
+      - services/credential-broker/migrations/0006_credential_use_sweep.sql
+      - services/credential-broker/queries/audit/end_stale.sql
+      - services/credential-broker/internal/sweep.rs
+      - services/credential-broker/internal/config.rs
       - services/credential-broker/queries/proxy/begin_use.sql
       - services/credential-broker/queries/proxy/complete_use.sql
       - services/credential-broker/internal/proxy/mod.rs
     mutants:
+      - tools/verification/mutants/P-AUDIT-03/sweep-at-max-age.qnt
+      - tools/verification/mutants/P-AUDIT-03/sweep-skips-forwarded.qnt
+      - tools/verification/code-mutants/credential-broker/sweep-age-in-minutes.patch
       - services/credential-broker/tests/integration/invariants.rs
-    levels: [dev, test, prod]
+    levels: [pr, weekly, dev, test, prod]
+    bounds:
+      quint-safety-run-audit: >-
+        REQUESTS pr 3 (full 4); token check with any outcome; time in ticks: SWEEP_AGE 2, SWEEP_INTERVAL 2, configured
+        age 4 ticks (run_tokens.qnt, "Scaled constants"; the rule age <= SWEEP_AGE + SWEEP_INTERVAL does not depend on
+        the values). Timing assumption: a sweep at least each interval, and each sweep succeeds.
+      mbt-run-tokens: "conformance_traces of the profile (pr 1,000), 1 run, 3 requests; 1 tick = 60 s, sweep age 150 s"
+      code-defects: "conformance_traces of the profile (pr 1,000), as mbt-run-tokens"
+      probe-credential-broker: >-
+        Runtime probe, no state bound: each probe counts the pending records older than the configured age
+        (INVARIANT_MAX_PENDING_AGE_SECONDS, default 900 s; internal/config.rs) at the time of the probe. It reads the
+        current table once per probe. It detects a broken timing assumption (a sweeper that does not run or fails).
     status: conformance_checked
     notes: >-
-      Runtime-only: the broker invariant probe (probe-credential-broker) checks the running code; no model
-      proof. Its seeded defect is a pending record older than the configured age in the probe test
-      old_pending_record_counts (tests/integration/invariants.rs, FR-015).
+      T095 (owner decision 2026-12-12, "add a sweeper"): the broker sweeper (internal/sweep.rs) ends each pending
+      record older than the sweep age with outcome unknown_result (end_stale_credential_uses, migration 0006). Sweep
+      age = INVARIANT_MAX_PENDING_AGE_SECONDS - BROKER_AUDIT_SWEEP_INTERVAL_SECONDS - 5 s (the sweep deadline), at
+      least 310 s (the longest wait of a live request); config.rs rejects other values. The model proves the
+      bounded-response form in ticks under a timing assumption: the sweeper timer sweeps at least once per interval
+      and each sweep succeeds. A broker or database outage breaks the assumption; the broker invariant probe
+      (probe-credential-broker) counts the old pending records then, at runtime. The rule is SQL, as for P-TOKEN-02:
+      the conformance check mbt-run-tokens drives the real sweep (steps tick and sweep) against the model, and its
+      seeded code defect sweep-age-in-minutes.patch must fail it. Model mutants: sweep-at-max-age (sweep age without
+      the interval) and sweep-skips-forwarded (the record of a request that reached the upstream stays pending).
 
   - id: P-WF-01
     statement: >-
@@ -356,6 +382,15 @@ properties:
       The model checks a bounded-response form under weak fairness (research.md R2). A history without the
       delete-sandbox-pod patch marker is checked without the pod-delete clause (data-model.md, "Legacy variants").
       Runtime form in dev and test: history trace validation.
+      Conformance gap (T102, FR-005, US2/AC1): mbt-run-workflow drives the real RunWorkflow, but with scripted fake
+      activities (tests/conformance/run_workflow.rs), not the real activities of internal/activities/{mod,sandbox,
+      token}.rs. Reasons: the model scales the attempts below the code (MAX_ATTEMPTS 3 for 5 attempts,
+      MAX_WORKER_LOSSES 2 for 20), and only a fake can end the scaled last attempt non-retryably without a change
+      to the service; and the real activities need a Kubernetes API, the broker, and control-api ingest per trace,
+      which the driver does not script (1,000 traces in the 8 min budget). Evidence for the activities instead:
+      the integration tests (tests/integration/{token,execute_in_sandbox,worker_restart,worker_shutdown}.rs) run them against
+      the fakes of tests/support/worker_fakes.rs; history-trace-runtime and token-revoked check their effect in the
+      dev histories. mutants/code.yaml excludes the activity files for the same reason.
 
   - id: P-WF-02
     statement: No chunk reaches control-api after reportState for the run.
@@ -393,12 +428,21 @@ properties:
       quint-safety-run-workflow: "1 run, MAX_ATTEMPTS = retries_per_step + 1, MAX_WORKER_LOSSES = worker_restarts, MAX_SEQ 2"
       quint-safety-run-workflow-legacy: "as quint-safety-run-workflow, per legacy patch variant"
     status: proved
+    notes: >-
+      Conformance gap (T102, FR-005, US2/AC1): mbt-run-workflow drives the real RunWorkflow, but with scripted fake
+      activities (tests/conformance/run_workflow.rs), not the real activities of internal/activities/{mod,sandbox,
+      token}.rs. Reasons: the model scales the attempts below the code (MAX_ATTEMPTS 3 for 5 attempts,
+      MAX_WORKER_LOSSES 2 for 20), and only a fake can end the scaled last attempt non-retryably without a change
+      to the service; and the real activities need a Kubernetes API, the broker, and control-api ingest per trace,
+      which the driver does not script (1,000 traces in the 8 min budget). Evidence for the activities instead:
+      the integration tests (tests/integration/{token,execute_in_sandbox,worker_restart,worker_shutdown}.rs) run them against
+      the fakes of tests/support/worker_fakes.rs; history-trace checks the replay histories of the real worker. mutants/code.yaml excludes the activity files for the same reason.
 
   - id: P-REC-01
     statement: Each stored run eventually has a workflow or a final state, and never two workflows.
     kind: liveness
     source: specs/001-tracer-bullet/spec.md (FR-010)
-    checks: [quint-safety-run-lifecycle, quint-liveness-run-lifecycle, quint-mutants, probe-control-api]
+    checks: [quint-safety-run-lifecycle, quint-liveness-run-lifecycle, quint-mutants, mbt-run-store, code-defects, probe-control-api]
     code:
       - services/control-api/internal/reconcile.rs
       - services/control-api/internal/temporal.rs
@@ -406,6 +450,7 @@ properties:
     mutants:
       - tools/verification/mutants/P-REC-01/closed-workflow-not-ended.qnt
       - tools/verification/mutants/P-REC-01/start-twice.qnt
+      - tools/verification/code-mutants/control-api/closed-workflow-not-ended.patch
     levels: [pr, weekly, dev, test, prod]
     bounds:
       quint-safety-run-lifecycle: "proof: 1 run, MAX_SEQ 1, MAX_ATTEMPTS and MAX_RESTARTS of the profile; random search: profile runs and run_limit (pr 3 and 2), 2,000 traces of 60 steps (not a proof)"
@@ -413,6 +458,8 @@ properties:
     status: proved
     notes: >-
       Platform assumption: a workflow ID has at most one open execution, so the reconciler start is idempotent.
+      Conformance (T079): mbt-run-store runs the real reconciler pass (reconcile_once) for the steps reconcileScan and
+      reconcileEnd of run_store.qnt, with a fake Temporal side; code-defects has a seeded reconciler defect.
       Runtime form in dev, test, and prod: the control-api invariant probe (running runs older than the
       configured maximum run age).
 
@@ -439,8 +486,8 @@ properties:
       Bounded, not proved: the test covers every input up to the bound over its alphabet only. Mutant
       redact-no-sk-ant killed (2026-12-11). Kani found that redact kept a key glued to a preceding word character
       (e.g. `xsk-ant-...`, `krtk_...`). Fixed 2026-12-11: a second pass hides each marker and the rest of its word
-      (test a_marker_glued_to_a_preceding_word_character_is_redacted). The services use telemetry by git tag
-      (telemetry-v0.2.2): they get the fix only with a new tag.
+      (test a_marker_glued_to_a_preceding_word_character_is_redacted). The services use telemetry by git tag:
+      control-api, agent-runtime, and credential-broker pin telemetry-v0.2.3, which has the fix (T073).
 
   - id: P-FN-02
     statement: sanitize_reason output contains no secret marker and is at most 500 characters.
@@ -526,6 +573,41 @@ properties:
     status: bounded
     notes: >-
       Kani checks panics, overflow, and out-of-bounds reads in is_sensitive_field, run_id_is_valid, header_token,
-      and token_text at the bounds (2026-12-11; mutant sensitive-field-case killed). redact, sanitize_reason, and
+      and token_text at the bounds (2026-12-11; mutant sensitive-field-case killed). Seeded panic defect
+      token-text-last-byte (T078): token_text reads the last byte before the empty check; killed by
+      kani-header-extraction with "attempt to subtract with overflow" (2026-12-12, 56 s). redact, sanitize_reason, and
       format_token: the bounded exhaustive tests run them in a debug build, so an overflow or an out-of-bounds
       index panics and fails the test. Bounded, not proved.
+
+  # User Story 4 (deferred, FR-008): the credential information-flow properties. No check until a later feature
+  # adds the information-flow model (edge case "Properties that are not in a model"). Until then, the
+  # constitution I tests are the evidence. coverage.py exempts a P-CRED property with status not_covered.
+  - id: P-CRED-01
+    statement: >-
+      The credential, or a value derived from it, reaches only the credential broker and the model provider:
+      never a sandbox, a prompt, a tool result, a log, a trace, or the workflow history.
+    kind: safety
+    source: specs/002-formal-verification/spec.md (User Story 4, FR-008); .specify/memory/constitution.md (Principle I)
+    checks: []
+    code: []
+    mutants: []
+    levels: []
+    bounds: {}  # no check, so no bound (User Story 4 deferred)
+    status: not_covered
+    notes: >-
+      Deferred with User Story 4. Evidence until then: the constitution I tests of spec 001 (an agent cannot
+      read the credential). No formal check.
+
+  - id: P-CRED-02
+    statement: >-
+      Each flow of the network policies and the service configuration of the dev environment is a flow of
+      the information-flow model.
+    kind: safety
+    source: specs/002-formal-verification/spec.md (User Story 4, acceptance scenario 3; FR-008)
+    checks: []
+    code: []
+    mutants: []
+    levels: []
+    bounds: {}  # no check, so no bound (User Story 4 deferred)
+    status: not_covered
+    notes: Deferred with User Story 4. No formal check.

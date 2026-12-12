@@ -1,0 +1,19 @@
+# Seeded code defect (spec 002, T079, SC-003). Header lines start with `#`; git apply skips them.
+# property: P-AUDIT-01
+# driver: task conformance (services/credential-broker, tests/conformance/run_tokens.rs, proxy steps beginUse and beginUseFails)
+# test: conformance_run_tokens
+# defect: the proxy forwards the request with the credential when its pending audit record could not be written.
+--- a/services/credential-broker/internal/proxy/mod.rs
++++ b/services/credential-broker/internal/proxy/mod.rs
+@@ -329,9 +329,8 @@ async fn proxy(
+         return json_response(StatusCode::BAD_GATEWAY, BAD_GATEWAY_BODY);
+     };
+     // 3. Audit before use: no record, no upstream call.
+-    let Some(use_id) = begin_use(&state.pool, &run_id).await else {
+-        return json_response(StatusCode::SERVICE_UNAVAILABLE, AUDIT_UNAVAILABLE_BODY);
+-    };
++    // Seeded defect: a failed pending insert does not stop the upstream call.
++    let use_id = begin_use(&state.pool, &run_id).await.unwrap_or(-1);
+     let mut request = state
+         .client
+         .request(parts.method.clone(), url)

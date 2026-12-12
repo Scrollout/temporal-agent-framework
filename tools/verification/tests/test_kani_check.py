@@ -103,3 +103,27 @@ def test_only_a_failed_property_kills_a_mutant():
     assert not kani_check.killed_by_a_property(["Failed Checks: unwinding assertion loop 0"])
     # The memory limit: Kani reports a failed verification with no failed check.
     assert not kani_check.killed_by_a_property(["VERIFICATION:- FAILED"])
+
+
+# SC-004 (CI run 48952063583): the Kani mutants run in PR parts; `mutants --part <group>` runs one part only.
+def test_each_mutant_names_its_pr_part():
+    for m in kani_check.load_mutants(kani_check.load_checks()).values():
+        assert re.fullmatch(r"[a-z0-9-]+", str(m.get("part", ""))), m["id"]
+
+
+def test_mutants_of_one_part_run_only_that_part(monkeypatch, capsys):
+    mutants = kani_check.load_mutants(kani_check.load_checks())
+    group = next(iter(mutants.values()))["part"]
+    ran = []
+    monkeypatch.setattr(kani_check, "cmd_mutant", lambda m, check: ran.append(m["id"]) or 0)
+    assert kani_check.main(["mutants", "--part", group]) == 0
+    assert ran == [mid for mid, m in mutants.items() if m["part"] == group]
+    assert f"kani mutants (part {group}): {len(ran)} killed" in capsys.readouterr().out
+    ran.clear()
+    assert kani_check.main(["mutants"]) == 0
+    assert ran == list(mutants)
+
+
+def test_an_unknown_part_is_a_usage_error(monkeypatch):
+    monkeypatch.setattr(kani_check, "cmd_mutant", lambda m, check: pytest.fail("no mutant may run"))
+    assert kani_check.main(["mutants", "--part", "no-such-part"]) == 3

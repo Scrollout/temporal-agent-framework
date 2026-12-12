@@ -74,6 +74,14 @@ env:
   KANI_SHA256: 32e2b484d73ede0bbf64a2cf0879c4259422497d8aec4ee67d448de9ae7843d3 # kani-<v>-x86_64-unknown-linux-gnu.tar.gz
   CARGO_MUTANTS_VERSION: 27.1.0
   CARGO_MUTANTS_SHA256: dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e # cargo-mutants-x86_64-unknown-linux-gnu.tar.gz
+  # Temporal CLI dev server of the agent-runtime conformance test (T082): the version that temporalio-sdk 1.4.0
+  # downloads by default. verify:setup installs it; the conformance tasks use it (AGENT_RUNTIME_TEST_TEMPORAL).
+  TEMPORAL_CLI_VERSION: 1.10.2
+  TEMPORAL_CLI_SHA256: 83393382bc386e64e6b18fd62e2f145662e38a130b075c9c71c4ff65eacf7894 # temporal_cli_<v>_linux_amd64.tar.gz
+  # PostgreSQL image of the conformance tests (tools/with-postgres.sh, T082): the OCI index digest of
+  # postgres:<newTag of deploy/environments/base/kustomization.yaml>. verify:setup pulls it by digest and checks
+  # its PG_VERSION against that tag. Change both together.
+  POSTGRES_DIGEST: sha256:557fea37a744d5f4c8faab304b0a90858b53ab119735a88c131fd19dab802f36 # postgres:16.6
   # Rust crates of the conformance drivers (dev-dependencies). Each slice's Cargo.lock pins the checksum.
   QUINT_CONNECT_VERSION: 0.1.2
   ITF_VERSION: 0.4.0
@@ -84,8 +92,8 @@ jobs:
     # overlay image pins (a promotion commit of tools/promote.sh). Then the build, test and image jobs
     # skip; the cheap checks (contracts, config-rollout, network-api-address, ...) always run.
     # A push also needs a successful ci.yml run of its base commit; else that code has no image-digests yet.
-    # `verify` (spec 002) is true if a change touches a model, a seeded defect, a conformance test, or a code
-    # file of the coverage list; then the job `verify` runs the formal checks.
+    # `verify` (spec 002) is true if a change touches a model, a seeded defect, a conformance test, a code
+    # file of the coverage list, or a conformance driver input (T093); then the job `verify` runs the formal checks.
     # Rules and tests: tools/checks/ci-changes.sh, tools/checks/test-ci-changes.sh.
     name: changes
     runs-on: ubuntu-latest
@@ -445,13 +453,17 @@ jobs:
   verify:
     # Formal verification (spec 002; FR-011, FR-023). Commands: tools/verification/Taskfile.yml.
     # One parallel job per part of `task verify:ci` (matrix `part`), so the pull request checks fit SC-004
-    # (10 min): tools (Python tool tests, coverage), models (Quint, model mutants), kani (proofs), kani-mutants,
-    # exhaustive (bounded exhaustive tests and their mutants), conformance (model traces against the code of each
-    # slice; PostgreSQL in Docker, Temporal CLI download), code-defects (seeded code defects). Local runs keep the
-    # parts in sequence.
+    # (10 min): tools (Python tool tests, coverage), models (Quint, model mutants), kani (proofs), kani-mutants-<group>
+    # (Kani mutants, mutants/kani.yaml `part`),
+    # exhaustive (bounded exhaustive tests and their mutants), conformance-<slice> (model traces against the code
+    # of one slice, a job each; the pinned PostgreSQL image in Docker or the pinned Temporal CLI, from verify:setup),
+    # code-defects-<slice> (the seeded code defects of one slice, code-mutants/<slice>), release-clean-<slice>
+    # (no release binary contains a seeded defect, FR-015a; one cold release build per job).
+    # Local runs keep the parts in sequence.
     # Each job always runs, so `image` can need `verify` (all parts). Its steps run only if `verify` of the
-    # `changes` job is true: a change to a model, a seeded defect, a conformance test, the tool, its pins, or a
-    # code file that tools/verification/properties.yaml names (rules: tools/checks/ci-changes.sh). Else the job
+    # `changes` job is true: a change to a model, a seeded defect, a conformance test, the tool, its pins, a
+    # code file that tools/verification/properties.yaml names, or a conformance driver input, e.g. test SQL,
+    # a slice Taskfile or Cargo.lock (rules: tools/checks/ci-changes.sh). Else the job
     # passes at once.
     # Gate: each part fails on its checks. verify:ci-tools also fails on a coverage gap (FR-011).
     name: verify-${{ matrix.part }}
@@ -464,11 +476,22 @@ jobs:
         include:
           - { part: tools, tools: python, rust: false }
           - { part: models, tools: python jdk quint apalache, rust: false }
-          - { part: kani, tools: python kani, rust: true }
-          - { part: kani-mutants, tools: python kani, rust: true }
-          - { part: exhaustive, tools: python, rust: true }
-          - { part: conformance, tools: python quint, rust: true }
-          - { part: code-defects, tools: python quint, rust: true }
+          - { part: kani, tools: python kani crates, rust: true }
+          - { part: kani-mutants-casing-run-id-blank, tools: python kani crates, rust: true }
+          - { part: kani-mutants-run-id-length, tools: python kani crates, rust: true }
+          - { part: kani-mutants-header-empty-token, tools: python kani crates, rust: true }
+          - { part: kani-mutants-token-text-last-byte, tools: python kani crates, rust: true }
+          - { part: exhaustive, tools: python crates, rust: true }
+          - { part: conformance-control-api, tools: python quint postgres crates, rust: true }
+          - { part: conformance-credential-broker, tools: python quint postgres crates, rust: true }
+          - { part: conformance-agent-runtime, tools: python quint temporal crates, rust: true }
+          - { part: code-defects-control-api, tools: python quint postgres crates, rust: true }
+          - { part: code-defects-credential-broker, tools: python quint postgres crates, rust: true }
+          - { part: code-defects-agent-runtime, tools: python quint temporal crates, rust: true }
+          - { part: release-clean-control-api, tools: python crates, rust: true }
+          - { part: release-clean-agent-runtime, tools: python crates, rust: true }
+          - { part: release-clean-credential-broker, tools: python crates, rust: true }
+          - { part: release-clean-cli, tools: python crates, rust: true }
     env:
       RUN: ${{ needs.changes.outputs.verify == 'true' }}
       PART: ${{ matrix.part }}
@@ -499,6 +522,7 @@ jobs:
           version: ${{ env.TASK_VERSION }}
           checksum: ${{ env.TASK_SHA256 }}
       # Fetches the pinned tools of this part (env block above) and checks each SHA-256 (exit 3 on a mismatch).
+      # Tool `crates` (T100): `cargo fetch --locked` per slice; the checks then build offline (CARGO_NET_OFFLINE).
       - if: env.RUN == 'true'
         env:
           VERIFY_TOOLS: ${{ matrix.tools }}
@@ -534,9 +558,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: control-api, context: services/control-api }
-          - { name: agent-runtime, context: services/agent-runtime }
-          - { name: credential-broker, context: services/credential-broker }
+          # binaries: the Rust service binaries in the image (Containerfile COPY --from=build); release-clean (T097).
+          - { name: control-api, context: services/control-api, binaries: /usr/local/bin/control-api }
+          - { name: agent-runtime, context: services/agent-runtime, binaries: /usr/local/bin/worker }
+          - { name: credential-broker, context: services/credential-broker, binaries: /usr/local/bin/credential-broker }
           - { name: agent-runner, context: services/agent-runtime/runner }
           - { name: ui, context: apps/ui }
           - { name: mock-model, context: tools/e2e/mock-model }
@@ -583,6 +608,25 @@ jobs:
         run: |
           "$RUNNER_TEMP/trivy" image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
             --ignorefile .trivyignore.yaml "$IMAGE"
+      # FR-015a (T097): no image contains a seeded defect. Copies each service binary out of the pushed image (by
+      # digest) and runs tools/verification/release_clean.sh on it. A hit fails the job before the digest artifact.
+      - name: Release-clean check of the image binaries
+        if: matrix.binaries != ''
+        env:
+          IMAGE: ${{ vars.IMAGE_REGISTRY }}/${{ vars.IMAGE_NAMESPACE }}/${{ matrix.name }}@${{ steps.build.outputs.digest }}
+          BINARIES: ${{ matrix.binaries }}
+        run: |
+          docker pull --quiet "$IMAGE"
+          cid="$(docker create "$IMAGE")"
+          trap 'docker rm "$cid" >/dev/null' EXIT
+          bins=()
+          for b in $BINARIES; do
+            out="$RUNNER_TEMP/release-clean/$(basename "$b")"
+            mkdir -p "$RUNNER_TEMP/release-clean"
+            docker cp "$cid:$b" "$out"
+            bins+=("$out")
+          done
+          tools/verification/release_clean.sh "${bins[@]}"
       - name: Image reference by digest
         env:
           REGISTRY: ${{ vars.IMAGE_REGISTRY }}

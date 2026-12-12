@@ -9,7 +9,7 @@
 Add formal verification for the tracer-bullet behaviour (spec 001) at three layers.
 Then map each check to a verification level: local, PR, weekly, dev, test, or prod.
 
-1. **Protocol proofs (US1)**: Quint models of the run store, the run tokens and audit, and the run workflow. One protocol model connects them. Apalache checks the safety properties and TLC checks the liveness properties, at the PR bounds (3 runs, limit 2, 2 restarts, 2 retries) and at double bounds each week.
+1. **Protocol proofs (US1)**: Quint models of the run store, the run tokens and audit, and the run workflow. One protocol model connects them. TLC (`quint verify --backend tlc`) checks the safety and the liveness properties, at the PR bounds (3 runs, limit 2, 2 restarts, 2 retries) and at double bounds each week.
 2. **Conformance (US2)**: model-based tests replay Quint traces against the real code (PostgreSQL store, SQL token functions, `RunWorkflow` on a local Temporal test server). A history checker shows that each replay history is a path of the model.
 3. **Function proofs (US3)**: Kani harnesses prove the `runId`, header, and sensitive-name rules for all inputs up to a stated size. Where Kani does not fit its budget (redaction, reason sanitizing, token format), bounded exhaustive tests check the same properties (spec FR-007, research.md R4).
 4. **Environment mapping (plan input)**: proofs run on the commit in CI, and promotion carries them to each environment. dev and test run heavy runtime checks: e2e runs, history validation, and probes. prod runs only light, read-only invariant probes (counts per property), next to the existing health checks.
@@ -22,7 +22,8 @@ Each property has a seeded defect that must make its check fail. Otherwise CI bl
 
 **Primary Dependencies**:
 
-- Quint CLI (npm), Apalache and TLC (JVM; a JDK is pinned at T001).
+- Quint CLI (npm), TLC (JVM; a JDK is pinned at T001). TLC runs from the pinned Apalache jar.
+  Tool decision: TLC checks safety and liveness. Apalache was too slow: run store, 3 runs, 8 steps took 164 s (2026-12-11; `tools/verification/README.md`, Model checks).
 - `quint-connect` and `itf` Rust crates (dev-dependencies only).
 - Kani (`cargo kani`); cargo-mutants (weekly only).
 - Existing: sqlx 0.9, temporalio-sdk 1.4 with the `testing` feature, proptest.
@@ -53,13 +54,13 @@ Each property has a seeded defect that must make its check fail. Otherwise CI bl
 | IV. Isolation | No change to sandboxes or NetworkPolicies. Proofs run in CI, not in sandboxes. | PASS | PASS |
 | V. Human control | No change to user control. The probe endpoint is internal and for operators. | PASS | PASS |
 | VI. Budgets | The probe timer adds a small idle cost per service: one indexed count query, `SELECT 1`, and (control-api) two Temporal describe calls, every 5 min by default. A task measures idle CPU and memory with and without the timers on dev, because test (and its evals gate) is undeployed; `service.yaml` budgets stay unless the measurement says otherwise. | PASS | PASS (measured by a Phase 6 task) |
-| VII. Test-first, observable | A seeded defect for each property comes before the property is marked proved. No live model calls. The probes emit a metric and logs without secrets. The constitution amendment adds formal checks (FR-020). | PASS | PASS |
+| VII. Test-first, observable | A seeded defect for each property comes before the property is marked proved. No live model calls. The probes emit a metric and logs without secrets. The constitution amendment adds formal checks (FR-020). One deviation is recorded in Complexity Tracking: FR-012a proves the protocol at 1 run only (amended 2026-12-12). The P-AUDIT-03 deviation is closed (T095): the broker sweeper ends old pending records, and a model check with seeded defects covers it. | PASS | PASS with a recorded deviation (FR-012a; Complexity Tracking); P-AUDIT-03 closed by T095 |
 | VIII. Externalized configuration | The probe interval and thresholds come from configuration. Probe SQL is in `queries/`. Each environment runs the same probe code; only the pipeline differs by level. | PASS | PASS |
 | IX. Vertical slices | Each slice owns its component model, its conformance test, and its probe. The root protocol model imports slice models; no slice imports root files. | PASS | PASS |
 | Constraints: environments | prod gets light checks only, and no synthetic runs. Test data and histories stay in their environment's CI artifacts. Prod promotion needs a weekly verify pass (FR-023). | PASS | PASS |
 | Workflow: ADR, Constitution Check | ADR-0021 supersedes ADR-0016 (proposed). The constitution goes 3.0.1 → 3.1.0 with its full amendment steps. | PASS | PASS |
 
-Result: no unjustified violation. Deviations from simpler options are in Complexity Tracking.
+Result: no unjustified violation. Deviations from simpler options, and the two Principle VII deviations, are in Complexity Tracking.
 
 ## Verification levels (environment mapping)
 
@@ -165,11 +166,21 @@ Checklist review (2026-12-11; the owner delegated these choices):
 7. A prod violation → an issue + an operator decision about a rollback; alerting waits for a telemetry backend.
 8. No bypass of the weekly gate; rerun it on demand.
 
+Decision of 2026-12-12 (FR-013, FR-014; T116):
+
+9. Each check has a memory budget besides its time budget: `memory_budget` in `tools/verification/bounds.yaml` (`pr` default 4 GiB, `full` default 6 GiB; an entry per check may raise it).
+   `run_check.py` sums the resident memory of the check processes. Above the budget it ends the check: result `timeout`, limit `memory`, exit 2.
+   A memory result is an environment result, apart from property results (FR-014). If less memory is available than the budget: the check does not start (`not_run`, exit 3).
+   Reason: the WSL VM of the developer machine ran out of memory twice on 2026-12-11 during model checks. A budget per check stops one check, not the machine.
+
 ## Complexity Tracking
 
 | Deviation | Why needed | Simpler alternative rejected because |
 | --- | --- | --- |
 | Two verification tool families (Quint + JVM checkers, Kani) instead of one | Protocol properties need interleavings and crashes; function properties need all byte inputs. Neither tool does both. | One tool only: Quint cannot check Rust functions; Kani cannot model a distributed protocol with restarts. |
 | Kani instead of Verus (ADR-0016, proposed) | Proofs on unchanged code, bounded by input size as the spec asks, with `str` support. | Verus: needs a rewrite inside `verus!` and has weak `str` support. ADR-0021 records the change. |
+| FR-012a: protocol properties proved at 1 run; 3 and 6 runs by random search only (T076, amended 2026-12-12) | TLC proves 1 run in 22 s; 2 runs exceed 6.8 million states after 240 s; 3 and 6 runs need days. | An abstraction model (1 run plus a counter of the others): a larger change of the run store model and its driver; kept as a later option. |
+| The audit sweeper: new product code in credential-broker (T095, owner decision 2026-12-12 "add a sweeper"; replaces the runtime-monitor decision of T074) although the spec adds "checks only" | P-AUDIT-03 needs a step that ends old `pending` records: without it the code does not ensure the property, and no sound model check exists. The sweeper (`internal/sweep.rs`, migration `0006`) ends each `pending` record older than `INVARIANT_MAX_PENDING_AGE_SECONDS` − `BROKER_AUDIT_SWEEP_INTERVAL_SECONDS` − 5 s with outcome `unknown_result`. `quint-safety-run-audit` checks P-AUDIT-03 under a timing assumption (a sweep each interval succeeds); `mbt-run-tokens` drives the real sweep; status `conformance_checked`. The probe still counts old records: it detects a broken assumption (broker or database down). | Keep P-AUDIT-03 as a runtime monitor without a formal check: a deviation from Constitution VII. Amend Principle VII: no reason to weaken the rule when a small step makes the property true. |
 | New runtime code in two services (probes and dependency health in control-api and credential-broker) although the spec adds "checks only" | The plan input asks for light checks in prod; the proofs alone cannot see platform or configuration drift. | Probe through direct SQL from an operator script: needs a database role that bypasses RLS and reads row data in prod. |
 | Root protocol model imports slice models | No duplicated state machine, so no drift between models. | A copy per level: two models of one component drift (the risk that US2 exists to remove). |
+| Slice tasks use files outside the slice (FR-017, Constitution IX): `conformance` and `test` call `../../tools/with-postgres.sh`; `conformance` and `kani` take Quint and cargo-kani from the verify cache of `task verify:setup` (`VERIFY_CACHE`, outside the checkout). Accepted 2026-12-12 (T092). | The script is test tooling, not slice code: it starts a throwaway PostgreSQL at the single pin (ADR-0011). The cache holds pinned, checksummed tools once per machine (FR-016). Each task also accepts its own input: a set `*_TEST_DATABASE_URL` skips the script; `quint` or `cargo kani` on `PATH` replaces the cache. A moved slice keeps its build, tests, and deploy; it supplies the database URL and the tools. | A copy of the script and of the tool setup in each slice: three copies of one pin and one checksum list drift. A tool install inside each slice: three downloads of the same JDK, Quint, and Kani. |

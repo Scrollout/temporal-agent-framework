@@ -43,6 +43,6 @@ module start_twice {
     P::wfTokenExpiresStep,
     P::wfLocalStep,
   }
-  action step = any { systemStep, P::apiLockStep, P::apiStopReadStep, P::workerRestart }
+  action step = any { systemStep, P::apiLockStep, P::apiStopReadStep, P::workerRestart, P::sandboxRequestStep }
   val P_REC_01 = P::P_REC_01
 }
