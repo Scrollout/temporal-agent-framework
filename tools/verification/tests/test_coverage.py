@@ -299,14 +299,18 @@ def test_committed_cred_properties_are_not_covered():
         assert p["checks"] == [] and p["mutants"] == [], p["id"]
 
 
-def test_committed_audit_03_status_is_not_a_check_claim():
-    """T074: P-AUDIT-03 has no formal check (the code keeps a record pending by design), so it is not_covered."""
+def test_committed_audit_03_has_a_model_check_and_a_seeded_defect():
+    """T095 (Constitution VII): the broker sweeper ends old pending records, so P-AUDIT-03 has a model check, a model
+    mutant, and the conformance check of the sweeper; it is no longer not_covered."""
     data = yaml.safe_load((TOOL_DIR / "properties.yaml").read_text(encoding="utf-8"))
     prop = next(p for p in data["properties"] if p["id"] == "P-AUDIT-03")
-    formal = {"model_safety", "model_liveness", "function_proof", "bounded_test", "conformance"}
-    kinds = {c["kind"] for c in data["checks"] if c["id"] in prop["checks"]}
-    if not kinds & formal:
-        assert prop["status"] == "not_covered"
+    kinds = {c["id"]: c["kind"] for c in data["checks"]}
+    assert "model_safety" in {kinds[c] for c in prop["checks"]}
+    assert "mbt-run-tokens" in prop["checks"] and "quint-mutants" in prop["checks"]
+    assert any(m.startswith("tools/verification/mutants/P-AUDIT-03/") for m in prop["mutants"])
+    assert prop["status"] != "not_covered"
+    assert {"pr", "weekly"} <= set(prop["levels"])
+    assert "services/credential-broker/internal/sweep.rs" in prop["code"]
 
 
 def test_readme_coverage_state_matches_properties():

@@ -4,7 +4,7 @@ title: "10. Quality Requirements"
 description: "arc42 section 10: all relevant quality requirements, refining the top quality goals with concrete scenarios."
 tags: [arc42, architecture, arc42-section-10]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-12T00:17:38Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-12T03:00:00Z" }
 sources:
   - id: constitution-v3-0-1
     resource: https://github.com/Scrollout/temporal-agent-framework/blob/1efef05c48e0b73284ecb5a3b0fb65e0b790ddf5/.specify/memory/constitution.md
@@ -67,6 +67,9 @@ sources:
     resource: "https://github.com/Scrollout/temporal-agent-framework/commit/1a427839260467caabc77a3806677d6410dcc7c8"
     title: "commit 1a42783: Quint models checked with TLC at pr bounds (143 s), 19 model mutants killed"
     last_modified: "2026-12-11T18:51:12+02:00"
+  - id: t095-sweeper
+    resource: "https://github.com/Scrollout/temporal-agent-framework/tree/002-after-merge/services/credential-broker"
+    title: "Working tree of 2026-12-12, not committed (spec 002 T095): audit sweeper internal/sweep.rs, migration 0006 (unknown_result), properties.yaml P-AUDIT-03 conformance_checked, plan.md Complexity Tracking; owner decision 2026-12-12 \"add a sweeper\""
   - id: spec-002
     resource: "https://github.com/Scrollout/temporal-agent-framework/blob/581b302f8230f025fce7194e6446b4505f2407fe/specs/002-formal-verification/spec.md"
     title: "spec 002 SC-001 to SC-004: properties proved or conformance-checked, seeded defects, PR checks under 10 min"
@@ -161,7 +164,7 @@ Status `proved` holds only within the bounds of its check; `bounded` is a bounde
 | P-TOKEN-02 | A token never allows more requests than its limit; a revoked or expired token allows none. | safety | conformance_checked |
 | P-AUDIT-01 | Each forwarded request has an audit record written before the forward. | safety | proved |
 | P-AUDIT-02 | A final audit outcome never changes. | safety | proved |
-| P-AUDIT-03 | No audit record stays `pending` longer than the configured age. | liveness | not covered (runtime monitor) |
+| P-AUDIT-03 | No audit record stays `pending` longer than the configured age. | liveness | conformance_checked |
 | P-WF-01 | Each run that ends eventually has its sandbox deleted and its token revoked. | liveness | proved |
 | P-WF-02 | No chunk reaches control-api after `reportState`. | safety | proved |
 | P-WF-03 | A replayed workflow step changes nothing. | safety | proved |
@@ -173,12 +176,12 @@ Status `proved` holds only within the bounds of its check; `bounded` is a bounde
 | P-CRED-01 | The credential, or a value derived from it, reaches only the credential broker and the model provider. | safety | not covered |
 | P-CRED-02 | Each flow of the dev network policies and service configuration is a flow of the information-flow model. | safety | not covered |
 
-Source: the coverage list at commit `2d116a2`. Counts: 21 properties; 13 `proved`, 4 `bounded`, 1 `conformance_checked`, 3 not covered.[^properties]
+Source: the coverage list at commit `2d116a2`, and for P-AUDIT-03 the uncommitted working tree of T095. Counts: 21 properties; 13 `proved`, 4 `bounded`, 2 `conformance_checked`, 2 not covered.[^properties][^t095-sweeper]
 
 * PR bounds: 3 runs, a run limit of 2, 2 worker restarts, 2 retries per step; weekly bounds double each.[^spec-002] The protocol properties are proved at 1 run; at the PR and weekly runs, a random search checks them and the run limit is proved (FR-012a, amended 2026-12-12).[^plan-deviations]
 * The bounds, reductions, and trusted assumptions are risks: [Risks and Technical Debts](11-risks-and-technical-debt.md).
 * P-TOKEN-02 is `conformance_checked`: its rule is SQL, so no model proves the code; the conformance check links the run-token model to the SQL.[^properties]
-* P-AUDIT-03 is a runtime monitor: the code does not end old `pending` records, so the broker invariant probe counts them; no formal check (owner decision 2026-12-12).[^plan-deviations]
+* P-AUDIT-03 is `conformance_checked` (T095, owner decision 2026-12-12 "add a sweeper"; it replaces the runtime-monitor decision of the same day).[^t095-sweeper][^plan-deviations] The credential-broker audit sweeper ends each `pending` record older than the configured age minus the sweep interval minus 5 s, with outcome `unknown_result`. A model check proves the property under a timing assumption (each sweep runs and succeeds); the conformance check drives the real sweep; the invariant probe detects a broken assumption.[^t095-sweeper]
 * P-CRED-01 and P-CRED-02 wait for the information-flow model (spec 002 User Story 4, deferred).[^properties]
 
 [^constitution-v3-0-1]: constitution v3.0.1 principles I, IV, V, VI, VII, IX: credential test, sandbox, control, budgets, test-first, slices
@@ -196,5 +199,6 @@ Source: the coverage list at commit `2d116a2`. Counts: 21 properties; 13 `proved
 [^plan]: plan.md Constitution Check IX: own Cargo projects, libs/telemetry by version tag
 [^properties]: properties.yaml at 2d116a2: 21 properties of spec 002 with source, checks, levels, status; 13 proved, 4 bounded, 1 conformance_checked (P-TOKEN-02), 3 not_covered
 [^plan-deviations]: spec 002 plan.md Complexity Tracking at ddcabcc: FR-012a amended (proof at 1 run, random search and run-limit proof at 3 and 6 runs), P-AUDIT-03 runtime monitor; owner decisions 2026-12-12
+[^t095-sweeper]: Working tree of 2026-12-12, not committed (spec 002 T095): audit sweeper internal/sweep.rs, migration 0006 (unknown_result), properties.yaml P-AUDIT-03 conformance_checked, plan.md Complexity Tracking; owner decision 2026-12-12 "add a sweeper"
 [^spec-002]: spec 002 SC-001 to SC-004: properties proved or conformance-checked, seeded defects, PR checks under 10 min
 [^us1-commit]: commit 1a42783: Quint models checked with TLC at pr bounds (143 s), 19 model mutants killed

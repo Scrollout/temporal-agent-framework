@@ -29,15 +29,18 @@ Sync Impact Report (amendment 3.1.0; approved)
      13 proved by Quint models (protocol properties at 1 run; the run limit and a random search at the
      pull request bounds; spec 002 FR-012a, amended 2026-12-12).
      4 bounded: P-FN-01 to P-FN-04, checked by Kani proofs and bounded exhaustive tests.
-     1 conformance_checked: P-TOKEN-02 (its rule is SQL; a conformance check links the model to it).
-     3 not_covered: P-AUDIT-03, P-CRED-01, P-CRED-02.
+     2 conformance_checked: P-TOKEN-02 and P-AUDIT-03 (their rules are SQL; a conformance check links the
+     model to them). P-AUDIT-03 since spec 002 T095 (the audit sweeper).
+     2 not_covered: P-CRED-01, P-CRED-02.
      Each covered property has a seeded defect that makes its check fail.
      Built in spec 002: the conformance checks of the run store, the run tokens, and RunWorkflow
      (User Story 2), the history checker, the runtime checks (run in dev; test is undeployed), the weekly run,
      and the prod gate.
   3. Open gaps, owned by spec 002 or a later feature:
-     - P-AUDIT-03 is a runtime monitor: an invariant probe, no formal check (status not_covered).
-       The code does not end old pending records. Owner decision 2026-12-12 (spec 002 plan.md, Complexity Tracking).
+     - CLOSED 2026-12-12 (spec 002, T095): P-AUDIT-03. The credential-broker audit sweeper ends old pending
+       records; a model check with seeded defects and the conformance check cover it (status conformance_checked).
+       Owner decision 2026-12-12, "add a sweeper"; it replaces the runtime-monitor decision (spec 002 plan.md,
+       Complexity Tracking).
      - The credential information flow of spec 001 (Principle I: an agent cannot read the credential)
        has no formal model yet. Spec 002 User Story 4 is deferred to a later feature (FR-008).
        Until then, the credential probe test stays the evidence; the coverage list shows P-CRED-* as not covered.

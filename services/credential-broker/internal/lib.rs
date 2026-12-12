@@ -13,6 +13,7 @@ pub mod config;
 pub mod health;
 pub mod invariants;
 mod proxy;
+pub mod sweep;
 mod tokens;
 
 use std::time::Duration;

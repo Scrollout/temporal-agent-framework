@@ -18,7 +18,7 @@ module forward_before_pending {
     Set("checked", "pending").contains(S::requests.get(q)),
     S::requests' = S::requests.set(q, "forwarded"),
     S::audit' = S::audit,
-    S::tokens' = S::tokens, S::consumed' = S::consumed,
+    S::tokens' = S::tokens, S::consumed' = S::consumed, S::keepClock,
   }
 
   action init = S::init
@@ -29,6 +29,8 @@ module forward_before_pending {
       S::beginUseFailsStep,
       nondet q = 1.to(REQUESTS).oneOf() all { mutant(q), S::track("forward", "", 0) },
       S::completeStep,
+      S::tickStep,
+      S::sweepStep,
     },
     S::ghost,
   }

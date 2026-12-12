@@ -4,8 +4,11 @@ title: "11. Risks and Technical Debts"
 description: "arc42 section 11: identified technical risks and technical debts, ordered by priority."
 tags: [arc42, architecture, arc42-section-11]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-12T00:17:38Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-12T03:00:00Z" }
 sources:
+  - id: t095-sweeper
+    resource: "https://github.com/Scrollout/temporal-agent-framework/tree/002-after-merge/services/credential-broker"
+    title: "Working tree of 2026-12-12, not committed (spec 002 T095): audit sweeper internal/sweep.rs, migration 0006 (unknown_result), properties.yaml P-AUDIT-03 conformance_checked, plan.md Complexity Tracking; owner decision 2026-12-12 \"add a sweeper\""
   - id: agent-sdk-overview
     resource: https://code.claude.com/docs/en/agent-sdk/overview
     title: "Agent SDK overview: third parties may not offer claude.ai login or rate limits"
@@ -122,7 +125,7 @@ The owner has not set the order of the debts. They are listed by their effect on
 | Run limit counts per owner, not per environment | FR-007b limits the running runs per environment ([Introduction and Goals](01-introduction-and-goals.md)). control-api counts the running runs under row-level security for `app.owner_id` and locks starts per owner, so the limit applies per owner.[^run-limit-queries] Until sign-in, one fixed owner from configuration owns all runs, so per owner equals per environment.[^adr-0017] The owner decided to keep the limit per owner until sign-in.[^owner-decision-run-limit] | With the sign-in feature: count across owners (e.g. a `SECURITY DEFINER` count function and one start lock), or restate FR-007b per owner. |
 | Real provider path first runs in prod | The constitution gives test an Anthropic API key ([Architecture Constraints](02-architecture-constraints.md)). The test broker sends the upstream to the mock model, with a random credential ([Deployment View](07-deployment-view.md)). The `x-api-key` path to the provider was not tested live.[^research-r4] So a fault in that path (header, upstream URL, key) shows first in prod. Recorded as a deviation in plan.md Complexity Tracking (task T191, option b).[^plan-test-credential] | Revisit before the first prod deploy: an opt-in live check in test (one short run through `api.anthropic.com` with the test API key, outside the default e2e path).[^plan-test-credential] |
 | No telemetry backend | The collector prints telemetry with a debug exporter. There is no backend and no retention.[^adr-0013] | Choose a backend in a later decision. |
-| Formal verification partly built | Built: the models, the Kani proofs and bounded exhaustive tests, the invariant probes, the conformance checks (User Story 2), the history checker, `verify:runtime`, the weekly full-bound run, and the prod gate on it.[^verify-readme-current] Open: P-AUDIT-03 is a runtime monitor without a formal check, because the code does not end old `pending` audit records; the protocol properties are proved at 1 run only (FR-012a, amended).[^plan-deviations] The credential information flow (P-CRED-01, P-CRED-02) has no check; User Story 4 is deferred. `verify:runtime` has not run in test, because test is undeployed.[^verify-readme-current] | Add a broker step that ends old `pending` records, then model P-AUDIT-03. Add the information-flow check in a later feature. Run `verify:runtime` in test after its redeploy.[^convergence-tasks] |
+| Formal verification partly built | Built: the models, the Kani proofs and bounded exhaustive tests, the invariant probes, the conformance checks (User Story 2), the history checker, `verify:runtime`, the weekly full-bound run, and the prod gate on it.[^verify-readme-current] Open: the protocol properties are proved at 1 run only (FR-012a, amended).[^plan-deviations] Closed by T095: P-AUDIT-03 has a model check and a conformance check, because the broker audit sweeper now ends old `pending` audit records.[^t095-sweeper] The credential information flow (P-CRED-01, P-CRED-02) has no check; User Story 4 is deferred. `verify:runtime` has not run in test, because test is undeployed.[^verify-readme-current] | Add the information-flow check in a later feature. Run `verify:runtime` in test after its redeploy.[^convergence-tasks] |
 
 [^agent-sdk-overview]: Agent SDK overview: third parties may not offer claude.ai login or rate limits
 [^constitution-extract]: constitution-extract.md header: extracted rules of draft v2.1.0 are not in force
@@ -137,6 +140,7 @@ The owner has not set the order of the debts. They are listed by their effect on
 [^verify-readme-current]: tools/verification README at 6c0a3c0: conformance (User Story 2), history checker, verify:runtime, weekly run, prod gate, dev results, coverage state of 2026-12-12
 [^convergence-tasks]: spec 002 tasks.md Phase 10 at a076f05: T095 (P-AUDIT-03 broker step or amendment), T096 (information-flow follow-up), T115 (test runtime level)
 [^plan-deviations]: spec 002 plan.md Complexity Tracking at ddcabcc: FR-012a amended (proof at 1 run), P-AUDIT-03 runtime monitor; owner decisions 2026-12-12
+[^t095-sweeper]: Working tree of 2026-12-12, not committed (spec 002 T095): audit sweeper internal/sweep.rs, migration 0006 (unknown_result), properties.yaml P-AUDIT-03 conformance_checked, plan.md Complexity Tracking; owner decision 2026-12-12 "add a sweeper"
 [^test-readme]: test README.md: undeployed, redeploy steps; services via ArgoCD; mock-model upstream, random key
 [^prod-readme]: prod README.md: move or undeploy dev first; Services steps (promote, Secrets, Applications)
 [^run-limit-queries]: queries/runs count_running.sql and lock_starts.sql: count under RLS, lock per owner

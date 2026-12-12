@@ -106,6 +106,15 @@ def update_sqlx(slice_dir: Path, before: dict[str, str]) -> None:
         (sqlx / f"query-{digest}.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
+def copy_slice(src: Path, dst: Path) -> None:
+    """Copy the working tree of a slice without `target/` and `node_modules/`, with new mtimes (T095).
+
+    The defects share one target directory. Cargo decides by mtime whether a crate is fresh: a copy with the old
+    mtimes let it reuse the build of an earlier defect (its patched code and its CARGO_MANIFEST_DIR). New mtimes
+    make Cargo rebuild the slice crate for each defect; the dependencies stay cached."""
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns("target", "node_modules"), copy_function=shutil.copy)
+
+
 def run(cmd: list[str], cwd: Path, env: dict, log) -> int:
     log.write(f"$ {' '.join(cmd)}\n")
     log.flush()
@@ -127,7 +136,7 @@ def check(defect: Defect, log_dir: Path) -> tuple[bool, str]:
         subprocess.run(["git", "worktree", "add", "--detach", "--quiet", str(wt), "HEAD"], cwd=ROOT,
                        check=True, capture_output=True)
         shutil.rmtree(wt / slice_rel)
-        shutil.copytree(ROOT / slice_rel, wt / slice_rel, ignore=shutil.ignore_patterns("target", "node_modules"))
+        copy_slice(ROOT / slice_rel, wt / slice_rel)
         for f in SHARED:
             shutil.copy2(ROOT / f, wt / f)
         rel_files = [f.removeprefix(slice_rel + "/") for f in files]

@@ -50,6 +50,8 @@ profiles:
       # run-tokens 6 / 618, run-audit 5 / 759, run-workflow 7 / 1520, run-workflow-legacy 19 / 1104,
       # run-lifecycle 50 / 2696 (proof and simulation), liveness-run-lifecycle 43 / 2231,
       # quint-mutants (19 mutants) 134 / 1770. verify:model total 143 s.
+      # T095 (P-AUDIT-03, clock and sweeper in the audit model), 2026-12-12: run-audit 10 s (full 113 s / 3.0 GiB),
+      # quint-mutants (21 mutants) 155 s, verify:model total 179 s.
       quint-safety-run-store: 1m
       quint-safety-run-limit: 1m
       quint-safety-run-tokens: 1m

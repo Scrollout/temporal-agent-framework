@@ -27,7 +27,7 @@ checks:
   - id: quint-safety-run-audit
     kind: model_safety
     task: task verify:model
-    properties: [P-AUDIT-01, P-AUDIT-02]
+    properties: [P-AUDIT-01, P-AUDIT-02, P-AUDIT-03]
   - id: quint-safety-run-workflow
     kind: model_safety
     task: task verify:model
@@ -47,7 +47,7 @@ checks:
   - id: quint-mutants
     kind: mutation
     task: task verify:mutants
-    properties: [P-RUN-01, P-RUN-02, P-RUN-03, P-LIMIT-01, P-CHUNK-01, P-CHUNK-02, P-TOKEN-01, P-TOKEN-02, P-AUDIT-01, P-AUDIT-02, P-WF-01, P-WF-02, P-WF-03, P-REC-01]
+    properties: [P-RUN-01, P-RUN-02, P-RUN-03, P-LIMIT-01, P-CHUNK-01, P-CHUNK-02, P-TOKEN-01, P-TOKEN-02, P-AUDIT-01, P-AUDIT-02, P-AUDIT-03, P-WF-01, P-WF-02, P-WF-03, P-REC-01]
   # User Story 3: Kani function proofs (kani.yaml, kani_check.py). The blocked checks of kani.yaml (kani-redact,
   # kani-sanitize-reason, kani-token-format) are not listed: they do not run, so they cover nothing.
   # Bounded exhaustive tests replace them (exhaustive.yaml, exhaustive_check.py; spec FR-007).
@@ -91,7 +91,7 @@ checks:
   - id: mbt-run-tokens
     kind: conformance
     task: task verify:conformance
-    properties: [P-TOKEN-01, P-TOKEN-02, P-AUDIT-01, P-AUDIT-02]
+    properties: [P-TOKEN-01, P-TOKEN-02, P-AUDIT-01, P-AUDIT-02, P-AUDIT-03]
   - id: mbt-run-workflow
     kind: conformance
     task: task verify:conformance
@@ -100,7 +100,7 @@ checks:
   - id: code-defects
     kind: mutation
     task: task verify:code-defects
-    properties: [P-RUN-01, P-TOKEN-02, P-WF-01, P-REC-01, P-AUDIT-01]
+    properties: [P-RUN-01, P-TOKEN-02, P-WF-01, P-REC-01, P-AUDIT-01, P-AUDIT-03]
   # User Story 2: history trace validation of the committed replay histories (history_trace.py).
   - id: history-trace
     kind: history_trace
@@ -316,30 +316,44 @@ properties:
     statement: No audit record stays pending longer than the configured age.
     kind: liveness
     source: specs/001-tracer-bullet/data-model.md#credentialuserecord-owner-credential-broker--audit-fr-014
-    checks: [probe-credential-broker]
+    checks: [quint-safety-run-audit, quint-mutants, mbt-run-tokens, code-defects, probe-credential-broker]
     code:
+      - services/credential-broker/migrations/0006_credential_use_sweep.sql
+      - services/credential-broker/queries/audit/end_stale.sql
+      - services/credential-broker/internal/sweep.rs
+      - services/credential-broker/internal/config.rs
       - services/credential-broker/queries/proxy/begin_use.sql
       - services/credential-broker/queries/proxy/complete_use.sql
       - services/credential-broker/internal/proxy/mod.rs
     mutants:
+      - tools/verification/mutants/P-AUDIT-03/sweep-at-max-age.qnt
+      - tools/verification/mutants/P-AUDIT-03/sweep-skips-forwarded.qnt
+      - tools/verification/code-mutants/credential-broker/sweep-age-in-minutes.patch
       - services/credential-broker/tests/integration/invariants.rs
-    levels: [dev, test, prod]
+    levels: [pr, weekly, dev, test, prod]
     bounds:
+      quint-safety-run-audit: >-
+        REQUESTS pr 3 (full 4); token check with any outcome; time in ticks: SWEEP_AGE 2, SWEEP_INTERVAL 2, configured
+        age 4 ticks (run_tokens.qnt, "Scaled constants"; the rule age <= SWEEP_AGE + SWEEP_INTERVAL does not depend on
+        the values). Timing assumption: a sweep at least each interval, and each sweep succeeds.
+      mbt-run-tokens: "conformance_traces of the profile (pr 1,000), 1 run, 3 requests; 1 tick = 60 s, sweep age 150 s"
+      code-defects: "conformance_traces of the profile (pr 1,000), as mbt-run-tokens"
       probe-credential-broker: >-
         Runtime probe, no state bound: each probe counts the pending records older than the configured age
-        (INVARIANT_MAX_PENDING_AGE_SECONDS, default 900 s, allowed 60 s to 7 days; internal/config.rs) at the time
-        of the probe. It reads the current table once per probe, so a record that is pending too long between two
-        probes and then completes is not seen. Reason: no model has a clock (see notes); the probe is the only check.
-    status: not_covered
+        (INVARIANT_MAX_PENDING_AGE_SECONDS, default 900 s; internal/config.rs) at the time of the probe. It reads the
+        current table once per probe. It detects a broken timing assumption (a sweeper that does not run or fails).
+    status: conformance_checked
     notes: >-
-      No formal check (deviation from Constitution VII, T074). The code does not ensure the property: a record
-      stays pending by design if the broker stops, or the completion fails, after the upstream call
-      (internal/proxy/mod.rs, "Error paths"). No step ends an old pending record. So a model with these
-      failure steps fails the property, and a model without them proves it only by assumption. The models
-      have no clock, so the configured age is not modelled. The broker invariant probe (probe-credential-broker)
-      detects a violation at runtime; it is no proof. Its seeded defect is a pending record older than the
-      configured age in the probe test old_pending_record_counts (tests/integration/invariants.rs, FR-015).
-      A formal check needs a code change first, e.g. a step that ends each pending record older than the age.
+      T095 (owner decision 2026-12-12, "add a sweeper"): the broker sweeper (internal/sweep.rs) ends each pending
+      record older than the sweep age with outcome unknown_result (end_stale_credential_uses, migration 0006). Sweep
+      age = INVARIANT_MAX_PENDING_AGE_SECONDS - BROKER_AUDIT_SWEEP_INTERVAL_SECONDS - 5 s (the sweep deadline), at
+      least 310 s (the longest wait of a live request); config.rs rejects other values. The model proves the
+      bounded-response form in ticks under a timing assumption: the sweeper timer sweeps at least once per interval
+      and each sweep succeeds. A broker or database outage breaks the assumption; the broker invariant probe
+      (probe-credential-broker) counts the old pending records then, at runtime. The rule is SQL, as for P-TOKEN-02:
+      the conformance check mbt-run-tokens drives the real sweep (steps tick and sweep) against the model, and its
+      seeded code defect sweep-age-in-minutes.patch must fail it. Model mutants: sweep-at-max-age (sweep age without
+      the interval) and sweep-skips-forwarded (the record of a request that reached the upstream stays pending).
 
   - id: P-WF-01
     statement: >-

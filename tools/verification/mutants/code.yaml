@@ -56,15 +56,18 @@ slices:
   - slice: credential-broker
     test: conformance_run_tokens
     database: CREDENTIAL_BROKER_TEST_DATABASE_URL
-    files: [internal/proxy/mod.rs]
+    files: [internal/proxy/mod.rs, internal/sweep.rs]
     # T081. The driver sends each proxy request of the model through the proxy router (tests/conformance/run_tokens.rs,
     # T079). Examined: the token check, the audit records, and the outcome of a request (handle, proxy, check_token,
     # record, begin_use, complete_use, classify_failure). The anchor `in`/`replace` keeps the path internal/proxy/ out.
     # Not examined: the request rewrite (has_body, upstream_url, upstream_headers, response_headers, is_hop_by_hop,
     # connection_tokens) and the metrics. The driver sends one fixed path with a chunked body and reads no header but
     # the credential; the unit tests of proxy/mod.rs and tests/contract/broker_api.rs cover them.
+    # T095: the steps tick and sweep call sweep::end_stale (the SQL sweep of the service). Not examined: SweepConfig::new
+    # (the driver passes the model's sweep age; the unit tests of sweep.rs and config.rs cover it), Sweeper::run_once
+    # and Sweeper::run (deadline, metric, log, timer; tests/integration/audit_sweep.rs covers them).
     examine: >-
-      \b(in|replace) (handle|proxy|check_token|record|begin_use|complete_use|classify_failure)\b
+      \b(in|replace) (handle|proxy|check_token|record|begin_use|complete_use|classify_failure|end_stale)\b
     exclude: '\btests::'
     allow:
       - mutant: 'internal/proxy/mod\.rs: delete ! in complete_use'
@@ -85,6 +88,8 @@ excluded:
     reason: No conformance driver calls it. kani-token-validation and kani-mutants check it (P-FN-03, P-FN-04).
   - file: services/credential-broker/internal/tokens/validate_exhaustive.rs
     reason: A bounded exhaustive test, not product code.
+  - file: services/credential-broker/internal/config.rs
+    reason: Startup configuration; the conformance driver passes the model's sweep age directly. The unit tests of config.rs check the sweep age rule (T095).
   - file: services/credential-broker/tests/integration/invariants.rs
     reason: A test, not product code.
   - file: services/agent-runtime/internal/activities/mod.rs

@@ -118,7 +118,7 @@ CHECKS: dict[str, dict] = {
     },
     "quint-safety-run-audit": {
         "kind": "model_safety", "model": RUN_TOKENS, "module": "run_tokens", "step": "stepAudit",
-        "properties": ["P-AUDIT-01", "P-AUDIT-02"],
+        "properties": ["P-AUDIT-01", "P-AUDIT-02", "P-AUDIT-03"],
         "consts": token_consts,
     },
     "quint-safety-run-workflow": {

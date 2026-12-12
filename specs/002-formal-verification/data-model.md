@@ -2,7 +2,7 @@
 
 **Feature**: [spec.md](spec.md) | **Research**: [research.md](research.md) | **Date**: 2026-12-11
 
-This feature stores no data in a service database, with one exception: the invariant probe functions are read-only.
+This feature stores no data in a service database. Exceptions: the invariant probe functions (read-only), and the audit sweeper of credential-broker (T095), which ends old `pending` audit records.
 The entities below are files in the repository and check results in CI.
 
 ## Property (file: `tools/verification/properties.yaml`, the coverage list, FR-010)
@@ -41,7 +41,7 @@ Validation: `task verify:coverage` fails in these cases:
 | P-TOKEN-02 | A token never allows more requests than its limit; a revoked or expired token allows none. | safety | pr, weekly, dev, test, prod |
 | P-AUDIT-01 | Each forwarded request has an audit record written before the forward. | safety | pr, weekly |
 | P-AUDIT-02 | A final audit outcome never changes. | safety | pr, weekly |
-| P-AUDIT-03 | No audit record stays `pending` longer than the configured age. | liveness | dev, test, prod |
+| P-AUDIT-03 | No audit record stays `pending` longer than the configured age. | liveness | pr, weekly, dev, test, prod |
 | P-WF-01 | Each run that ends, on any path and after any worker restart, eventually has its sandbox deleted and its token revoked. | liveness | pr, weekly, dev, test |
 | P-WF-02 | No chunk reaches control-api after `reportState` for the run. | safety | pr, weekly, dev, test |
 | P-WF-03 | A replayed workflow step changes nothing (idempotent activities). | safety | pr, weekly |
@@ -52,7 +52,7 @@ Validation: `task verify:coverage` fails in these cases:
 | P-FN-04 | The checked functions never panic, overflow, or read out of bounds, up to the bound. | function | pr, weekly |
 
 The `dev`, `test`, and `prod` levels of a property use its runtime form (invariant probe or history trace validation), not the proof.
-P-AUDIT-03 and P-WF-02 are listed in User Story 1 since the checklist review. P-AUDIT-03 is runtime-only (a runtime monitor; plan.md Complexity Tracking, T074): the code does not ensure it, so no formal check exists and its status is `not_covered`; its seeded defect is a `pending` record older than the configured age in the probe test (FR-015).
+P-AUDIT-03 and P-WF-02 are listed in User Story 1 since the checklist review. P-AUDIT-03 was runtime-only until T095 (runtime-monitor decision of T074, replaced 2026-12-12). Now the broker audit sweeper ends each `pending` record older than `INVARIANT_MAX_PENDING_AGE_SECONDS` − `BROKER_AUDIT_SWEEP_INTERVAL_SECONDS` − 5 s (outcome `unknown_result`; plan.md Complexity Tracking). `quint-safety-run-audit` checks it under a timing assumption, with seeded defects in `mutants/P-AUDIT-03/`; `mbt-run-tokens` drives the real sweep; its status is `conformance_checked`. The probe still counts old `pending` records: it detects a broken timing assumption (FR-015 seeded defect: the probe test).
 The run limit of P-LIMIT-01 is per owner. With one fixed owner, it equals the limit per environment (spec 001, FR-007b).
 
 ## Model (files: `*.qnt`)

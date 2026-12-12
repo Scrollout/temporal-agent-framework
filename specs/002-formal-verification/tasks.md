@@ -298,7 +298,7 @@ Task: "T035 [US3] Kani mutants in libs/telemetry/src/lib.rs"
 
 ## Phase 10: Convergence
 
-- [ ] T095 CRITICAL: Close the P-AUDIT-03 deviation from Principle VII: add a broker step that ends pending records older than the configured age, then model P-AUDIT-03 with a seeded defect; or amend Principle VII through the constitution amendment process (runtime-monitor decision of 2026-12-12, plan.md Complexity Tracking) per Constitution VII (contradicts)
+- [X] T095 CRITICAL: Close the P-AUDIT-03 deviation from Principle VII: add a broker step that ends pending records older than the configured age, then model P-AUDIT-03 with a seeded defect; or amend Principle VII through the constitution amendment process (runtime-monitor decision of 2026-12-12, plan.md Complexity Tracking) per Constitution VII (contradicts)
 - [ ] T096 CRITICAL: Track the P-CRED-01/02 information-flow check (User Story 4, FR-008) as the follow-up feature that closes the spec 001 Complexity Tracking row per Constitution VII (contradicts)
 - [X] T097 Run `tools/verification/release_clean.sh` on the binaries taken from each built image in the CI `image` job per FR-015a (partial)
 - [X] T098 Add the P-AUDIT-03 runtime-monitor gap to the Complexity Tracking of `specs/001-tracer-bullet/plan.md` per Constitution 3.1.0 migration plan item 5 (contradicts)

@@ -1,0 +1,1 @@
+SELECT p.prosecdef AS definer, pg_get_userbyid(p.proowner)::text AS owner, coalesce(array_to_string(p.proconfig, ','), '') AS config, coalesce(array_to_string(p.proacl, ','), '') AS acl FROM pg_proc AS p WHERE p.proname = 'end_stale_credential_uses'

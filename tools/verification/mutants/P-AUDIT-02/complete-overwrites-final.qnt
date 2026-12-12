@@ -18,7 +18,7 @@ module complete_overwrites_final {
     S::audit.get(q) != "",
     S::audit' = S::audit.set(q, outcome),
     S::requests' = if (S::requests.get(q) == "forwarded") S::requests.set(q, "done") else S::requests,
-    S::tokens' = S::tokens, S::consumed' = S::consumed,
+    S::tokens' = S::tokens, S::consumed' = S::consumed, S::keepClock,
   }
 
   action init = S::init
@@ -29,6 +29,8 @@ module complete_overwrites_final {
       S::beginUseFailsStep,
       S::forwardStep,
       nondet q = 1.to(REQUESTS).oneOf() nondet o = S::COMPLETE_OUTCOMES.oneOf() all { mutant(q, o), S::track("complete", "", 0) },
+      S::tickStep,
+      S::sweepStep,
     },
     S::ghost,
   }

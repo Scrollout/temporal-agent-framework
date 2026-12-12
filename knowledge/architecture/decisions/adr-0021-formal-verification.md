@@ -3,7 +3,7 @@ type: Architecture Decision
 title: "ADR-0021: Formal verification with Quint models, model-based conformance, Kani proofs, and environment levels"
 description: "Quint models checked with TLC prove the run lifecycle and run-token protocol at stated bounds, model-based tests link the models to the code, Kani proves small Rust functions with bounded exhaustive tests where Kani does not fit, and each environment runs runtime checks scaled to its role; this supersedes ADR-0016."
 tags: [adr, verification, quint, tlc, kani, conformance, security, testing]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-12T00:17:38Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-12T03:00:00Z" }
 sources:
   - id: spec
     resource: "https://github.com/Scrollout/temporal-agent-framework/blob/581b302f8230f025fce7194e6446b4505f2407fe/specs/002-formal-verification/spec.md"
@@ -78,6 +78,9 @@ sources:
     resource: "https://github.com/Scrollout/temporal-agent-framework/blob/2d116a2a54ea67194a8f7d22c1bc4d07e0688a32/tools/verification/properties.yaml"
     title: "properties.yaml at 2d116a2: P-AUDIT-03 not_covered, check probe-credential-broker, levels dev, test, prod; seeded defect in the probe test"
     last_modified: "2026-12-12T01:03:26+02:00"
+  - id: t095-sweeper
+    resource: "https://github.com/Scrollout/temporal-agent-framework/tree/002-after-merge/services/credential-broker"
+    title: "Working tree of 2026-12-12, not committed (spec 002 T095): audit sweeper internal/sweep.rs, migration 0006 (unknown_result), properties.yaml P-AUDIT-03 conformance_checked, model run_tokens.qnt (tick, sweep), plan.md Complexity Tracking; owner decision 2026-12-12 \"add a sweeper\""
   - id: adr-log
     resource: /log.md
     title: "Bundle log 2026-12-11: ADR-0021 added as draft (proposed), then accepted; ADR-0016 superseded"
@@ -330,7 +333,9 @@ owners above the run limit.[^research]
 * Built after this ADR was written (commits f7396a4, 03e448a, 9a51ad4): the conformance drivers and the history checker (User Story 2), `verify:runtime`,
   the prod gate in `promote.sh`, and the weekly workflow.[^plan]
 
-### P-AUDIT-03 as a runtime monitor (2026-12-12)
+### P-AUDIT-03 as a runtime monitor (2026-12-12; replaced the same day)
+
+* Replaced by the next section: the owner chose the sweeper later on 2026-12-12.[^t095-sweeper]
 
 * Decision: P-AUDIT-03 (no audit record stays `pending` longer than the configured age) is a
   runtime monitor, not a formal check. The project owner decided it on 2026-12-12.[^plan-deviations]
@@ -347,10 +352,22 @@ owners above the run limit.[^research]
 * The same day, the owner amended FR-012a: the protocol properties are proved at 1 run; at 3 and
   6 runs a random search checks them, and the run limit is proved.[^plan-deviations]
 
-### When to revisit
+### P-AUDIT-03 closed by the audit sweeper (2026-12-12, T095)
 
-* If a broker step ends old `pending` audit records: model P-AUDIT-03 with a seeded defect and
-  close the deviation.[^plan-deviations]
+* Decision: credential-broker gets an audit sweeper. It ends each `pending` record older than
+  the sweep age with the final outcome `unknown_result`. The project owner chose it on
+  2026-12-12 ("add a sweeper"). It replaces the runtime-monitor decision.[^t095-sweeper]
+* Sweep age: the configured age minus the sweep interval minus the 5 s sweep deadline, at least
+  310 s (the longest wait of a live request).[^t095-sweeper]
+* Check: the run-token model has a clock and a sweep step. TLC proves P-AUDIT-03 under a timing
+  assumption: a sweep runs at least once per interval, and each sweep succeeds. Two model mutants
+  and one code defect are seeded. The conformance check drives the real sweep.[^t095-sweeper]
+* Status: `conformance_checked`, as P-TOKEN-02: the rule is SQL.[^t095-sweeper]
+* Consequence: the Principle VII deviation of P-AUDIT-03 is closed. A broker or database outage
+  breaks the timing assumption; the invariant probe still counts old `pending` records, so it
+  detects that case at runtime.[^t095-sweeper]
+
+### When to revisit
 
 * If `quint-connect` changes its API: move the drivers to the `itf` crate.[^research]
 * If a newer Kani fits `redact`, `sanitize_reason`, or `format_token` in its budget: replace the
@@ -376,4 +393,5 @@ owners above the run limit.[^research]
 [^owner-acceptance]: Pull request #2, merged by the project owner 2026-12-11T22:12:21Z (merge commit 1679825): its body asked to approve ADR-0021 and constitution 3.1.0; the merge is that approval
 [^plan-deviations]: spec 002 plan.md Complexity Tracking at ddcabcc: P-AUDIT-03 runtime monitor, not a formal check; FR-012a amended (proof at 1 run); owner decisions 2026-12-12
 [^properties-audit]: properties.yaml at 2d116a2: P-AUDIT-03 not_covered, check probe-credential-broker, levels dev, test, prod; seeded defect in the probe test
+[^t095-sweeper]: Working tree of 2026-12-12, not committed (spec 002 T095): audit sweeper internal/sweep.rs, migration 0006 (unknown_result), properties.yaml P-AUDIT-03 conformance_checked, model run_tokens.qnt (tick, sweep), plan.md Complexity Tracking; owner decision 2026-12-12 "add a sweeper"
 [^adr-log]: Bundle log 2026-12-11: ADR-0021 added as draft (proposed), then accepted; ADR-0016 superseded

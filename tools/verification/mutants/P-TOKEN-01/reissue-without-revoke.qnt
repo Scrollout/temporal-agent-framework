@@ -18,7 +18,7 @@ module reissue_without_revoke {
     S::tokens.get(r).length() < MAX_ISSUES,
     S::tokens' = S::tokens.set(r, S::tokens.get(r).append(S::NO_TOKEN)),
     S::consumed' = S::consumed,
-    S::requests' = S::requests, S::audit' = S::audit,
+    S::requests' = S::requests, S::audit' = S::audit, S::keepClock,
   }
 
   action init = S::init

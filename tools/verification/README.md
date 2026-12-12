@@ -258,6 +258,8 @@ A plain Rust unit test in each slice checks the property of the Kani harness ins
   - credential-broker: the token SQL, and the model proxy router with a fake upstream and a canary credential (T079).
     At the forward, the audit record must be `pending` (P-AUDIT-01).
     A failed pending insert must give `503` and no upstream call.
+    Steps `tick` and `sweep` (T095, P-AUDIT-03): `tick` ages the pending records by 60 s; `sweep` runs the real
+    sweep (`sweep::end_stale`) with the model's sweep age plus half a tick.
 - agent-runtime: the real `RunWorkflow` on the Temporal CLI dev server of setup, with scripted fake activities,
   `stop` signals, and one worker restart per batch. No cluster and no model call.
   - Real time, no time-skipping server (T103): the pinned SDK has none, and no compared value depends on time.
@@ -423,11 +425,16 @@ It counts if it reaches `main` or an environment (SC-007).
 
 ## Coverage: current state
 
-User Story 1 set 14 properties to `proved`. User Story 3 set P-FN-01 to P-FN-04 to `bounded`. User Story 2 set P-TOKEN-02 to `conformance_checked` (its rule is SQL). Now: 21 properties: 13 proved, 4 bounded, 1 conformance_checked, 3 not_covered (2026-12-12, `task verify:coverage`).
-P-AUDIT-03 is `not_covered`: no formal check (T074, a deviation from Constitution VII).
-The code keeps a record `pending` by design if the broker stops after the upstream call; no step ends it.
-So no sound model check exists without a code change. The broker invariant probe detects a violation at runtime only.
+User Story 1 set 14 properties to `proved`. User Story 3 set P-FN-01 to P-FN-04 to `bounded`. User Story 2 set P-TOKEN-02 to `conformance_checked` (its rule is SQL). T095 set P-AUDIT-03 to `conformance_checked`. Now: 21 properties: 13 proved, 4 bounded, 2 conformance_checked, 2 not_covered (2026-12-12, `task verify:coverage`).
+P-AUDIT-03 is `conformance_checked` (T095, owner decision 2026-12-12: "add a sweeper"; it closes the T074 deviation).
+The broker sweeper (`internal/sweep.rs`) ends each `pending` record older than the sweep age (`unknown_result`).
+`quint-safety-run-audit` proves it in ticks under a timing assumption: a sweep each interval, and each sweep succeeds.
+Its seeded defects: two model mutants (`mutants/P-AUDIT-03/`) and the code defect `sweep-age-in-minutes.patch`.
+`mbt-run-tokens` drives the real sweep (rule in SQL, as P-TOKEN-02). The probe detects a broken timing assumption.
 P-CRED-01 and P-CRED-02 are `not_covered`: User Story 4 (information flow) is deferred (FR-008).
 P-TOKEN-02 is `conformance_checked`: the rule is SQL; the conformance check `mbt-run-tokens` links the model to it.
+T095 measurements (2026-12-12, warm caches): `quint-safety-run-audit` pr 10 s (179,528 states), full 113 s
+(5,197,618 states, 3.0 GiB); `task verify:model` 179 s; `task verify:model-mutants` 155 s (21 mutants);
+`task conformance` (credential-broker, 1,000 traces) 165 s, 0.8 GiB; defect `sweep-age-in-minutes` killed in 37 s.
 Each property with level dev, test, or prod has a runtime check (probe or history validation).
 `task verify:coverage` passes. `task verify:ci` (part `ci-tools`) fails on a coverage gap (FR-011).

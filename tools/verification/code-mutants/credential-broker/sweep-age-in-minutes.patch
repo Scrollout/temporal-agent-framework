@@ -1,0 +1,16 @@
+# Seeded code defect (spec 002, T095, SC-003). Header lines start with `#`; git apply skips them.
+# property: P-AUDIT-03
+# driver: task conformance (services/credential-broker, tests/conformance/run_tokens.rs, steps tick and sweep)
+# test: conformance_run_tokens
+# defect: end_stale_credential_uses reads the sweep age as minutes, not seconds: old pending records stay pending.
+--- a/services/credential-broker/migrations/0006_credential_use_sweep.sql
++++ b/services/credential-broker/migrations/0006_credential_use_sweep.sql
+@@ -43,7 +43,7 @@
+     SET outcome = 'unknown_result'
+     WHERE r.outcome = 'pending'
+       AND r.at < pg_catalog.now()
+-          - pg_catalog.make_interval(secs => end_stale_credential_uses.min_age_seconds);
++          - pg_catalog.make_interval(mins => end_stale_credential_uses.min_age_seconds);
+     GET DIAGNOSTICS ended = ROW_COUNT;
+     RETURN ended;
+ END

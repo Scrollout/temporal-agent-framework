@@ -24,8 +24,8 @@
     "branches": 83.5
   },
   "services/credential-broker": {
-    "lines": 86.5,
-    "branches": 85.3
+    "lines": 86.9,
+    "branches": 86.0
   },
   "tools/e2e/mock-model": {
     "lines": 87.2,

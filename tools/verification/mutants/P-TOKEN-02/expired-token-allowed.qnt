@@ -20,7 +20,7 @@ module expired_token_allowed {
       n <= S::tokens.get(r).length(),
       S::tokens' = if (ok) S::tokens.set(r, S::tokens.get(r).replaceAt(n - 1, t.with("count", t.count + 1))) else S::tokens,
       S::consumed' = if (ok) "ok" else if (S::valid(t)) "rejected_limit" else "rejected_token",
-      S::requests' = S::requests, S::audit' = S::audit,
+      S::requests' = S::requests, S::audit' = S::audit, S::keepClock,
     }
   }
 

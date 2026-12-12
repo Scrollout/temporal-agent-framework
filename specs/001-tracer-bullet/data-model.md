@@ -60,10 +60,10 @@
 | run_id | string | |
 | at | timestamp | |
 | upstream_status | integer | HTTP status from the provider. |
-| outcome | enum | `pending`, `forwarded`, `rejected_token`, `rejected_limit`, `upstream_error`, `client_error` (the client request body could not be read; no status). |
+| outcome | enum | `pending`, `forwarded`, `rejected_token`, `rejected_limit`, `upstream_error`, `client_error` (the client request body could not be read; no status), `unknown_result` (set by the audit sweeper on an old `pending` record; spec 002, T095). |
 
 - No credential value and no request or response body is stored.
-- The record is written as `pending` before the credential is forwarded (constitution I). It gets its final outcome once the result is known. A record that stays `pending` is a use with an unknown result.
+- The record is written as `pending` before the credential is forwarded (constitution I). It gets its final outcome once the result is known. A record that stays `pending` is a use with an unknown result. The audit sweeper ends it after the configured age with outcome `unknown_result` (spec 002, T095; P-AUDIT-03).
 
 ## Delegated credential (owner: credential-broker; not stored in a database)
 

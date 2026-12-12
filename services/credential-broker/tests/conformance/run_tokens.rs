@@ -36,6 +36,12 @@
 //!   `502`, or `400` and complete the record. Any other `complete` is another caller: the test
 //!   runs `complete_use.sql` on the record of the request (an unknown id if it has none), as the
 //!   model allows.
+//! - `tick` (T095): each pending record of the trace gets [`TICK_SECONDS`] older
+//!   (`tests/conformance/sql/age_pending.sql`, as the admin; the model has ticks, not a clock).
+//! - `sweep` (T095): the real sweep of the service (`credential_broker::sweep::end_stale`, the
+//!   function `end_stale_credential_uses`) with the sweep age `SWEEP_AGE` ticks plus half a tick,
+//!   so a record of `SWEEP_AGE` ticks stays and one of `SWEEP_AGE + 1` ticks ends
+//!   (`unknown_result`). A late completion of a swept record changes nothing.
 //! - At the end of a trace, the upstream answers each waiting request.
 //!
 //! Names (T080; spec US2 scenario 3): each code state and event that the test sees maps to a model
@@ -91,6 +97,7 @@ const REVOKE_BEGIN_USE: &str = include_str!("sql/revoke_begin_use.sql");
 const GRANT_BEGIN_USE: &str = include_str!("sql/grant_begin_use.sql");
 const TOKEN_STATE: &str = include_str!("sql/token_state.sql");
 const AUDIT_RECORDS: &str = include_str!("sql/audit_records.sql");
+const AGE_PENDING: &str = include_str!("sql/age_pending.sql");
 const SPEC: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/verification/run_tokens_mbt.qnt"
@@ -98,6 +105,10 @@ const SPEC: &str = concat!(
 const REQUEST_LIMIT: i32 = 2;
 const TOKEN_TTL_SECONDS: f64 = 3600.0;
 const REQUESTS: i64 = 3;
+/// One model tick in seconds (`tick`).
+const TICK_SECONDS: f64 = 60.0;
+/// `SWEEP_AGE` of run_tokens.qnt in ticks.
+const SWEEP_AGE_TICKS: u64 = 2;
 /// The canary credential of the proxy (FR-016). The upstream must see it, never a run token.
 const CREDENTIAL: &str = "canary-credential";
 /// The request id q of the model, in a header that the proxy forwards to the upstream.
@@ -122,6 +133,7 @@ const CODE_TO_MODEL: &[(&str, &str)] = &[
     ("audit::client_error", "client_error"),
     ("audit::rejected_token", "rejected_token"),
     ("audit::rejected_limit", "rejected_limit"),
+    ("audit::unknown_result", "unknown_result"),
     // HTTP statuses of the proxy: the step that ends the request.
     ("proxy::403", "requestCheck"),
     ("proxy::503", "beginUseFails"),
@@ -295,6 +307,8 @@ impl Driver for TokensDriver {
             beginUseFailsStep(q: i64) => self.begin_use_fails(q)?,
             forwardStep(q: i64) => self.forward(q)?,
             completeStep(q: i64, o: String) => self.complete(q, &o)?,
+            tickStep => self.tick()?,
+            sweepStep => self.sweep()?,
         })
     }
 }
@@ -697,6 +711,26 @@ impl TokensDriver {
         Ok(())
     }
 
+    /// `tick`: each pending record of the trace's requests gets one tick older.
+    fn tick(&mut self) -> Result {
+        let pattern = format!("{}-q%", self.run_id);
+        self.admin_sql(
+            AGE_PENDING,
+            vec![Bind::Text(pattern), Bind::Float(TICK_SECONDS)],
+        )?;
+        Ok(())
+    }
+
+    /// `sweep`: the sweep of the service, with the model's sweep age plus half a tick.
+    fn sweep(&mut self) -> Result {
+        let tick = Duration::from_secs_f64(TICK_SECONDS);
+        let min_age = tick * u32::try_from(SWEEP_AGE_TICKS)? + tick / 2;
+        let pool = self.pool.clone();
+        self.rt
+            .block_on(credential_broker::sweep::end_stale(&pool, min_age))?;
+        Ok(())
+    }
+
     fn observe(&self) -> Result<TokensState> {
         let mut tokens = Vec::new();
         for hash in &self.hashes {
@@ -916,6 +950,7 @@ fn each_code_state_and_event_has_a_name_in_the_model() {
         "rejected_limit",
         "upstream_error",
         "client_error",
+        "unknown_result",
     ] {
         model_name(&format!("audit::{outcome}")).expect("audit outcome");
     }

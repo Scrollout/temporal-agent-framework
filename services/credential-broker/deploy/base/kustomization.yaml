@@ -19,4 +19,8 @@ configMapGenerator:
       # in each environment. Interval at least 60 s.
       - INVARIANT_PROBE_INTERVAL_SECONDS=300
       - INVARIANT_MAX_PENDING_AGE_SECONDS=900
+      # Audit sweeper (spec 002, T095; P-AUDIT-03): ends pending audit records older than
+      # INVARIANT_MAX_PENDING_AGE_SECONDS - this interval - 5 s (here 835 s; at least 310 s). The same value in
+      # each environment. Allowed 10 s to 1 h.
+      - BROKER_AUDIT_SWEEP_INTERVAL_SECONDS=60
       - TELEMETRY_SERVICE_NAME=credential-broker

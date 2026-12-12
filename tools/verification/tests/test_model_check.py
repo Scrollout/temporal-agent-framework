@@ -68,3 +68,16 @@ def test_protocol_model_has_the_proxy_request_contract_action():
     # Each lifecycle mutant keeps the environment of its check.
     safety = (root / "tools/verification/mutants/P-REC-01/start-twice.qnt").read_text(encoding="utf-8")
     assert "P::sandboxRequestStep" in safety
+
+
+def test_audit_model_checks_the_pending_age_with_the_sweeper():
+    """T095: the audit check covers P-AUDIT-03; the model has a clock step, the sweeper step, and the property."""
+    import re as _re
+    assert "P-AUDIT-03" in model_check.CHECKS["quint-safety-run-audit"]["properties"]
+    root = Path(__file__).resolve().parents[3]
+    text = (root / model_check.RUN_TOKENS).read_text(encoding="utf-8")
+    assert _re.search(r"^\s*action sweep\b", text, _re.MULTILINE)
+    assert _re.search(r"^\s*action tick\b", text, _re.MULTILINE)
+    assert _re.search(r"^\s*val P_AUDIT_03\b", text, _re.MULTILINE)
+    audit = _re.search(r"action stepAudit = all \{.*?\n  \}", text, _re.DOTALL)[0]
+    assert "sweepStep" in audit and "tickStep" in audit

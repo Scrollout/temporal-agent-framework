@@ -63,6 +63,10 @@ name = "invariants"
 path = "tests/integration/invariants.rs"
 
 [[test]]
+name = "audit_sweep"
+path = "tests/integration/audit_sweep.rs"
+
+[[test]]
 name = "invariants_api"
 path = "tests/contract/invariants_api.rs"
 

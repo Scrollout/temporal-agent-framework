@@ -73,6 +73,12 @@ const UNKNOWN_RUN_ID: &str = "unknown";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Idle time between two reads of the upstream body. Streams are not cut by a total timeout.
 const READ_TIMEOUT: Duration = Duration::from_secs(300);
+/// The longest time a request keeps its audit record `pending` once its body is sent, if the
+/// broker and the database work: the connect timeout plus the read timeout of the upstream
+/// headers. The record is completed at the headers. The audit sweeper (`crate::sweep`) ends only
+/// older records; a client that sends its body slower can get `unknown_result`.
+pub(crate) const LONGEST_PENDING_USE: Duration =
+    Duration::from_secs(CONNECT_TIMEOUT.as_secs() + READ_TIMEOUT.as_secs());
 
 /// Run-token rejection (contract §3, T202). The runner matches this message: change it only with
 /// the runner (`services/agent-runtime/runner/src/model.ts`).

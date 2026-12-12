@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Ends each 'pending' audit record older than the sweep age (spec 002, T095; P-AUDIT-03): outcome\n-- 'unknown_result'. Returns the number of records it ended. Function end_stale_credential_uses\n-- (migration 0006). $1 sweep age in seconds (SweepConfig.min_age).\nSELECT end_stale_credential_uses($1) AS \"ended!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ended!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "7d852a7de57f8ebeac6e71b0c3c3473f91b968189754f215dd0fe752101d8a9b"
+}
