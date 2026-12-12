@@ -79,8 +79,9 @@ sources:
     title: "properties.yaml at 2d116a2: P-AUDIT-03 not_covered, check probe-credential-broker, levels dev, test, prod; seeded defect in the probe test"
     last_modified: "2026-12-12T01:03:26+02:00"
   - id: t095-sweeper
-    resource: "https://github.com/Scrollout/temporal-agent-framework/tree/002-after-merge/services/credential-broker"
-    title: "Working tree of 2026-12-12, not committed (spec 002 T095): audit sweeper internal/sweep.rs, migration 0006 (unknown_result), properties.yaml P-AUDIT-03 conformance_checked, model run_tokens.qnt (tick, sweep), plan.md Complexity Tracking; owner decision 2026-12-12 \"add a sweeper\""
+    resource: "https://github.com/Scrollout/temporal-agent-framework/commit/74a5a3a039427918d6e5c7a4362e46360653af8f"
+    title: "commit 74a5a3a (spec 002 T095): audit sweeper internal/sweep.rs, migration 0006 (unknown_result), properties.yaml P-AUDIT-03 conformance_checked, model run_tokens.qnt (tick, sweep), plan.md Complexity Tracking; owner decision 2026-12-12 \"add a sweeper\""
+    last_modified: "2026-12-12T09:46:39+02:00"
   - id: adr-log
     resource: /log.md
     title: "Bundle log 2026-12-11: ADR-0021 added as draft (proposed), then accepted; ADR-0016 superseded"
@@ -393,5 +394,5 @@ owners above the run limit.[^research]
 [^owner-acceptance]: Pull request #2, merged by the project owner 2026-12-11T22:12:21Z (merge commit 1679825): its body asked to approve ADR-0021 and constitution 3.1.0; the merge is that approval
 [^plan-deviations]: spec 002 plan.md Complexity Tracking at ddcabcc: P-AUDIT-03 runtime monitor, not a formal check; FR-012a amended (proof at 1 run); owner decisions 2026-12-12
 [^properties-audit]: properties.yaml at 2d116a2: P-AUDIT-03 not_covered, check probe-credential-broker, levels dev, test, prod; seeded defect in the probe test
-[^t095-sweeper]: Working tree of 2026-12-12, not committed (spec 002 T095): audit sweeper internal/sweep.rs, migration 0006 (unknown_result), properties.yaml P-AUDIT-03 conformance_checked, model run_tokens.qnt (tick, sweep), plan.md Complexity Tracking; owner decision 2026-12-12 "add a sweeper"
+[^t095-sweeper]: commit 74a5a3a (spec 002 T095): audit sweeper internal/sweep.rs, migration 0006 (unknown_result), properties.yaml P-AUDIT-03 conformance_checked, model run_tokens.qnt (tick, sweep), plan.md Complexity Tracking; owner decision 2026-12-12 "add a sweeper"
 [^adr-log]: Bundle log 2026-12-11: ADR-0021 added as draft (proposed), then accepted; ADR-0016 superseded

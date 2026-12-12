@@ -7,8 +7,9 @@ status: draft
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-12T03:00:00Z" }
 sources:
   - id: t095-sweeper
-    resource: "https://github.com/Scrollout/temporal-agent-framework/tree/002-after-merge/services/credential-broker"
-    title: "Working tree of 2026-12-12, not committed (spec 002 T095): audit sweeper internal/sweep.rs, migration 0006 (unknown_result), properties.yaml P-AUDIT-03 conformance_checked, plan.md Complexity Tracking; owner decision 2026-12-12 \"add a sweeper\""
+    resource: "https://github.com/Scrollout/temporal-agent-framework/commit/74a5a3a039427918d6e5c7a4362e46360653af8f"
+    title: "commit 74a5a3a (spec 002 T095): audit sweeper internal/sweep.rs, migration 0006 (unknown_result), properties.yaml P-AUDIT-03 conformance_checked, plan.md Complexity Tracking; owner decision 2026-12-12 \"add a sweeper\""
+    last_modified: "2026-12-12T09:46:39+02:00"
   - id: agent-sdk-overview
     resource: https://code.claude.com/docs/en/agent-sdk/overview
     title: "Agent SDK overview: third parties may not offer claude.ai login or rate limits"
@@ -140,7 +141,7 @@ The owner has not set the order of the debts. They are listed by their effect on
 [^verify-readme-current]: tools/verification README at 6c0a3c0: conformance (User Story 2), history checker, verify:runtime, weekly run, prod gate, dev results, coverage state of 2026-12-12
 [^convergence-tasks]: spec 002 tasks.md Phase 10 at a076f05: T095 (P-AUDIT-03 broker step or amendment), T096 (information-flow follow-up), T115 (test runtime level)
 [^plan-deviations]: spec 002 plan.md Complexity Tracking at ddcabcc: FR-012a amended (proof at 1 run), P-AUDIT-03 runtime monitor; owner decisions 2026-12-12
-[^t095-sweeper]: Working tree of 2026-12-12, not committed (spec 002 T095): audit sweeper internal/sweep.rs, migration 0006 (unknown_result), properties.yaml P-AUDIT-03 conformance_checked, plan.md Complexity Tracking; owner decision 2026-12-12 "add a sweeper"
+[^t095-sweeper]: commit 74a5a3a (spec 002 T095): audit sweeper internal/sweep.rs, migration 0006 (unknown_result), properties.yaml P-AUDIT-03 conformance_checked, plan.md Complexity Tracking; owner decision 2026-12-12 "add a sweeper"
 [^test-readme]: test README.md: undeployed, redeploy steps; services via ArgoCD; mock-model upstream, random key
 [^prod-readme]: prod README.md: move or undeploy dev first; Services steps (promote, Secrets, Applications)
 [^run-limit-queries]: queries/runs count_running.sql and lock_starts.sql: count under RLS, lock per owner
