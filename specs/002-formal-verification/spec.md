@@ -39,6 +39,10 @@ A **counterexample** is a step-by-step sequence of events that breaks a property
 - Q (checklist review): What happens on an invariant violation in prod? → A: The probe command after each promotion is the trigger: exit 1 → the operator opens an issue and decides about a rollback. Alerting waits for a telemetry backend (ADR-0013).
 - Q (checklist review): Can a prod promotion bypass a weekly run that failed because of a tool problem? → A: No. The operator starts the weekly run again on demand.
 
+### Session 2026-12-12
+
+- Q (convergence): How does P-AUDIT-03 (no record stays `pending` too long) get a formal check? → A: Add a credential-broker sweeper that ends `pending` records older than a configured age; model it and check it by conformance. This is the one runtime change of this feature.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Prove the run lifecycle and run token protocol (Priority: P1)
@@ -61,7 +65,7 @@ Properties in scope (each one is from `specs/001-tracer-bullet/data-model.md` or
 - Each run that ends (any final state, any failure path, after any worker restart) eventually has its sandbox deleted and its token revoked.
 - Each run that control-api stores eventually gets a workflow or a final state (reconciler), with no duplicate workflow.
 - Each forwarded model request has an audit record that was written before the forward; a final audit outcome never changes.
-- No audit record stays `pending` longer than a configured age (runtime check only).
+- No audit record stays `pending` longer than a configured age. The credential-broker audit sweeper ends older `pending` records (outcome `unknown_result`); a model check and conformance check cover it, and the invariant probe checks it at runtime (amended 2026-12-12).
 - No output chunk reaches control-api after the workflow reported the final state of its run.
 
 The run limit is per owner. Until sign-in exists, one fixed owner holds all runs, so the limit per owner equals the limit per environment (spec 001, FR-007b).
@@ -246,7 +250,7 @@ The check fails and shows the path from the credential to the log.
 - **The UI is out of scope** for proofs. Its behaviour is covered by its existing browser tests.
 - **Methods are chosen in the plan**: this spec does not select a language or a tool. The plan selects the methods per story and records them as an architecture decision (FR-018).
 - **Users of this feature** are the maintainers and security reviewers of the framework.
-- **No change to runtime behaviour**: this feature adds checks only. The invariant probes and the dependency health checks (FR-022) add read-only queries, an internal endpoint, and metrics; they do not change a run. If a check finds a defect: the fix is a separate change with its own test.
+- **No change to runtime behaviour**: this feature adds checks only, with one exception: the credential-broker audit sweeper, which ends `pending` audit records older than a configured age (decision of 2026-12-12, so that P-AUDIT-03 has a formal check). The invariant probes and the dependency health checks (FR-022) add read-only queries, an internal endpoint, and metrics; they do not change a run. If a check finds a defect: the fix is a separate change with its own test.
 - **Same artifact everywhere**: each environment runs the image digest that CI verified. Environments differ only by configuration.
 - **Threat model**: the main threat is a change that adds a defect. The second is drift in platform or configuration, seen by the runtime checks. A malicious maintainer is out of scope.
 - **Accepted disclosure**: the probe counts are aggregate values on an internal endpoint. They can show, e.g., that some owner is above the run limit. This is accepted.
