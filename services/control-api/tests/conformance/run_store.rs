@@ -14,6 +14,14 @@
 //!   run id is not yet returned to any caller, so no call can name it: the test sends no call for
 //!   it (the model steps on it change nothing).
 //! - `appendChunk`: `append_chunks` with one chunk. `setFinal`: `set_final_state`.
+//!   Wake-up (weekly code mutants, `append_chunks` line `inserted > 0`): the driver listens on the
+//!   channel of the run (`run_channel`, as the event streams do) on its own connection. A stored
+//!   chunk must wake the listeners of the run; an append that stores nothing (a known seq, a
+//!   final or unknown run) must not. After the append, the driver sends a marker notification
+//!   and reads up to it: PostgreSQL delivers notifications in commit order.
+//!   Malformed id (weekly code mutants, `is_uuid`): each append step also appends to the run id
+//!   with its last digit replaced by `g` (36 characters, not a UUID). The store must treat it as
+//!   unknown (`NotFound`), as for a path id of a client, without a database error.
 //! - `stopRead`, `stopWrite`: the two store calls of `internal/http/stop.rs` (read, then
 //!   `set_final_state(stopped)`).
 //! - `reconcileScan`, `reconcileEnd` (T079): one pass of the real reconciler
@@ -45,12 +53,20 @@
 //! in trace order, no retries. Each trace uses its own owner and new run ids, so traces share no
 //! row. The model has no clock; `ended_at` is compared with its first value only. A differing
 //! step is run again with the same seed on a new database before it is reported.
-//! Report: the seed, the trace, the failing step, the trace length so far, the action sequence,
-//! the model state, and the observed state.
+//! Report: the seed, the batch and its seed, the trace, the failing step, the trace length so far,
+//! the action sequence, the model state, and the observed state.
+//!
+//! Batches (weekly run 48971489454): `quint run` holds all its traces in its JavaScript heap, about
+//! 1 MiB per trace of this model (1,000 traces: 1.2 GiB resident). At 10,000 traces (`full`) it
+//! hit the heap limit of Node (about 4 GiB) before trace 0. So the test asks Quint for at most
+//! `CONFORMANCE_QUINT_BATCH` traces per call and replays each batch with the same driver and
+//! database. Batch 0 uses the seed itself, so a run of up to one batch replays the same traces as
+//! one call; batch k uses a seed derived from it ([`batch_seed`]). `QUINT_SEED` repeats all batches.
 //!
 //! Setup: `CONTROL_API_TEST_DATABASE_URL` (superuser URL; `task conformance` starts a throwaway
 //! PostgreSQL), and `quint` on `PATH` (`task verify:setup`). Environment: `CONFORMANCE_TRACES`
-//! (default 1000, SC-003), `CONFORMANCE_STEPS` (default 25), `QUINT_SEED` (default: random).
+//! (default 1000, SC-003), `CONFORMANCE_STEPS` (default 25), `CONFORMANCE_QUINT_BATCH` (default
+//! 1000), `QUINT_SEED` (default: random).
 //! The test is `#[ignore]`: `task conformance` runs it, `cargo test` does not need Quint.
 
 use std::cell::RefCell;
@@ -65,6 +81,7 @@ use std::time::Duration;
 use control_api::reconcile::{ReconcileReport, reconcile_once};
 use control_api::store::{
     AppendOutcome, FinalOutcome, FinalState, RunState, RunStore, StartOutcome, StoreError,
+    run_channel,
 };
 use control_api::{
     DescribeFuture, RunWorkflowInput, StartError, StartFuture, Started, StopFuture,
@@ -74,10 +91,16 @@ use quint_connect::runner::{self, RunConfig};
 use quint_connect::{Driver, Result, State, Step, switch};
 use serde::Deserialize;
 use sqlx::migrate::Migrator;
-use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
+use sqlx::postgres::{PgConnectOptions, PgListener, PgPool, PgPoolOptions};
 use sqlx::{Connection, PgConnection};
 
 const CREATE_DATABASE: &str = include_str!("../integration/sql/create_database.sql");
+/// The notification of the store (`notify` in internal/store): the marker of the wake-up check.
+const NOTIFY: &str = include_str!("../../queries/runs/notify.sql");
+/// The channel of the marker notification: no run channel has this name.
+const MARKER: &str = "conformance_marker";
+/// The longest wait for the marker notification.
+const MARKER_WAIT: Duration = Duration::from_secs(10);
 const SPEC: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/verification/run_store_mbt.qnt"
@@ -178,6 +201,17 @@ struct StoreState {
     runs: BTreeMap<String, RunView>,
     #[serde(rename = "run_store_mbt::run_store::chunks")]
     chunks: BTreeMap<String, BTreeMap<i64, String>>,
+}
+
+/// The driver of one batch: the same driver for all batches of a replay (see "Batches").
+impl State<&mut StoreDriver> for StoreState {
+    fn from_driver(driver: &&mut StoreDriver) -> Result<Self> {
+        <Self as State<StoreDriver>>::from_driver(driver)
+    }
+
+    fn from_spec(value: itf::Value) -> Result<Self> {
+        <Self as State<StoreDriver>>::from_spec(value)
+    }
 }
 
 impl State<StoreDriver> for StoreState {
@@ -392,6 +426,26 @@ struct StoreDriver {
     passes: BTreeMap<String, Pass>,
     /// The connection of the runtime role: the own pool of a pass with a store fault.
     db: PgConnectOptions,
+    /// Own connection of the runtime role that listens on [`MARKER`] and, during an append, on
+    /// the channel of the run (wake-up check).
+    listener: Option<PgListener>,
+}
+
+impl Drop for StoreDriver {
+    /// The listener and the open passes end their connections in the runtime.
+    fn drop(&mut self) {
+        let _runtime = self.rt.enter();
+        self.passes.clear();
+        drop(self.listener.take());
+    }
+}
+
+impl Driver for &mut StoreDriver {
+    type State = StoreState;
+
+    fn step(&mut self, step: &Step) -> Result {
+        (**self).step(step)
+    }
 }
 
 impl Driver for StoreDriver {
@@ -512,18 +566,37 @@ impl StoreDriver {
             return Ok(());
         }
         let id = self.id(&r);
-        let outcome = self.block(self.store.append_chunks(
-            &self.owner,
-            &id,
-            &[(s, format!("text-{t}"))],
-        ))?;
+        let chunk = [(s, format!("text-{t}"))];
+        let channel = run_channel(&id);
+        let rt = self.rt.clone();
+        let listener = self.listener.as_mut().expect("the listener of the driver");
+        rt.block_on(listener.listen(&channel))?;
+        let outcome = rt.block_on(self.store.append_chunks(&self.owner, &id, &chunk))?;
+        let woke = rt.block_on(woken(listener, &channel))?;
+        rt.block_on(listener.unlisten(&channel))?;
         model_of("AppendOutcome", &outcome)?;
-        if let AppendOutcome::Appended { inserted } = outcome {
-            anyhow::ensure!(
-                (0..=1).contains(&inserted),
-                "append stored {inserted} chunks"
-            );
-        }
+        let stored = match outcome {
+            AppendOutcome::Appended { inserted } => {
+                anyhow::ensure!(
+                    (0..=1).contains(&inserted),
+                    "append stored {inserted} chunks"
+                );
+                inserted > 0
+            }
+            AppendOutcome::Ended | AppendOutcome::NotFound => false,
+        };
+        anyhow::ensure!(
+            woke == stored,
+            "append_chunks: a stored chunk must wake the listeners of the run, and only then \
+             (stored: {stored}, woken: {woke})"
+        );
+        // A malformed id is an unknown run (`is_uuid`), never a database error.
+        let malformed = format!("{}g", &id[..id.len() - 1]);
+        let outcome = self.block(self.store.append_chunks(&self.owner, &malformed, &chunk));
+        anyhow::ensure!(
+            matches!(outcome, Ok(AppendOutcome::NotFound)),
+            "append_chunks with the malformed id {malformed:?}: {outcome:?}, expected NotFound"
+        );
         Ok(())
     }
 
@@ -698,6 +771,26 @@ impl StoreDriver {
     }
 }
 
+/// True if the run channel got a notification since the last call: sends the marker
+/// notification, then reads each notification up to it (commit order).
+async fn woken(listener: &mut PgListener, channel: &str) -> Result<bool> {
+    sqlx::query(NOTIFY) // sql-check: allow runs the notify query of the store (queries/runs/notify.sql) via include_str!
+        .bind(MARKER)
+        .fetch_one(&mut *listener)
+        .await?;
+    let mut woke = false;
+    loop {
+        let notification = tokio::time::timeout(MARKER_WAIT, listener.recv())
+            .await
+            .map_err(|_| anyhow::anyhow!("no marker notification within {MARKER_WAIT:?}"))??;
+        match notification.channel() {
+            MARKER => return Ok(woke),
+            c if c == channel => woke = true,
+            _ => {}
+        }
+    }
+}
+
 /// A new database with the migrations, and a store that connects as `control_api_runtime`; also
 /// the connection options of that role.
 async fn new_store() -> (RunStore, PgConnectOptions) {
@@ -749,7 +842,29 @@ fn seed() -> String {
         .unwrap_or_else(runner::gen_random_seed)
 }
 
-/// Replays `traces` traces of the model with `seed`. Returns the failure report, if any.
+/// The Quint seed of batch `batch` of a replay with `seed` (see "Batches"): `seed` itself for
+/// batch 0, else a SplitMix64 mix of the seed number plus the batch, as a decimal below 2^31.
+/// `seed`: decimal or `0x` hex (quint-connect); other text: its FNV-1a hash.
+fn batch_seed(seed: &str, batch: usize) -> String {
+    if batch == 0 {
+        return seed.to_owned();
+    }
+    let base = match seed.strip_prefix("0x") {
+        Some(hex) => u64::from_str_radix(hex, 16).ok(),
+        None => seed.parse().ok(),
+    }
+    .unwrap_or_else(|| {
+        seed.bytes().fold(0xcbf2_9ce4_8422_2325, |h: u64, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        })
+    });
+    let mut z = base.wrapping_add((batch as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    ((z ^ (z >> 31)) & 0x7fff_ffff).to_string()
+}
+
+/// Replays `traces` traces of the model with `seed`, in batches of `CONFORMANCE_QUINT_BATCH`. Returns the failure report, if any.
 fn replay(seed: &str, traces: usize, steps: usize) -> Option<String> {
     let rt = Rc::new(
         tokio::runtime::Builder::new_current_thread()
@@ -758,8 +873,18 @@ fn replay(seed: &str, traces: usize, steps: usize) -> Option<String> {
             .expect("runtime"),
     );
     let (store, db) = rt.block_on(new_store());
+    let listener = rt.block_on(async {
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(db.clone())
+            .await?;
+        let mut listener = PgListener::connect_with(&pool).await?;
+        listener.listen(MARKER).await?;
+        anyhow::Ok(listener)
+    });
+    let listener = listener.expect("listen as control_api_runtime");
     let log = Rc::new(RefCell::new(Log::default()));
-    let driver = StoreDriver {
+    let mut driver = StoreDriver {
         rt,
         store,
         log: log.clone(),
@@ -771,23 +896,37 @@ fn replay(seed: &str, traces: usize, steps: usize) -> Option<String> {
         stop_pending: BTreeSet::new(),
         passes: BTreeMap::new(),
         db,
+        listener: Some(listener),
     };
-    let config = runner::Config {
-        test_name: "run_store conformance".to_owned(),
-        gen_config: RunConfig {
-            spec: SPEC.to_owned(),
-            main: Some("run_store_mbt".to_owned()),
-            init: None,
-            step: None,
-            max_samples: Some(traces),
-            max_steps: Some(steps),
-            seed: seed.to_owned(),
-        },
+    let size = env_number("CONFORMANCE_QUINT_BATCH", 1000).max(1);
+    let (mut done, mut batch) = (0, 0);
+    let (batch, failed_seed, error) = loop {
+        if done >= traces {
+            return None;
+        }
+        let n = size.min(traces - done);
+        let seed = batch_seed(seed, batch);
+        let config = runner::Config {
+            test_name: format!("run_store conformance, batch {batch}"),
+            gen_config: RunConfig {
+                spec: SPEC.to_owned(),
+                main: Some("run_store_mbt".to_owned()),
+                init: None,
+                step: None,
+                max_samples: Some(n),
+                max_steps: Some(steps),
+                seed: seed.clone(),
+            },
+        };
+        if let Err(error) = runner::run_test(&mut driver, config) {
+            break (batch, seed, error);
+        }
+        done += n;
+        batch += 1;
     };
-    let error = runner::run_test(driver, config).err()?;
     let log = log.borrow();
     let mut report = format!(
-        "conformance run_store: FAIL seed={seed} trace={} step={} length={}\n{error:#}\n",
+        "conformance run_store: FAIL seed={seed} batch={batch} batch_seed={failed_seed} trace={} step={} length={}\n{error:#}\n",
         log.trace,
         log.steps.len().saturating_sub(1),
         log.steps.len()
@@ -821,6 +960,24 @@ fn run_store_conforms_to_the_model() {
         None => "the same seed passed on a new database: the failure is not deterministic",
     };
     panic!("{report}reproduced: {reproduced}");
+}
+
+/// Batches (weekly run 48971489454): batch 0 keeps the seed; the other batches get other seeds,
+/// the same ones for the same seed, in the range of a Quint seed.
+#[test]
+fn each_batch_has_its_own_repeatable_seed() {
+    assert_eq!(batch_seed("1849585665", 0), "1849585665");
+    assert_eq!(batch_seed("0x1f", 0), "0x1f");
+    let seeds: BTreeSet<String> = (0..10).map(|b| batch_seed("1849585665", b)).collect();
+    assert_eq!(seeds.len(), 10, "{seeds:?}");
+    assert_eq!(batch_seed("1849585665", 3), batch_seed("1849585665", 3));
+    assert_eq!(batch_seed("0x1f", 2), batch_seed("31", 2));
+    assert_ne!(batch_seed("1", 1), batch_seed("2", 1));
+    assert_ne!(batch_seed("seed-a", 1), batch_seed("seed-b", 1));
+    for b in 1..10 {
+        let n: u64 = batch_seed("7", b).parse().expect("a decimal seed");
+        assert!(n < 1 << 31);
+    }
 }
 
 /// T080 (spec US2 scenario 3): each code state and event of the driver has a model name, and the

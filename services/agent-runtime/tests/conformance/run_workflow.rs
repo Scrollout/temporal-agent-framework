@@ -35,6 +35,15 @@
 //! After the end of a trace, the fakes succeed, so the run ends; the test then compares the trace
 //! part only.
 //!
+//! Weekly code mutants (run 48971489454) added two checks of each run:
+//! - The `state` query (what control-api and the CLI read) answers the workflow result after
+//!   the end.
+//! - Retry budget: each `executeInSandbox` that the history schedules allows
+//!   `EXECUTE_MAX_ATTEMPTS + MAX_WORKER_LOSSES` attempts. The fakes scale the worker-loss budget
+//!   (the loss where the model gives up fails non-retryably), so no trace reaches the server cap;
+//!   the check ties the scaled model to the unscaled cap: the server must not end the retries
+//!   before both budgets of the model are used up.
+//!
 //! Worker restart (FR-006): in each batch, a second worker starts when half of the runs have
 //! ended, and the first worker shuts down gracefully. The open runs go on on the second worker:
 //! their workflow tasks replay the history there.
@@ -83,13 +92,15 @@ use agent_runtime::activities::{
     ExecuteInSandboxInput, ExecuteProgress, HEARTBEAT_THROTTLE_INTERVAL, IssuedToken,
     ReportStateInput,
 };
-use agent_runtime::workflows::run::{RunInput, RunOutcome, RunState, RunWorkflow};
+use agent_runtime::workflows::run::{
+    EXECUTE_MAX_ATTEMPTS, MAX_WORKER_LOSSES, RunInput, RunOutcome, RunState, RunWorkflow,
+};
 use quint_connect::runner::{self, RunConfig};
 use quint_connect::{Driver, Result as QResult, State, Step, switch};
 use serde::Deserialize;
 use temporalio_client::{
-    Client, ClientOptions, ConnectionOptions, Url, WorkflowGetResultOptions, WorkflowSignalOptions,
-    WorkflowStartOptions,
+    Client, ClientOptions, ConnectionOptions, Url, WorkflowGetResultOptions, WorkflowQueryOptions,
+    WorkflowSignalOptions, WorkflowStartOptions,
 };
 use temporalio_macros::activities;
 use temporalio_sdk::{
@@ -166,6 +177,27 @@ fn code_events(history: &serde_json::Value) -> Vec<String> {
         }
     }
     events
+}
+
+/// The retry budget of `executeInSandbox` (see the header, "Retry budget"): an error for each
+/// schedule of it with another `maximum_attempts`.
+fn retry_budget_error(history: &serde_json::Value) -> Option<String> {
+    let budget = i64::from(EXECUTE_MAX_ATTEMPTS + MAX_WORKER_LOSSES);
+    history["events"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|event| &event["attributes"]["ActivityTaskScheduledEventAttributes"])
+        .filter(|a| a["activity_type"]["name"].as_str() == Some("executeInSandbox"))
+        .find_map(|a| {
+            let attempts = a["retry_policy"]["maximumAttempts"].as_i64();
+            (attempts != Some(budget)).then(|| {
+                format!(
+                    "executeInSandbox allows {attempts:?} attempts, expected {budget} \
+                     (EXECUTE_MAX_ATTEMPTS + MAX_WORKER_LOSSES)"
+                )
+            })
+        })
 }
 
 /// The first code event of a history that the model has no name for.
@@ -790,7 +822,11 @@ async fn worker(runtime: &Runtime, server: &Url, queue: &str, scripts: &Arc<Scri
 struct Observed {
     log: Vec<String>,
     result: Result<RunState, String>,
-    /// The first code event of the history without a model name (T080).
+    /// The whole workflow result, if any.
+    outcome: Option<RunOutcome>,
+    /// The answer of the `state` query after the end.
+    queried: Result<RunOutcome, String>,
+    /// The first code event of the history without a model name (T080), or a wrong retry budget.
     unknown: Option<String>,
 }
 
@@ -847,7 +883,7 @@ async fn run_batch(
             let n = ended.fetch_add(1, Ordering::SeqCst) + 1;
             let _ = n;
             match r {
-                Ok(Ok(outcome)) => Ok(outcome.state),
+                Ok(Ok(outcome)) => Ok(outcome),
                 Ok(Err(e)) => Err(format!("workflow failed: {e}")),
                 Err(_) => Err("no result in time".to_owned()),
             }
@@ -880,8 +916,22 @@ async fn run_batch(
                 .ok()
                 .and_then(|json| serde_json::from_slice::<serde_json::Value>(&json).ok());
             unknown.push(match history {
-                Some(history) => unknown_event(&history),
+                Some(history) => unknown_event(&history).or_else(|| retry_budget_error(&history)),
                 None => Some("the history could not be read".to_owned()),
+            });
+        }
+        // The `state` query after the end (the second worker answers it).
+        let mut queried = Vec::new();
+        for h in &handles {
+            let answer = tokio::time::timeout(
+                RESULT_TIMEOUT,
+                h.query(RunWorkflow::state, (), WorkflowQueryOptions::default()),
+            )
+            .await;
+            queried.push(match answer {
+                Ok(Ok(outcome)) => Ok(outcome),
+                Ok(Err(e)) => Err(format!("state query failed: {e}")),
+                Err(_) => Err("no state query answer in time".to_owned()),
             });
         }
         // Wait for the second worker, then stop it.
@@ -892,7 +942,7 @@ async fn run_batch(
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        (results, unknown)
+        (results, unknown, queried)
     };
     let restart = async {
         let _ = restart_rx.await;
@@ -903,17 +953,20 @@ async fn run_batch(
         stop_first();
         second.run().await
     };
-    let ((results, unknown), first_done, second_done) = tokio::join!(body, first.run(), restart);
+    let ((results, unknown, queried), first_done, second_done) =
+        tokio::join!(body, first.run(), restart);
     first_done.expect("first worker stops cleanly");
     second_done.expect("second worker stops cleanly");
 
     let runs = scripts.runs.lock().unwrap();
     batch
         .iter()
-        .zip(results.into_iter().zip(unknown))
-        .map(|((id, _), (result, unknown))| Observed {
+        .zip(results.into_iter().zip(unknown).zip(queried))
+        .map(|((id, _), ((result, unknown), queried))| Observed {
             log: runs.get(id).map(|r| r.log.clone()).unwrap_or_default(),
-            result,
+            outcome: result.as_ref().ok().cloned(),
+            result: result.map(|o| o.state),
+            queried,
             unknown,
         })
         .collect()
@@ -946,6 +999,17 @@ fn compare(script: &Script, observed: &Observed) -> Option<String> {
     }
     if real.len() < expected.len() || real[..expected.len()] != expected[..] {
         return Some("the attempts differ from the trace".into());
+    }
+    if let Some(outcome) = &observed.outcome {
+        match &observed.queried {
+            Ok(q) if q == outcome => {}
+            Ok(q) => {
+                return Some(format!(
+                    "the state query answers {q:?}, the result is {outcome:?}"
+                ));
+            }
+            Err(e) => return Some(e.clone()),
+        }
     }
     if let Some(model) = script.outcome {
         if real.len() != expected.len() {

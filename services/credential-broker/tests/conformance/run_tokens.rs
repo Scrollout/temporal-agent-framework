@@ -54,12 +54,21 @@
 //!
 //! Determinism (T030; contracts/check-cli.md "Reproducibility"): one runtime connection for the
 //! token steps, calls in trace order, one request moving at a time, no retries. Each trace uses its own run id. A differing step is run again with the
-//! same seed on a new database before it is reported. Report: the seed, the trace, the failing
-//! step, the trace length so far, the action sequence, the model state, and the observed state.
+//! same seed on a new database before it is reported. Report: the seed, the batch and its seed,
+//! the trace, the failing step, the trace length so far, the action sequence, the model state, and
+//! the observed state.
+//!
+//! Batches (weekly run 48971489454): `quint run` holds all its traces in its JavaScript heap, about
+//! 0.7 MiB per trace of this model (1,000 traces: 0.8 GiB resident). At 10,000 traces (`full`) it
+//! hit the heap limit of Node (about 4 GiB) before trace 0. So the test asks Quint for at most
+//! `CONFORMANCE_QUINT_BATCH` traces per call and replays each batch with the same driver and
+//! database. Batch 0 uses the seed itself, so a run of up to one batch replays the same traces as
+//! one call; batch k uses a seed derived from it ([`batch_seed`]). `QUINT_SEED` repeats all batches.
 //!
 //! Setup: `CREDENTIAL_BROKER_TEST_DATABASE_URL` (superuser URL; `task conformance` starts a
 //! throwaway PostgreSQL), and `quint` on `PATH` (`task verify:setup`). Environment:
-//! `CONFORMANCE_TRACES` (default 1000, SC-003), `CONFORMANCE_STEPS` (default 25), `QUINT_SEED`.
+//! `CONFORMANCE_TRACES` (default 1000, SC-003), `CONFORMANCE_STEPS` (default 25),
+//! `CONFORMANCE_QUINT_BATCH` (default 1000), `QUINT_SEED`.
 //! The test is `#[ignore]`: `task conformance` runs it, `cargo test` does not need Quint.
 
 use std::cell::RefCell;
@@ -179,6 +188,17 @@ struct TokensState {
     audit: BTreeMap<i64, String>,
 }
 
+/// The driver of one batch: the same driver for all batches of a replay (see "Batches").
+impl State<&mut TokensDriver> for TokensState {
+    fn from_driver(driver: &&mut TokensDriver) -> Result<Self> {
+        <Self as State<TokensDriver>>::from_driver(driver)
+    }
+
+    fn from_spec(value: itf::Value) -> Result<Self> {
+        <Self as State<TokensDriver>>::from_spec(value)
+    }
+}
+
 impl State<TokensDriver> for TokensState {
     fn from_driver(driver: &TokensDriver) -> Result<Self> {
         let observed = driver.observe()?;
@@ -283,6 +303,14 @@ fn upstream(
                 .into_response(),
             Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         }
+    }
+}
+
+impl Driver for &mut TokensDriver {
+    type State = TokensState;
+
+    fn step(&mut self, step: &Step) -> Result {
+        (**self).step(step)
     }
 }
 
@@ -857,7 +885,29 @@ fn seed() -> String {
         .unwrap_or_else(runner::gen_random_seed)
 }
 
-/// Replays `traces` traces of the model with `seed`. Returns the failure report, if any.
+/// The Quint seed of batch `batch` of a replay with `seed` (see "Batches"): `seed` itself for
+/// batch 0, else a SplitMix64 mix of the seed number plus the batch, as a decimal below 2^31.
+/// `seed`: decimal or `0x` hex (quint-connect); other text: its FNV-1a hash.
+fn batch_seed(seed: &str, batch: usize) -> String {
+    if batch == 0 {
+        return seed.to_owned();
+    }
+    let base = match seed.strip_prefix("0x") {
+        Some(hex) => u64::from_str_radix(hex, 16).ok(),
+        None => seed.parse().ok(),
+    }
+    .unwrap_or_else(|| {
+        seed.bytes().fold(0xcbf2_9ce4_8422_2325, |h: u64, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        })
+    });
+    let mut z = base.wrapping_add((batch as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    ((z ^ (z >> 31)) & 0x7fff_ffff).to_string()
+}
+
+/// Replays `traces` traces of the model with `seed`, in batches of `CONFORMANCE_QUINT_BATCH`. Returns the failure report, if any.
 fn replay(seed: &str, traces: usize, steps: usize) -> Option<String> {
     let rt = Rc::new(
         tokio::runtime::Builder::new_current_thread()
@@ -867,7 +917,7 @@ fn replay(seed: &str, traces: usize, steps: usize) -> Option<String> {
     );
     let (pool, admin, proxy) = rt.block_on(new_database());
     let log = Rc::new(RefCell::new(Log::default()));
-    let driver = TokensDriver {
+    let mut driver = TokensDriver {
         rt,
         pool,
         admin: RefCell::new(admin),
@@ -880,22 +930,35 @@ fn replay(seed: &str, traces: usize, steps: usize) -> Option<String> {
         in_flight: BTreeMap::new(),
         forwarded: std::collections::BTreeSet::new(),
     };
-    let config = runner::Config {
-        test_name: "run_tokens conformance".to_owned(),
-        gen_config: RunConfig {
-            spec: SPEC.to_owned(),
-            main: Some("run_tokens_mbt".to_owned()),
-            init: None,
-            step: None,
-            max_samples: Some(traces),
-            max_steps: Some(steps),
-            seed: seed.to_owned(),
-        },
+    let size = env_number("CONFORMANCE_QUINT_BATCH", 1000).max(1);
+    let (mut done, mut batch) = (0, 0);
+    let (batch, failed_seed, error) = loop {
+        if done >= traces {
+            return None;
+        }
+        let n = size.min(traces - done);
+        let seed = batch_seed(seed, batch);
+        let config = runner::Config {
+            test_name: format!("run_tokens conformance, batch {batch}"),
+            gen_config: RunConfig {
+                spec: SPEC.to_owned(),
+                main: Some("run_tokens_mbt".to_owned()),
+                init: None,
+                step: None,
+                max_samples: Some(n),
+                max_steps: Some(steps),
+                seed: seed.clone(),
+            },
+        };
+        if let Err(error) = runner::run_test(&mut driver, config) {
+            break (batch, seed, error);
+        }
+        done += n;
+        batch += 1;
     };
-    let error = runner::run_test(driver, config).err()?;
     let log = log.borrow();
     let mut report = format!(
-        "conformance run_tokens: FAIL seed={seed} trace={} step={} length={}\n{error:#}\n",
+        "conformance run_tokens: FAIL seed={seed} batch={batch} batch_seed={failed_seed} trace={} step={} length={}\n{error:#}\n",
         log.trace,
         log.steps.len().saturating_sub(1),
         log.steps.len()
@@ -933,6 +996,25 @@ fn run_tokens_conform_to_the_model() {
 
 /// T080 (spec US2 scenario 3): each code state and event of the test has a model name, and the
 /// model has that name.
+/// Batches (weekly run 48971489454): batch 0 keeps the seed; the other batches get other seeds,
+/// the same ones for the same seed, in the range of a Quint seed.
+#[test]
+fn each_batch_has_its_own_repeatable_seed() {
+    assert_eq!(batch_seed("45533342", 0), "45533342");
+    assert_eq!(batch_seed("0x1f", 0), "0x1f");
+    let seeds: std::collections::BTreeSet<String> =
+        (0..10).map(|b| batch_seed("45533342", b)).collect();
+    assert_eq!(seeds.len(), 10, "{seeds:?}");
+    assert_eq!(batch_seed("45533342", 3), batch_seed("45533342", 3));
+    assert_eq!(batch_seed("0x1f", 2), batch_seed("31", 2));
+    assert_ne!(batch_seed("1", 1), batch_seed("2", 1));
+    assert_ne!(batch_seed("seed-a", 1), batch_seed("seed-b", 1));
+    for b in 1..10 {
+        let n: u64 = batch_seed("7", b).parse().expect("a decimal seed");
+        assert!(n < 1 << 31);
+    }
+}
+
 #[test]
 fn each_code_state_and_event_has_a_name_in_the_model() {
     for (code, name) in CODE_TO_MODEL {
