@@ -320,7 +320,16 @@ SC-005 (a maintainer reads a counterexample within 15 minutes) is not measured.
 - Reader input: the check output, the ITF trace, the checked model (defect name and header removed), this README, the repository.
 - Hidden from the reader: `mutants/`, `results/`, git history.
 - Result: pass in 12 s (limit 15 min). The reader named the property, the first wrong step (step 2), and the defect: the start lock is missing (`lock_starts.sql`, `RunStore::start`).
-- Limit: one model only, and an agent reads faster than a person. Repeat with a human maintainer per model when one is available.
+- 2026-12-12 (T085): one counterexample per remaining model, each read by its own fresh agent, same rules:
+
+| Model | Check | Property | Steps to first fault | Result | Time |
+| --- | --- | --- | --- | --- | --- |
+| run store | `quint-safety-run-limit` | P-LIMIT-01 | step 2 | pass: start lock missing (`lock_starts.sql`) | 12 s |
+| run tokens | `quint-safety-run-tokens` | P-TOKEN-02 | step 3 | pass: revoked check missing in consume (`consume_run_token`, `revoked_at IS NULL`) | 14 s |
+| run workflow | `quint-safety-run-workflow` | P-WF-02 | step 5 | pass: stop does not wait for the cancel (`run.rs`, `WaitCancellationCompleted`) | 18 s |
+| protocol | `quint-safety-run-lifecycle` | P-REC-01 | step 5 | pass: second workflow start (`temporal.rs`, `RejectDuplicate`) | 17 s |
+
+- Limit: agents, not people, and an agent reads faster than a person. The project owner chose agent readers (2026-12-12): no human reader is available.
 
 ## Quickstart results (T070)
 
@@ -330,7 +339,7 @@ Peak memory: `peak_memory_bytes` of `results/<check-id>.json` (the highest check
 
 | Scenario | Command | Result | Time | Peak memory | Notes |
 | --- | --- | --- | --- | --- | --- |
-| 1 (US1, SC-001, SC-004, SC-006) | `task -x verify:ci` | pass, exit 0 | 1,410 s (23.5 min) in sequence | 3.9 GiB (`code-defects`) | All 22 checks `pass`. Coverage: 19 properties (13 `proved`, 4 `bounded`, 2 `conformance_checked`). Parts below. |
+| 1 (US1, SC-001, SC-004, SC-006) | `task -x verify:ci` | pass, exit 0 | 1,410 s (23.5 min) in sequence | 3.9 GiB (`code-defects`) | All 22 checks `pass`. Coverage on 2026-12-11: 19 properties (13 `proved`, 4 `bounded`, 2 `conformance_checked`); now 21 (see Coverage: current state). Parts below. |
 | 2 (US1, SC-002) | `task -x verify:mutants` | pass, exit 0 | 357 s | 3.2 GiB (`kani-mutants`) | Model 19 of 19, Kani 4 of 4, exhaustive 4 of 4 killed. |
 | 2, counterexample | `model_check.py check quint-safety-run-store --mutant mutants/P-RUN-01/stop-overwrites-final.qnt --step step --property P-RUN-01` | pass, exit 1 (violation) | 6 s | — | 6 steps: start, `stopRead`, `setFinal` (`completed`), `stopWrite` (`completed` → `stopped`). |
 | 3 (US2, SC-003) | `code_defects.py --only control-api/final-state-overwritten` | pass, `killed`, exit 0 | 45 s | — | Step `setFinalStep` `st: "stopped"`: model `failed`, observed `stopped`. Edit by hand: build fails (exit 101, no `.sqlx/` entry). |
@@ -381,6 +390,16 @@ Date: 2026-12-12. dev runs CI run 48886736266 (commit 1679825), promoted in 8c73
   `evals.py measure_idle` does not wait for the metrics to settle (follow-up).
 - **`verify:runtime` needs `cargo` on `PATH`** for the e2e credential probe test (`export PATH=$HOME/.cargo/bin:$PATH`).
 
+## Test results (T115)
+
+Date: 2026-12-12. test is undeployed since 2026-12-10 (`deploy/environments/test/README.md`).
+
+| Check | Result | Reason |
+| --- | --- | --- |
+| `task verify:runtime -- --context k3s-ci --environment test --run-ids-file <file>` | `not_run` | test is undeployed: no stack on k3s-ci, so the `evals-test` gate starts no runs (FR-022a, edge case "Environment not available"). The check was not started. |
+
+- After a test redeploy on k3s-ci: run the `evals-test` gate. It runs `verify:runtime` on the runs of the gate. Record the result here.
+
 ## Escapes
 
 An escape is a defect in a property that a check claims to cover.
@@ -394,7 +413,7 @@ It counts if it reaches `main` or an environment (SC-007).
 
 ## Coverage: current state
 
-User Story 1 set 14 properties to `proved`. User Story 3 set P-FN-01 to P-FN-04 to `bounded`. User Story 2 set P-TOKEN-02 to `conformance_checked` (its rule is SQL). Now: 13 proved, 4 bounded, 1 conformance_checked, 3 not_covered (2026-12-12).
+User Story 1 set 14 properties to `proved`. User Story 3 set P-FN-01 to P-FN-04 to `bounded`. User Story 2 set P-TOKEN-02 to `conformance_checked` (its rule is SQL). Now: 21 properties: 13 proved, 4 bounded, 1 conformance_checked, 3 not_covered (2026-12-12, `task verify:coverage`).
 P-AUDIT-03 is `not_covered`: no formal check (T074, a deviation from Constitution VII).
 The code keeps a record `pending` by design if the broker stops after the upstream call; no step ends it.
 So no sound model check exists without a code change. The broker invariant probe detects a violation at runtime only.

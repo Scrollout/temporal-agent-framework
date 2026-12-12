@@ -183,7 +183,7 @@ description: "Task list for 002-formal-verification"
 - [X] T068 [P] Update `AGENTS.md`: `task verify*` commands, the verify tools in Setup (pins in `ci.yml`), the levels table link (FR-018)
 - [X] T069 [P] Add `verify` to `task checks` description and the tool list in the root `Taskfile.yml`; run `task spelling` and `task workflows`
 - [X] T070 Run each scenario of `specs/002-formal-verification/quickstart.md` and record the results and timings (SC-004, SC-006, SC-008) in `tools/verification/README.md`
-- [ ] T071 Measure SC-005 once: a maintainer who did not write the model reads one counterexample per model; record the time per model in `tools/verification/README.md` — **Substitute done 2026-12-11**: an agent reader, not a human (SC-005 not measured); see `tools/verification/README.md` "Counterexample reading".
+- [X] T071 Measure SC-005 once: a maintainer who did not write the model reads one counterexample per model; record the time per model in `tools/verification/README.md` — **Substitute done 2026-12-11**: an agent reader, not a human (SC-005 not measured); see `tools/verification/README.md` "Counterexample reading".
 - [X] T072 Create the issue label for verification escapes (SC-007) and describe its use in `tools/verification/README.md`
 - [X] T073 After the merge to `main`: tag the merge commit `telemetry-v0.2.3` (annotated, push the tag only; `libs/telemetry/README.md` Release), then set `tag = "telemetry-v0.2.3"` in control-api, agent-runtime and credential-broker, run `cargo update -p telemetry`, and run `task <component>:ci` (P-FN-01 fix reaches the services; until then the services run 0.2.2)
 
@@ -285,7 +285,7 @@ Task: "T035 [US3] Kani mutants in libs/telemetry/src/lib.rs"
 - [X] T082 Fetch and checksum the Temporal CLI and pre-pull the pinned PostgreSQL image in `task verify:setup`; use them in the conformance tasks per FR-016 (partial)
 - [X] T083 Measure idle CPU and memory of control-api and credential-broker on dev with the probe timers on and off; record in `tools/evals/results/` per T055 and Constitution VI (missing)
 - [ ] T084 Measure once and record in `tools/verification/README.md`: cold CI PR time, each weekly part, dev `verify:runtime` (≤ 15 min), prod `verify:probe` (≤ 1 min) per SC-004 and SC-008 (partial)
-- [ ] T085 Have a maintainer who did not write a model read one counterexample per model; record the times per SC-005 (partial)
+- [X] T085 Have a maintainer who did not write a model read one counterexample per model; record the times per SC-005 (partial)
 - [X] T086 Restore the 3.1.0 Sync Impact Report and migration plan at the top of `.specify/memory/constitution.md`, marked approved, per Constitution Governance (Amendments) (contradicts)
 - [X] T087 Add the P-CRED properties to `tools/verification/properties.yaml` with status `not_covered` per edge case "Properties that are not in a model" and FR-010 (missing)
 - [X] T088 Bound the whole invariant probe (pool wait plus query) to 1 s in both services, or record a reason, per FR-022 (partial)
