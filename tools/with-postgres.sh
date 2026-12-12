@@ -31,7 +31,7 @@ if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
 fi
 name="pg-test-$(openssl rand -hex 6)"
 docker run -d --rm --name "$name" -e POSTGRES_PASSWORD="$pw" -p 127.0.0.1::5432 "postgres:$tag" >/dev/null
-trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+trap 'docker rm -f -v "$name" >/dev/null 2>&1 || true' EXIT
 port=$(docker port "$name" 5432/tcp | head -n1 | awk -F: '{print $NF}')
 # The image's init server listens only on the Unix socket, so a TCP check waits for the final server.
 until docker exec "$name" pg_isready -U postgres -h 127.0.0.1 -q; do sleep 1; done
