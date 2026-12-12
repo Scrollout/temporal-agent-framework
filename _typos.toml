@@ -9,8 +9,8 @@ extend-exclude = [
 ]
 
 [default]
-# Base64 and JWT-shaped test values.
-extend-ignore-re = ["eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_.-]+"]
+# Base64 and JWT-shaped test values; hex values with a digit, e.g. git commit ids (5caf127).
+extend-ignore-re = ["eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_.-]+", "\\b[0-9a-f]*[0-9][0-9a-f]*\\b"]
 
 [default.extend-words]
 nwo = "nwo"   # owner/name of a GitHub repository (tools/promote.sh)

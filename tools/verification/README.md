@@ -272,6 +272,15 @@ A plain Rust unit test in each slice checks the property of the Kani harness ins
   A unit test per driver checks the table against the model; `cargo test` runs it without Quint.
 - On a difference: the test prints `FAIL seed=<seed> trace=<n>`, the steps, and both states.
   It runs the same trace again before the report. Run it again: `QUINT_SEED=<seed> task conformance` in the slice.
+- Batches (control-api, credential-broker): the test asks Quint for at most `CONFORMANCE_QUINT_BATCH` (1,000) traces per call.
+  Reason: `quint run` holds all traces of a call in its JavaScript heap (about 1 MiB per run store trace).
+  Weekly run 48971489454: at 10,000 traces in one call, both tests ran out of the Node heap (about 4 GiB) before trace 0.
+  Batch 0 uses the seed itself; batch k a seed derived from it. The report names the batch and its seed.
+  The bounds did not change: the same model constants, 10,000 traces at `full`.
+  Before, 2026-12-12 local: mbt-run-store at full ran out of the heap after 129 s (peak 5.8 GiB), as on the runner.
+  After (task verify:full-conformance-<slice>, local, 8 cores, WSL): mbt-run-store 2,169 s, peak 1.5 GiB;
+  mbt-run-tokens 1,924 s, peak 0.9 GiB (new budget 38 min, bounds.yaml). On the runner, the pr checks of 1,000
+  traces took 223 s (mbt-run-store) and 129 s (mbt-run-tokens) with the cold build; locally 262 s and 187 s warm.
 - `task verify:code-defects`: each patch in `code-mutants/` must make its slice test fail.
 
 ## Weekly run (verify:full)
@@ -326,6 +335,19 @@ Code mutants (`task verify:code-mutants`; one slice: `SLICE=control-api`):
   So the counter mutants (`+=` in `reconcile_once`) are examined; the exclusion in `mutants/code.yaml` is gone.
   Scoped run (`task verify:code-mutants SLICE=control-api` on `internal/reconcile.rs` only, full, 1,000 traces):
   19 mutants, 19 caught, 0 missed, 0 unviable; 1,092 s (18 min), peak 2.9 GiB. Before: 12 counter mutants survived.
+- Weekly run 48971489454 (2026-12-12), survivors and fixes:
+  - control-api, `internal/store/mod.rs`: `is_uuid` (→ `true`; `&&` → `||`) and `append_chunks` `inserted > 0`
+    (→ `==`, `<`, `>=`). The run store driver now also appends to a malformed id (must be `NotFound`).
+    It listens on the run channel: a stored chunk must wake the listeners, an append without a new chunk must not.
+  - agent-runtime, `internal/workflows/run.rs`: `execute_options` `+` (→ `-`, `*`) and `RunWorkflow::state`
+    (→ `Default::default()`). The workflow driver now checks the `state` query after the end, and the retry budget
+    of each scheduled `executeInSandbox` (`EXECUTE_MAX_ATTEMPTS + MAX_WORKER_LOSSES`).
+  - Allowed (`mutants/code.yaml`, reason there): the match guard `stored.state != RunState::Running` → `true`.
+    The `reportState` activity already drops a `running` answer, so the guard is equivalent with it.
+  - Scoped runs (full, 1,000 traces; a copy of `mutants/code.yaml` with a narrow `examine`): the survivors, and the
+    `false` guard mutant of agent-runtime.
+    control-api 5 mutants, 5 caught, 632 s, peak 2.9 GiB; agent-runtime 5 mutants, 4 caught, 1 allowed, 804 s,
+    peak 5.2 GiB (with the Temporal dev server). Before (weekly run, the same code): the 9 survivors above.
 
 ## Counterexample reading (SC-005, T071)
 
@@ -415,6 +437,15 @@ Date: 2026-12-12. dev runs CI run 48886736266 (commit 1679825), promoted in 8c73
 | `task verify:probe -- --context k3s-apps --environment dev` | pass (4 checks) | 0.1-0.2 s each (SC-008: ≤ 1 min) |
 | `task verify:runtime -- --context k3s-apps --environment dev` | pass (e2e 40/40, history export, history trace, token revoked) | 133 s (SC-008: ≤ 15 min) |
 | `task evals:measure` + `task evals:check` (with `--node-exec`, quiet stack) | pass | idle CPU 0.1-0.4 m per service; TTFO p90 5.9 s |
+
+
+After the convergence merge (2026-12-12): dev runs CI run 48971460622 (commit f89cd78), promoted in 5caf127 (telemetry 0.2.3, 1 s probe, audit sweeper).
+
+| Check | Result | Time |
+| --- | --- | --- |
+| `task verify:probe -- --context k3s-apps --environment dev` | pass (4 checks) | 0.1-0.2 s each |
+| `task verify:runtime -- --context k3s-apps --environment dev` | pass (probes, health, history export, history trace, token revoked) | history export 151 s, trace 15 s |
+| `task evals:measure` + `task evals:check` (with `--node-exec`, quiet stack) | pass | idle CPU 0.3-0.8 m per service; credential-broker 0.3 m with the sweeper; TTFO p90 7.5 s |
 
 - **Probe timers on vs off:** the off values are `dev-latest.json` before this promotion (images without probes).
   Idle CPU stays at 0.1-1 m in both. Idle memory stays within budget (control-api 19.7 MiB of 24).

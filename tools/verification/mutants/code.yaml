@@ -47,7 +47,15 @@ slices:
     examine: >-
       \bRunWorkflow::(run|stop|state)\b|\b(execute_options|short_options|report_options|execute_timeouts)\b
     exclude: '\bproofs::|run\.rs:313:'
-    allow: []
+    # Weekly run 48971489454: the driver now also checks the `state` query after the end (RunWorkflow::state) and the
+    # retry budget of each scheduled executeInSandbox (execute_options: EXECUTE_MAX_ATTEMPTS + MAX_WORKER_LOSSES).
+    allow:
+      - mutant: 'internal/workflows/run\.rs: replace match guard stored\.state != RunState::Running with true in RunWorkflow::run'
+        reason: >-
+          Equivalent with the current activity. reportState (activities/sandbox.rs, report_state_inner) already drops
+          an answer with the state running, so the workflow never gets Some(running); the guard only keeps a running
+          answer of another activity version out of the result. In the model, control-api answers reportOk with the
+          final state it holds, never running, so no trace reaches the guard.
 
   - slice: credential-broker
     test: conformance_run_tokens
