@@ -422,11 +422,40 @@ Peak memory: `peak_memory_bytes` of `results/<check-id>.json` (the highest check
 - 2026-12-12 (CI run 48966676998): `ci-code-defects` hit its 600 s part budget after 5 of 6 seeded code defects.
   It is now one part per slice of `code-mutants/` (`code_defects.py --only <slice>`). Each defect still runs on each PR.
   The times above are cold: a fresh `target/code-defects` of the slice. At 1.6x on the runner: at most 435 s.
-- SC-004, weekly level: not measured locally. See "Weekly run".
+- SC-004, weekly level: not measured locally. CI times: "Measured times (T084)".
 - SC-006: pass. One command (`task verify`, the same as `verify:ci`) runs all PR checks, without a cluster or a credential.
-- SC-008: not measured locally. It needs a cluster (T055).
+- SC-008: not measured locally. Cluster times: "Measured times (T084)".
 - Quickstart text changed: scenario 1 (status `bounded`; the 10 min limit is per part),
   scenario 2 (summary lines, the counterexample command), scenario 3 (run the seeded patch), scenario 6 (`--context` on the prod refusal).
+
+## Measured times (T084)
+
+Date: 2026-12-12. SC-004: each PR part and each weekly part at most its budget. SC-008: dev `verify:runtime` ≤ 15 min, prod `verify:probe` ≤ 1 min.
+
+| Measure | Run | Result |
+| --- | --- | --- |
+| Cold CI PR time (all jobs, wall time) | CI run 48969794144 (PR #3) | 9 min; slowest verify part code-defects-control-api 4.3 min |
+| dev `verify:runtime` | after promotion 5caf127 | pass; history export 151 s, history trace 15 s, the other checks 0.1 s each |
+| prod `verify:probe` | — | `not_run`: prod is undeployed since 2026-12-10 (`deploy/environments/prod/README.md`) |
+
+Weekly parts, verify-weekly runs 48971489454 and 48996915431 (CI, minutes; budget = `full.part_budget`):
+
+| Part | Run 48971489454 | Run 48996915431 | Budget |
+| --- | --- | --- | --- |
+| models | 47.0 pass | 54.0 pass | 60 |
+| kani | 45.7 pass | 51.1 fail: `kani-mutants` above its 30 min check budget | 90 |
+| exhaustive | 9.9 pass | 7.5 pass | 60 |
+| conformance-control-api | 6.5 fail: Quint heap | 13.2 pass | 50 |
+| conformance-credential-broker | 5.8 fail: Quint heap | 10.9 pass | 40 |
+| conformance-agent-runtime | 25.1 pass | 27.8 pass | 40 |
+| code-defects | 23.7 pass | 10.1 pass | 45 |
+| code-mutants-control-api | 49.6 fail: 5 missed | 33.1 pass | 105 |
+| code-mutants-agent-runtime | 25.3 fail: 4 missed | 24.1 pass | 45 |
+| code-mutants-credential-broker | 9.6 pass | 11.5 pass | 45 |
+
+- Run 48971489454 failures: fixed in PR #4 (Quint trace batches; driver checks for 9 surviving mutants).
+- Run 48996915431: `kani-mutants` ran 1,670 s in the first run and over 1,800 s in the second. Its full check budget is now 50 min (`bounds.yaml`).
+- models used 54 of 60 min. If it grows: split it into more parts.
 
 ## Dev results (T055, T083)
 

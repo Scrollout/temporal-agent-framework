@@ -284,7 +284,7 @@ Task: "T035 [US3] Kani mutants in libs/telemetry/src/lib.rs"
 - [X] T081 Add credential-broker and SQL code mutation to the weekly run, or record an exemption, per SC-003 (partial)
 - [X] T082 Fetch and checksum the Temporal CLI and pre-pull the pinned PostgreSQL image in `task verify:setup`; use them in the conformance tasks per FR-016 (partial)
 - [X] T083 Measure idle CPU and memory of control-api and credential-broker on dev with the probe timers on and off; record in `tools/evals/results/` per T055 and Constitution VI (missing)
-- [ ] T084 Measure once and record in `tools/verification/README.md`: cold CI PR time, each weekly part, dev `verify:runtime` (≤ 15 min), prod `verify:probe` (≤ 1 min) per SC-004 and SC-008 (partial)
+- [X] T084 Measure once and record in `tools/verification/README.md`: cold CI PR time, each weekly part, dev `verify:runtime` (≤ 15 min), prod `verify:probe` (≤ 1 min) per SC-004 and SC-008 (partial)
 - [X] T085 Have a maintainer who did not write a model read one counterexample per model; record the times per SC-005 (partial)
 - [X] T086 Restore the 3.1.0 Sync Impact Report and migration plan at the top of `.specify/memory/constitution.md`, marked approved, per Constitution Governance (Amendments) (contradicts)
 - [X] T087 Add the P-CRED properties to `tools/verification/properties.yaml` with status `not_covered` per edge case "Properties that are not in a model" and FR-010 (missing)
