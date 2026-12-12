@@ -23,4 +23,4 @@ configMapGenerator:
 images:
   - name: credential-broker
     newName: ghcr.io/scrollout/credential-broker
-    digest: sha256:0ac700fd39384acc734964235466516d61e4602ae0c0e1d637308e059a91a101
+    digest: sha256:b4852bcf561496a9b38d06ac03ed91179a975664488370725538a6a2286140ff

@@ -38,7 +38,7 @@ configMapGenerator:
       # Answer-token cap of both runner backends; a longer answer ends the run as failed.
       - AGENT_RUNTIME_RUNNER_MAX_ANSWER_TOKENS=8192   # INITIAL
       # PLACEHOLDER: runner image digest. CI or promotion replaces it (same digest in every environment, SC-007).
-      - AGENT_RUNTIME_SANDBOX_IMAGE=ghcr.io/scrollout/agent-runner@sha256:7533221e259c0a44bb85913e84826d93291fddaa05937b2f83c8aa2d85a340bc
+      - AGENT_RUNTIME_SANDBOX_IMAGE=ghcr.io/scrollout/agent-runner@sha256:486e3d7665c80896b1e8fcab064fcd2903e8ecc572d6c6fc3b4b060b7b6e958b
       # Longest wait for running activities on SIGTERM. Keep it below terminationGracePeriodSeconds
       # minus the telemetry flush (base/deployment.yaml).
       - AGENT_RUNTIME_SHUTDOWN_GRACE_SECONDS=5   # INITIAL
@@ -48,7 +48,7 @@ configMapGenerator:
 images:
   - name: agent-runtime
     newName: ghcr.io/scrollout/agent-runtime
-    digest: sha256:42e15832a19189d2fc7af1f29ae1432424c3b458d3827dd8ad99360ed4a21ccf
+    digest: sha256:c51c66f23b4da6588359d2e2d21281883c5798bece046c3d82f2d710dfc6aff4
 # Registry pull Secret `ghcr-pull` (created by hand, deploy/environments/dev/README.md). The other
 # pods use the default ServiceAccounts, which get it from deploy/environments/dev/agents.
 patches:
