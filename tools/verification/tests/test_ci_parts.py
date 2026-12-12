@@ -35,12 +35,75 @@ def test_each_matrix_part_has_a_task_and_runs_in_verify_ci():
     assert all(f"ci-{p}" in tasks() for p in matrix())
 
 
+# SC-004 (CI run 48952063583): the four cold release builds in one job took more than its 10 min; the third build
+# was still running at 600 s. So each release build is its own PR part (one CI job), as the conformance slices are.
+RELEASE_SLICES = {"control-api", "agent-runtime", "credential-broker", "cli"}
+
+
+def release_builds():
+    """The slice names (directory base names) of the `builds` list of release_clean.sh."""
+    text = (TOOL_DIR / "release_clean.sh").read_text(encoding="utf-8")
+    block = re.search(r"^builds=\(\n(.*?)^\)", text, re.MULTILINE | re.DOTALL)[1]
+    return [Path(line.split()[0].strip('"')).name for line in block.splitlines() if line.strip()]
+
+
 def test_release_clean_is_a_pr_part():
-    """T077, FR-015a: CI shows that no release build contains a seeded defect."""
-    assert "release-clean" in matrix()
-    assert matrix()["release-clean"]["rust"] is True
-    cmds = tasks()["ci-release-clean"]["cmds"]
-    assert "release-clean" in cmds[0]["vars"]["TASKS"].split()
+    """T077, FR-015a: CI shows that no release build contains a seeded defect: each release build in a part."""
+    assert "release-clean" not in matrix()
+    assert "ci-release-clean" not in tasks()
+    assert sorted(release_builds()) == sorted(RELEASE_SLICES)
+    for slice_ in RELEASE_SLICES:
+        part = f"release-clean-{slice_}"
+        assert matrix()[part]["rust"] is True, part
+        assert set(matrix()[part]["tools"].split()) == {"python", "crates"}, part
+        part_vars = tasks()[f"ci-{part}"]["cmds"][0]["vars"]
+        assert part_vars["TASKS"].split() == ["release-clean"], part
+        assert part_vars["SLICE"] == slice_, part
+
+
+# SC-004 (CI run 48952063583): the five Kani mutants in one job hit the check budget of 480 s after four of them.
+# Each mutant builds its slice with Kani in its own target directory (a cold build each). So the mutants run in
+# PR parts: mutants/kani.yaml gives the part of each mutant, and each mutant runs in exactly one part.
+def kani_mutant_groups():
+    data = yaml.safe_load((TOOL_DIR / "mutants" / "kani.yaml").read_text(encoding="utf-8"))
+    return {m["id"]: m.get("part") for m in data["mutants"]}
+
+
+def test_each_kani_mutant_runs_in_one_pr_part():
+    assert "kani-mutants" not in matrix()
+    assert "ci-kani-mutants" not in tasks()
+    groups = kani_mutant_groups()
+    assert all(isinstance(g, str) and re.fullmatch(r"[a-z0-9-]+", g) for g in groups.values()), groups
+    parts = {p for p in matrix() if p.startswith("kani-mutants-")}
+    assert parts == {f"kani-mutants-{g}" for g in groups.values()}
+    for group in set(groups.values()):
+        part = f"kani-mutants-{group}"
+        assert matrix()[part]["rust"] is True, part
+        assert set(matrix()[part]["tools"].split()) == {"python", "kani", "crates"}, part
+        part_vars = tasks()[f"ci-{part}"]["cmds"][0]["vars"]
+        assert part_vars["TASKS"].split() == ["kani-mutants"], part
+        assert part_vars["GROUP"] == group, part
+
+
+def test_the_part_task_passes_the_group_to_each_task():
+    assert "GROUP={{.GROUP}}" in tasks()["part"]["cmd"]
+
+
+def test_each_split_check_has_its_own_budget_within_its_part():
+    """The split checks run as kani-mutants-<group> and release-clean-<slice>; each budget fits its part."""
+    pr = run_check.load_bounds(TOOL_DIR / "bounds.yaml")["pr"]
+    checks = [f"kani-mutants-{g}" for g in set(kani_mutant_groups().values())]
+    checks += [f"release-clean-{s}" for s in RELEASE_SLICES]
+    for check in checks:
+        assert check in pr["time_budget"], check
+        assert (run_check.parse_duration(pr["time_budget"][check])
+                <= run_check.parse_duration(pr["part_budget"][check])), check
+    kani_mutants = tasks()["kani-mutants"]["cmd"]
+    assert "--id kani-mutants{{if .GROUP}}-{{.GROUP}}{{end}}" in kani_mutants
+    assert "kani_check.py mutants{{if .GROUP}} --part {{.GROUP}}{{end}}" in kani_mutants
+    release_clean = tasks()["release-clean"]["cmd"]
+    assert "--id release-clean{{if .SLICE}}-{{.SLICE}}{{end}}" in release_clean
+    assert "release_clean.sh{{if .SLICE}} --only {{.SLICE}}{{end}}" in release_clean
 
 
 # SC-004 PR part budget (owner decision 2026-12-12): each conformance slice is its own PR part (one CI job), as in
@@ -162,3 +225,45 @@ def test_image_job_checks_the_image_binaries_before_the_digest():
     assert "docker create" in run and "docker cp" in run and "docker rm" in run
     assert "steps.build.outputs.digest" in str(step.get("env", {}))
     assert re.search(r"tools/verification/release_clean\.sh \"\$\{bins\[@\]\}\"", run), run
+
+
+# release_clean.sh --only <slice>: one release build of the `builds` list (one PR part each, SC-004).
+FAKE_RELEASE_CARGO = """#!/usr/bin/env bash
+# fake cargo: records the --bin of each build and writes a clean binary into CARGO_TARGET_DIR/release.
+while [ $# -gt 0 ]; do [ "$1" = --bin ] && bin=$2; shift; done
+echo "$bin" >> "$FAKE_LOG"
+mkdir -p "$CARGO_TARGET_DIR/release" && echo "clean binary" > "$CARGO_TARGET_DIR/release/$bin"
+"""
+
+
+def run_release_clean(tmp_path, *args):
+    fake = tmp_path / "fakebin"
+    fake.mkdir(exist_ok=True)
+    (fake / "cargo").write_text(FAKE_RELEASE_CARGO)
+    (fake / "cargo").chmod(0o755)
+    env = {**os.environ, "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}", "FAKE_LOG": str(tmp_path / "log"),
+           "CARGO_TARGET_DIR": str(tmp_path / "target")}
+    env.pop("RUSTFLAGS", None)
+    r = subprocess.run([str(TOOL_DIR / "release_clean.sh"), *args], capture_output=True, text=True, env=env,
+                       timeout=60, check=False)
+    log = tmp_path / "log"
+    return r, (log.read_text().split() if log.exists() else [])
+
+
+def test_release_clean_only_builds_one_slice(tmp_path):
+    r, built = run_release_clean(tmp_path, "--only", "credential-broker")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert built == ["credential-broker"]
+    assert "clean " in r.stdout
+
+
+def test_release_clean_without_only_builds_each_slice(tmp_path):
+    r, built = run_release_clean(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert built == ["control-api", "worker", "credential-broker", "cli"]
+
+
+def test_release_clean_with_an_unknown_slice_exits_3(tmp_path):
+    r, built = run_release_clean(tmp_path, "--only", "no-such-slice")
+    assert r.returncode == 3 and built == []
+    assert "no-such-slice" in r.stderr

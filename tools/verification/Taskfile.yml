@@ -64,13 +64,19 @@ tasks:
       - task: ci-tools
       - task: ci-models
       - task: ci-kani
-      - task: ci-kani-mutants
+      - task: ci-kani-mutants-casing-run-id-blank
+      - task: ci-kani-mutants-run-id-length
+      - task: ci-kani-mutants-header-empty-token
+      - task: ci-kani-mutants-token-text-last-byte
       - task: ci-exhaustive
       - task: ci-conformance-control-api
       - task: ci-conformance-credential-broker
       - task: ci-conformance-agent-runtime
       - task: ci-code-defects
-      - task: ci-release-clean
+      - task: ci-release-clean-control-api
+      - task: ci-release-clean-agent-runtime
+      - task: ci-release-clean-credential-broker
+      - task: ci-release-clean-cli
       - task: secret-guard
 
   # Each PR part runs through `part` with its budget bounds.yaml pr.part_budget.<part> (T099; SC-004: 10 min per
@@ -88,18 +94,38 @@ tasks:
       - task: part
         vars: {PART: models, PROFILE: pr, TASKS: model history model-mutants}
 
-  # Kani proofs and Kani mutants are two parts: together they took 506 s (264 + 242) on 8 cores (2026-12-11).
+  # Kani proofs and Kani mutants are separate parts: together they took 506 s (264 + 242) on 8 cores (2026-12-11).
   ci-kani:
     desc: "PR part: the Kani proofs"
     cmds:
       - task: part
         vars: {PART: kani, PROFILE: pr, TASKS: kani}
 
-  ci-kani-mutants:
-    desc: "PR part: the Kani mutants"
+  # The Kani mutants: one part per group (mutants/kani.yaml `part`). Each mutant is a cold Kani build of its slice;
+  # the five in one job took more than 480 s on a GitHub runner (CI run 48952063583).
+  ci-kani-mutants-casing-run-id-blank:
+    desc: "PR part: the Kani mutants sensitive-field-case (telemetry) and run-id-no-trim"
     cmds:
       - task: part
-        vars: {PART: kani-mutants, PROFILE: pr, TASKS: kani-mutants}
+        vars: {PART: kani-mutants-casing-run-id-blank, PROFILE: pr, TASKS: kani-mutants, GROUP: casing-run-id-blank}
+
+  ci-kani-mutants-run-id-length:
+    desc: "PR part: the Kani mutant run-id-length"
+    cmds:
+      - task: part
+        vars: {PART: kani-mutants-run-id-length, PROFILE: pr, TASKS: kani-mutants, GROUP: run-id-length}
+
+  ci-kani-mutants-header-empty-token:
+    desc: "PR part: the Kani mutant header-empty-token"
+    cmds:
+      - task: part
+        vars: {PART: kani-mutants-header-empty-token, PROFILE: pr, TASKS: kani-mutants, GROUP: header-empty-token}
+
+  ci-kani-mutants-token-text-last-byte:
+    desc: "PR part: the Kani mutant token-text-last-byte"
+    cmds:
+      - task: part
+        vars: {PART: kani-mutants-token-text-last-byte, PROFILE: pr, TASKS: kani-mutants, GROUP: token-text-last-byte}
 
   ci-exhaustive:
     desc: "PR part: the bounded exhaustive tests and their mutants"
@@ -136,11 +162,30 @@ tasks:
 
   # FR-015a, T077: no release build contains a seeded defect. Builds the release binaries of the Containerfiles
   # from source. The CI job `image` also checks the binaries of each built image (T097).
-  ci-release-clean:
-    desc: "PR part: the release binaries contain no seeded defect (release-clean, FR-015a)"
+  # One part per release build (SC-004): the four cold builds in one job took more than 10 min (CI run 48952063583).
+  ci-release-clean-control-api:
+    desc: "PR part: the control-api release binary contains no seeded defect (release-clean, FR-015a)"
     cmds:
       - task: part
-        vars: {PART: release-clean, PROFILE: pr, TASKS: release-clean}
+        vars: {PART: release-clean-control-api, PROFILE: pr, TASKS: release-clean, SLICE: control-api}
+
+  ci-release-clean-agent-runtime:
+    desc: "PR part: the agent-runtime release binary (worker) contains no seeded defect (release-clean, FR-015a)"
+    cmds:
+      - task: part
+        vars: {PART: release-clean-agent-runtime, PROFILE: pr, TASKS: release-clean, SLICE: agent-runtime}
+
+  ci-release-clean-credential-broker:
+    desc: "PR part: the credential-broker release binary contains no seeded defect (release-clean, FR-015a)"
+    cmds:
+      - task: part
+        vars: {PART: release-clean-credential-broker, PROFILE: pr, TASKS: release-clean, SLICE: credential-broker}
+
+  ci-release-clean-cli:
+    desc: "PR part: the cli release binary contains no seeded defect (release-clean, FR-015a)"
+    cmds:
+      - task: part
+        vars: {PART: release-clean-cli, PROFILE: pr, TASKS: release-clean, SLICE: cli}
 
   # Weekly level (T062, SC-004). Each weekly CI job runs one part: .github/workflows/verify-weekly.yml, matrix
   # `part`; its final job `verify-weekly` passes only if each part passed (tools/promote.sh prod needs it).
@@ -161,7 +206,7 @@ tasks:
   part:
     internal: true
     # Runs TASKS at PROFILE (pr: verify:ci-<part>, T099; full: verify:full-<part>), each one after a failure too.
-    # SLICE (optional) goes to each task.
+    # SLICE and GROUP (optional) go to each task.
     # Exit: the worst result. If all passed, but the part took longer than <PROFILE>.part_budget.<PART>: exit 2.
     vars:
       BUDGET:
@@ -173,7 +218,7 @@ tasks:
       rc=0; start=$(date +%s)
       for t in {{.TASKS}}; do
         echo "verify:{{.NAME}}: $t"
-        task -x -t Taskfile.yml "$t" PROFILE={{.PROFILE}}{{if .SLICE}} SLICE={{.SLICE}}{{end}} \
+        task -x -t Taskfile.yml "$t" PROFILE={{.PROFILE}}{{if .SLICE}} SLICE={{.SLICE}}{{end}}{{if .GROUP}} GROUP={{.GROUP}}{{end}} \
           || { c=$?; case "$rc$c" in 0*|21|31|32) rc=$c;; esac; }
       done
       took=$(( $(date +%s) - start ))
@@ -296,10 +341,14 @@ tasks:
       exit $rc
 
   kani-mutants:
-    desc: Each Kani mutant (mutants/kani.yaml) must fail its harness (T041, FR-015)
+    desc: "Each Kani mutant (mutants/kani.yaml) must fail its harness (T041, FR-015); GROUP: one PR part, e.g. GROUP=header-empty"
+    # GROUP (optional): only the mutants with `part: <GROUP>` (PR part verify:ci-kani-mutants-<GROUP>, SC-004);
+    # check id kani-mutants-<GROUP>. Without GROUP: each mutant, check id kani-mutants (verify:mutants, full-kani).
     cmd: >-
-      {{.PYTHON}} run_check.py --id kani-mutants --kind mutation --task "task verify:mutants" --profile {{.PROFILE}}
-      --rlimit-as -- sh -c "VERIFY_TOOLS='kani crates' ./setup.sh check >&2 && exec {{.PYTHON}} kani_check.py mutants"
+      {{.PYTHON}} run_check.py --id kani-mutants{{if .GROUP}}-{{.GROUP}}{{end}} --kind mutation
+      --task "task verify:mutants" --profile {{.PROFILE}} --rlimit-as
+      -- sh -c "VERIFY_TOOLS='kani crates' ./setup.sh check >&2 &&
+      exec {{.PYTHON}} kani_check.py mutants{{if .GROUP}} --part {{.GROUP}}{{end}}"
 
   exhaustive:
     desc: "Bounded exhaustive tests (exhaustive.yaml) of the functions that Kani cannot check, at the bounds of PROFILE, e.g. task verify:exhaustive PROFILE=pr (spec FR-007)"
@@ -385,10 +434,13 @@ tasks:
   release-clean:
     desc: "No release build contains a seeded defect: builds each release binary, then looks for kani_mutant, each mutant id, and each harness name (T042, FR-015a)"
     # Through run_check.py: time and memory budget, result file results/release-clean.json (T077).
-    # Given binaries (e.g. copied from an image): task verify:release-clean -- <binary>...
+    # SLICE (optional): only the release build of that slice (PR part verify:ci-release-clean-<SLICE>, SC-004);
+    # check id release-clean-<SLICE>. Given binaries (e.g. copied from an image): task verify:release-clean -- <binary>...
     cmd: >-
-      {{.PYTHON}} run_check.py --id release-clean --kind mutation --task "task verify:release-clean"
-      --profile {{.PROFILE}} -- sh -c "VERIFY_TOOLS='crates' ./setup.sh check >&2 && exec ./release_clean.sh {{.CLI_ARGS}}"
+      {{.PYTHON}} run_check.py --id release-clean{{if .SLICE}}-{{.SLICE}}{{end}} --kind mutation
+      --task "task verify:release-clean" --profile {{.PROFILE}}
+      -- sh -c "VERIFY_TOOLS='crates' ./setup.sh check >&2 &&
+      exec ./release_clean.sh{{if .SLICE}} --only {{.SLICE}}{{end}} {{.CLI_ARGS}}"
 
   probe:
     desc: "Read the invariant and health endpoints, e.g. task verify:probe -- --context <ctx> --environment <env> (T056)"

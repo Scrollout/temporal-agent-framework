@@ -10,9 +10,12 @@
 #   - each test name of tools/verification/exhaustive.yaml (the bounded exhaustive tests build only under `cfg(test)`).
 # It also fails if RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS sets a mutant cfg: such a build is no release build.
 #
-# Usage: release_clean.sh [<binary>...]
+# Usage: release_clean.sh [--only <slice>] [<binary>...]
 #   No argument: build the release binaries of the slices below, then check them.
+#   --only <slice>: build and check only the binary of that slice (the base name of its directory, e.g.
+#     credential-broker or cli). Each slice is its own PR part: task verify:ci-release-clean-<slice> (SC-004).
 #   With arguments: check the given binaries only (e.g. binaries copied from an image), no build.
+# CARGO_TARGET_DIR (optional): the target directory of the builds; default <slice>/target.
 # Exit codes: 0 clean, 1 a binary contains a mutant name or symbol, 3 usage or build error.
 set -euo pipefail
 
@@ -26,6 +29,21 @@ builds=(
   "services/credential-broker credential-broker"
   "apps/cli cli"
 )
+
+only=""
+if [ "${1:-}" = "--only" ]; then
+  only="${2:-}"
+  shift 2 || { echo "release-clean: --only needs a slice name" >&2; exit 3; }
+  match=0
+  for entry in "${builds[@]}"; do
+    read -r dir _ <<<"$entry"
+    if [ "$(basename "$dir")" = "$only" ]; then match=1; fi
+  done
+  if [ "$match" = 0 ]; then
+    echo "release-clean: --only $only: no such slice in the builds list" >&2
+    exit 3
+  fi
+fi
 
 if printf '%s\n' "${RUSTFLAGS:-}" "${CARGO_ENCODED_RUSTFLAGS:-}" | grep -q 'kani_mutant'; then
   echo "release-clean: RUSTFLAGS sets a kani_mutant cfg; a release build must not (FR-015a)" >&2
@@ -62,12 +80,13 @@ binaries=("$@")
 if [ "${#binaries[@]}" -eq 0 ]; then
   for entry in "${builds[@]}"; do
     read -r dir bin <<<"$entry"
+    if [ -n "$only" ] && [ "$(basename "$dir")" != "$only" ]; then continue; fi
     echo "release-clean: cargo build --release --locked --bin $bin ($dir)"
     if ! (cd "$root/$dir" && SQLX_OFFLINE=true cargo build --release --locked --bin "$bin" --quiet); then
       echo "release-clean: release build failed: $dir $bin" >&2
       exit 3
     fi
-    binaries+=("$root/$dir/target/release/$bin")
+    binaries+=("${CARGO_TARGET_DIR:-$root/$dir/target}/release/$bin")
   done
 fi
 

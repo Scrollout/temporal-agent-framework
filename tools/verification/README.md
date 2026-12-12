@@ -65,7 +65,7 @@ Notes:
 | `kani.yaml` | The Kani checks: slice, input bound key, harnesses, unwind limits (User Story 3). |
 | `kani_check.py` | Runs the harnesses of one Kani check, or the Kani mutants (`task verify:kani`, `task verify:mutants`). |
 | `mutants/kani.yaml` | The Kani mutants: `#[cfg(kani_mutant = "<id>")]` variants and the harness each must fail (FR-015). |
-| `release_clean.sh` | `task verify:release-clean`: no release binary holds a mutant name or a harness name (FR-015a). The CI job `image` also runs it on the binaries copied out of each built Rust image, before the digest artifact (T097). |
+| `release_clean.sh` | `task verify:release-clean`: no release binary holds a mutant name or a harness name (FR-015a). `--only <slice>`: one release build (PR part `ci-release-clean-<slice>`). The CI job `image` also runs it on the binaries copied out of each built Rust image, before the digest artifact (T097). |
 | `tests/` | pytest tests of the Python tools: `task verify:test`. |
 | `exhaustive.yaml` | The bounded exhaustive tests: slice, test, bound key, alphabet (spec FR-007). |
 | `exhaustive_check.py` | Runs one bounded exhaustive test, or their mutants (`task verify:exhaustive`, `task verify:mutants`). |
@@ -375,15 +375,26 @@ Peak memory: `peak_memory_bytes` of `results/<check-id>.json` (the highest check
 | `ci-tools` | pytest (209 tests), coverage | 64 s | — |
 | `ci-models` | 8 model checks 153 s, history 21 s, model mutants 139 s | 313 s | 2.6 GiB |
 | `ci-kani` | 3 Kani checks | 265 s | 2.2 GiB |
-| `ci-kani-mutants` | Kani mutants | 234 s | 3.3 GiB |
+| `ci-kani-mutants-casing-run-id-blank` | Kani mutants `sensitive-field-case`, `run-id-no-trim` (cold) | 139 s | 1.4 GiB |
+| `ci-kani-mutants-run-id-length` | Kani mutant `run-id-length` (cold) | 169 s | 2.0 GiB |
+| `ci-kani-mutants-header-empty-token` | Kani mutant `header-empty-token` (cold) | 181 s | 3.2 GiB |
+| `ci-kani-mutants-token-text-last-byte` | Kani mutant `token-text-last-byte` (cold) | 197 s | 3.2 GiB |
 | `ci-exhaustive` | 3 exhaustive tests, their mutants | 24 s | 1.8 GiB |
 | `ci-conformance` | `mbt-run-store` 184 s, `mbt-run-tokens` 103 s, `mbt-run-workflow` 107 s | 393 s | 2.9 GiB |
 | `ci-code-defects` | 3 seeded code defects | 117 s | 3.9 GiB |
+| `ci-release-clean-control-api` | release build of `control-api` (cold) | 249 s | 2.9 GiB |
+| `ci-release-clean-agent-runtime` | release build of `worker` (cold) | 334 s | 3.7 GiB |
+| `ci-release-clean-credential-broker` | release build of `credential-broker` (cold) | 136 s | 1.4 GiB |
+| `ci-release-clean-cli` | release build of `cli` (cold) | 69 s | 0.9 GiB |
 
 - SC-004, PR level: the slowest part is `ci-conformance`, 393 s (6.6 min). Under 10 min.
 - 2026-12-12 (owner decision): `ci-conformance` is now three parts, one CI job each: `ci-conformance-control-api`,
   `ci-conformance-credential-broker`, `ci-conformance-agent-runtime`. Each has the 10 min part budget, cold build included.
   The local times use warm Cargo caches. A CI job builds cold: T055 records the CI times.
+- 2026-12-12 (CI run 48952063583): `ci-kani-mutants` hit its 480 s check budget after 4 of 5 mutants, and
+  `ci-release-clean` hit 600 s in its third cold release build. Each is now split: one part per group of Kani
+  mutants (`mutants/kani.yaml` `part`) and one part per release build (`release_clean.sh --only <slice>`).
+  Each mutant still runs on each PR. The times above are cold: a fresh Kani mutant target and a fresh `CARGO_TARGET_DIR`.
 - SC-004, weekly level: not measured locally. See "Weekly run".
 - SC-006: pass. One command (`task verify`, the same as `verify:ci`) runs all PR checks, without a cluster or a credential.
 - SC-008: not measured locally. It needs a cluster (T055).

@@ -453,10 +453,12 @@ jobs:
   verify:
     # Formal verification (spec 002; FR-011, FR-023). Commands: tools/verification/Taskfile.yml.
     # One parallel job per part of `task verify:ci` (matrix `part`), so the pull request checks fit SC-004
-    # (10 min): tools (Python tool tests, coverage), models (Quint, model mutants), kani (proofs), kani-mutants,
+    # (10 min): tools (Python tool tests, coverage), models (Quint, model mutants), kani (proofs), kani-mutants-<group>
+    # (Kani mutants, mutants/kani.yaml `part`),
     # exhaustive (bounded exhaustive tests and their mutants), conformance-<slice> (model traces against the code
     # of one slice, a job each; the pinned PostgreSQL image in Docker or the pinned Temporal CLI, from verify:setup),
-    # code-defects (seeded code defects), release-clean (no release binary contains a seeded defect, FR-015a).
+    # code-defects (seeded code defects), release-clean-<slice> (no release binary contains a seeded defect,
+    # FR-015a; one cold release build per job).
     # Local runs keep the parts in sequence.
     # Each job always runs, so `image` can need `verify` (all parts). Its steps run only if `verify` of the
     # `changes` job is true: a change to a model, a seeded defect, a conformance test, the tool, its pins, a
@@ -475,13 +477,19 @@ jobs:
           - { part: tools, tools: python, rust: false }
           - { part: models, tools: python jdk quint apalache, rust: false }
           - { part: kani, tools: python kani crates, rust: true }
-          - { part: kani-mutants, tools: python kani crates, rust: true }
+          - { part: kani-mutants-casing-run-id-blank, tools: python kani crates, rust: true }
+          - { part: kani-mutants-run-id-length, tools: python kani crates, rust: true }
+          - { part: kani-mutants-header-empty-token, tools: python kani crates, rust: true }
+          - { part: kani-mutants-token-text-last-byte, tools: python kani crates, rust: true }
           - { part: exhaustive, tools: python crates, rust: true }
           - { part: conformance-control-api, tools: python quint postgres crates, rust: true }
           - { part: conformance-credential-broker, tools: python quint postgres crates, rust: true }
           - { part: conformance-agent-runtime, tools: python quint temporal crates, rust: true }
           - { part: code-defects, tools: python quint temporal postgres crates, rust: true }
-          - { part: release-clean, tools: python crates, rust: true }
+          - { part: release-clean-control-api, tools: python crates, rust: true }
+          - { part: release-clean-agent-runtime, tools: python crates, rust: true }
+          - { part: release-clean-credential-broker, tools: python crates, rust: true }
+          - { part: release-clean-cli, tools: python crates, rust: true }
     env:
       RUN: ${{ needs.changes.outputs.verify == 'true' }}
       PART: ${{ matrix.part }}

@@ -67,7 +67,15 @@ profiles:
       kani-is-sensitive-field: 4m
       kani-token-validation: 3m
       kani-header-extraction: 2m
-      kani-mutants: 8m
+      kani-mutants: 8m  # all five mutants in one check (verify:mutants, full-kani); the PR parts below split them
+      # The PR parts of the Kani mutants (kani-mutants-<group>, mutants/kani.yaml `part`; CI run 48952063583: the
+      # five in one job hit 480 s). Each mutant is a cold Kani build of its slice. Measured cold 2026-12-12 (task
+      # verify:ci-kani-mutants-<group>, 8 cores, CARGO_BUILD_JOBS=4), seconds / peak GiB: casing-run-id-blank
+      # 139 / 1.4, run-id-length 169 / 2.0, header-empty-token 181 / 3.2, token-text-last-byte 197 / 3.2.
+      kani-mutants-casing-run-id-blank: 8m
+      kani-mutants-run-id-length: 8m
+      kani-mutants-header-empty-token: 8m
+      kani-mutants-token-text-last-byte: 8m
       # Bounded exhaustive tests (exhaustive_check.py). Each check includes the cargo build of the unit test binary.
       exhaustive-redact: 2m
       exhaustive-sanitize-reason: 4m
@@ -87,6 +95,14 @@ profiles:
       # T077 (FR-015a): four release builds (control-api, worker, credential-broker, cli), then a byte search.
       # T099: at most the part limit of 10 min (SC-004); was 15m.
       release-clean: 10m
+      # The PR parts: one release build each (release-clean-<slice>; CI run 48952063583: the four cold builds in
+      # one job hit 600 s in the third build). Measured cold 2026-12-12 (fresh CARGO_TARGET_DIR, task
+      # verify:ci-release-clean-<slice>), seconds / peak GiB: control-api 249 / 2.9, agent-runtime 334 / 3.7,
+      # credential-broker 136 / 1.4, cli 69 / 0.9. On the runner, control-api and worker together took < 600 s.
+      release-clean-control-api: 8m
+      release-clean-agent-runtime: 9m
+      release-clean-credential-broker: 8m
+      release-clean-cli: 8m
     # T099 (SC-004, FR-013): each PR part runs as one CI job (ci.yml `verify`, matrix `part`) and must finish in
     # 10 min. Sums of the check budgets above are larger: the part budget is the binding limit. Measured warm,
     # 2026-12-11/12 (seconds): models 143 + history 20; kani 264; kani-mutants 242; conformance 192 + 194 + 107;
@@ -96,18 +112,26 @@ profiles:
       tools: 10m
       models: 10m
       kani: 10m
-      kani-mutants: 10m
+      kani-mutants-casing-run-id-blank: 10m   # sensitive-field-case, run-id-no-trim
+      kani-mutants-run-id-length: 10m
+      kani-mutants-header-empty-token: 10m
+      kani-mutants-token-text-last-byte: 10m
       exhaustive: 10m
       conformance-control-api: 10m        # mbt-run-store
       conformance-credential-broker: 10m  # mbt-run-tokens
       conformance-agent-runtime: 10m      # mbt-run-workflow
       code-defects: 10m
-      release-clean: 10m
+      release-clean-control-api: 10m
+      release-clean-agent-runtime: 10m
+      release-clean-credential-broker: 10m
+      release-clean-cli: 10m
     memory_budget:
       default: 4GiB
       # cargo builds with CARGO_BUILD_JOBS=4 plus the Temporal dev server.
       mbt-run-workflow: 6GiB
       code-defects: 6GiB
+      # Cold release build of agent-runtime: peak 3.7 GiB (2026-12-12).
+      release-clean-agent-runtime: 6GiB
   full:
     runs: 6
     run_limit: 4

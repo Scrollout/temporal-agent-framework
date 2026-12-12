@@ -9,6 +9,8 @@ Usage:
   kani_check.py mutant <mutant-id>  build with the mutant; exit 0 if its harness fails (mutant killed),
                                     1 if the harness passes (mutant survived)
   kani_check.py mutants             each mutant in turn; exit 1 if one survived
+  kani_check.py mutants --part <p>  only the mutants of PR part <p> (field `part` of mutants/kani.yaml;
+                                    task verify:ci-kani-mutants-<p>, one CI job each, SC-004)
   kani_check.py list                print the check ids and the mutant ids
 
 run_check.py calls `check` and `mutants` (see Taskfile.yml). The input bound of each harness comes from
@@ -98,6 +100,8 @@ def load_mutants(checks: dict[str, dict]) -> dict[str, dict]:
         source = ROOT / str(m.get("file", ""))
         if not source.is_file() or f'kani_mutant = "{mid}"' not in source.read_text(encoding="utf-8"):
             raise UsageError(f"mutants/kani.yaml: mutant {mid}: no `kani_mutant = \"{mid}\"` in {m.get('file')!r}")
+        if not ID_RE.match(str(m.get("part", ""))):
+            raise UsageError(f"mutants/kani.yaml: mutant {mid}: bad or missing part {m.get('part')!r}")
         mutants[mid] = m
     return mutants
 
@@ -275,11 +279,16 @@ def main(argv: list[str]) -> int:
                 raise UsageError(f"unknown mutant {argv[1]!r}")
             m = mutants[argv[1]]
             return cmd_mutant(m, checks[m["check"]])
-        if argv == ["mutants"]:
+        if argv[:1] == ["mutants"] and (len(argv) == 1 or (len(argv) == 3 and argv[1] == "--part")):
             # A mutant of a blocked check is listed, not run; it does not count as killed.
-            codes = [cmd_mutant(m, checks[m["check"]]) for m in mutants.values()]
+            part = argv[2] if len(argv) == 3 else None
+            chosen = [m for m in mutants.values() if part is None or m["part"] == part]
+            if not chosen:
+                raise UsageError(f"no mutant has part {part!r}")
+            codes = [cmd_mutant(m, checks[m["check"]]) for m in chosen]
             survived, open_, blocked = codes.count(1), codes.count(2), codes.count(3)
-            print(f"kani mutants: {codes.count(0)} killed, {survived} survived, {open_} not killed (limit),"
+            label = f" (part {part})" if part else ""
+            print(f"kani mutants{label}: {codes.count(0)} killed, {survived} survived, {open_} not killed (limit),"
                   f" {blocked} blocked (not run)")
             return 1 if survived else (2 if open_ else 0)
         raise UsageError(__doc__.split("Usage:", 1)[1].split("run_check.py", 1)[0].rstrip())
