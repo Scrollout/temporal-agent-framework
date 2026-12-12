@@ -17,6 +17,7 @@ The check gets these environment variables:
   QUINT_SEED      the seed (from --seed, else QUINT_SEED, else random)
   VERIFY_PROFILE  pr, full, or runtime
   VERIFY_BOUNDS   the bound profile from bounds.yaml as JSON ({} for runtime)
+  CARGO_NET_OFFLINE  true, unless set (FR-016: `task verify:setup` fetched the crates)
   PATH            with $VERIFY_BIN first, if set (the cache bin of setup.sh; the Taskfile sets it)
   VERIFY_APPLIED  a path. A check that applies other constants than the profile (e.g. a proof at 1 run) writes
                   them there as JSON: a list of {part, engine, exhaustive, bounds, constants}. `bounds` uses the
@@ -418,6 +419,9 @@ def main(argv: list[str]) -> int:
     else:
         env = dict(os.environ, QUINT_SEED=str(seed), VERIFY_PROFILE=args.profile, VERIFY_BOUNDS=json.dumps(bounds),
                    VERIFY_APPLIED=str(applied_path))
+        # FR-016 (T100): the checks build offline; `task verify:setup` fetched the crates. Set here, not in the global
+        # env of Taskfile.yml: Task merges that env into each task of the root Taskfile (e.g. cargo-deny needs the network).
+        env.setdefault("CARGO_NET_OFFLINE", "true")
         if env.get("VERIFY_BIN"):
             # The pinned tools of setup.sh come first. Task ignores PATH in `env:`, so it sets VERIFY_BIN.
             env["PATH"] = env["VERIFY_BIN"] + os.pathsep + env.get("PATH", "")

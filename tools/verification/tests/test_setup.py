@@ -241,7 +241,9 @@ def taskfile():
 
 def test_checks_run_offline_and_setup_runs_online():
     tf = taskfile()
-    assert tf["env"]["CARGO_NET_OFFLINE"] == "true"
+    # Not in the global env: Task merges it into the tasks of the root Taskfile (e.g. deps-policy needs the network).
+    assert "CARGO_NET_OFFLINE" not in tf["env"]
+    assert "CARGO_NET_OFFLINE" in (TOOL_DIR / "run_check.py").read_text(encoding="utf-8")
     assert tf["tasks"]["setup"]["env"]["CARGO_NET_OFFLINE"] == "false"
 
 

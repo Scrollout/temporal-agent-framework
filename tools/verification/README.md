@@ -45,7 +45,7 @@ Notes:
   If a tool is missing or differs from its pin: exit 3 (`not_run`).
 - `crates` (T100, FR-016): setup runs `cargo fetch --locked` in each Rust slice. Its version is a hash of the lockfiles.
   `setup.sh check` runs `cargo fetch --locked --offline` per slice. A changed `Cargo.lock` needs `task verify:setup`.
-- The Taskfile sets `CARGO_NET_OFFLINE=true` for each check. Only `task verify:setup` sets it to `false`.
+- `run_check.py` sets `CARGO_NET_OFFLINE=true` for each check (not the Taskfile env, which Task merges into the root tasks). Only `task verify:setup` sets it to `false`.
 
 ## Files
 

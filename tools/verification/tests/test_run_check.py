@@ -161,6 +161,14 @@ def test_verify_bin_is_first_on_the_check_path(env):
     assert "pinned" in (env / "results" / "demo-check.log").read_text(encoding="utf-8")
 
 
+def test_check_builds_offline(env):
+    """FR-016 (T100): each check builds offline. run_check.py sets it, not the global env of Taskfile.yml:
+    Task merges that env into each task of the root Taskfile, e.g. `task deps-policy` (cargo-deny)."""
+    out = run(env, *py("import os; print('offline=' + os.environ.get('CARGO_NET_OFFLINE', ''))"))
+    assert out.returncode == 0
+    assert "offline=true" in (env / "results" / "demo-check.log").read_text(encoding="utf-8")
+
+
 def test_not_run_with_reason_exits_3(env):
     out = run(env, "--not-run", "environment test is undeployed", kind="invariant_probe", profile="runtime")
     assert out.returncode == 3

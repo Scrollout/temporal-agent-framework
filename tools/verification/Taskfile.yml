@@ -46,8 +46,8 @@ env:
   # The slice Taskfile reads it from the environment (its own default: download).
   AGENT_RUNTIME_TEST_TEMPORAL: '{{.BIN}}/temporal'
   # FR-016, research.md R8 (T100): the checks make no network access. `task verify:setup` fetches the crates of each
-  # slice (setup.sh tool `crates`, `cargo fetch --locked`); cargo then builds offline. The task `setup` sets false.
-  CARGO_NET_OFFLINE: "true"
+  # slice (setup.sh tool `crates`, `cargo fetch --locked`); run_check.py sets CARGO_NET_OFFLINE=true for each check.
+  # Not set here: Task merges this env into each task of the root Taskfile (e.g. `task deps-policy` needs the network).
 
 tasks:
   default:
