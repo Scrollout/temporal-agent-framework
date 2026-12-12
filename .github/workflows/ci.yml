@@ -474,12 +474,12 @@ jobs:
         include:
           - { part: tools, tools: python, rust: false }
           - { part: models, tools: python jdk quint apalache, rust: false }
-          - { part: kani, tools: python kani, rust: true }
-          - { part: kani-mutants, tools: python kani, rust: true }
-          - { part: exhaustive, tools: python, rust: true }
-          - { part: conformance, tools: python quint temporal postgres, rust: true }
-          - { part: code-defects, tools: python quint temporal postgres, rust: true }
-          - { part: release-clean, tools: python, rust: true }
+          - { part: kani, tools: python kani crates, rust: true }
+          - { part: kani-mutants, tools: python kani crates, rust: true }
+          - { part: exhaustive, tools: python crates, rust: true }
+          - { part: conformance, tools: python quint temporal postgres crates, rust: true }
+          - { part: code-defects, tools: python quint temporal postgres crates, rust: true }
+          - { part: release-clean, tools: python crates, rust: true }
     env:
       RUN: ${{ needs.changes.outputs.verify == 'true' }}
       PART: ${{ matrix.part }}
@@ -510,6 +510,7 @@ jobs:
           version: ${{ env.TASK_VERSION }}
           checksum: ${{ env.TASK_SHA256 }}
       # Fetches the pinned tools of this part (env block above) and checks each SHA-256 (exit 3 on a mismatch).
+      # Tool `crates` (T100): `cargo fetch --locked` per slice; the checks then build offline (CARGO_NET_OFFLINE).
       - if: env.RUN == 'true'
         env:
           VERIFY_TOOLS: ${{ matrix.tools }}
@@ -545,9 +546,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: control-api, context: services/control-api }
-          - { name: agent-runtime, context: services/agent-runtime }
-          - { name: credential-broker, context: services/credential-broker }
+          # binaries: the Rust service binaries in the image (Containerfile COPY --from=build); release-clean (T097).
+          - { name: control-api, context: services/control-api, binaries: /usr/local/bin/control-api }
+          - { name: agent-runtime, context: services/agent-runtime, binaries: /usr/local/bin/worker }
+          - { name: credential-broker, context: services/credential-broker, binaries: /usr/local/bin/credential-broker }
           - { name: agent-runner, context: services/agent-runtime/runner }
           - { name: ui, context: apps/ui }
           - { name: mock-model, context: tools/e2e/mock-model }
@@ -594,6 +596,25 @@ jobs:
         run: |
           "$RUNNER_TEMP/trivy" image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
             --ignorefile .trivyignore.yaml "$IMAGE"
+      # FR-015a (T097): no image contains a seeded defect. Copies each service binary out of the pushed image (by
+      # digest) and runs tools/verification/release_clean.sh on it. A hit fails the job before the digest artifact.
+      - name: Release-clean check of the image binaries
+        if: matrix.binaries != ''
+        env:
+          IMAGE: ${{ vars.IMAGE_REGISTRY }}/${{ vars.IMAGE_NAMESPACE }}/${{ matrix.name }}@${{ steps.build.outputs.digest }}
+          BINARIES: ${{ matrix.binaries }}
+        run: |
+          docker pull --quiet "$IMAGE"
+          cid="$(docker create "$IMAGE")"
+          trap 'docker rm "$cid" >/dev/null' EXIT
+          bins=()
+          for b in $BINARIES; do
+            out="$RUNNER_TEMP/release-clean/$(basename "$b")"
+            mkdir -p "$RUNNER_TEMP/release-clean"
+            docker cp "$cid:$b" "$out"
+            bins+=("$out")
+          done
+          tools/verification/release_clean.sh "${bins[@]}"
       - name: Image reference by digest
         env:
           REGISTRY: ${{ vars.IMAGE_REGISTRY }}

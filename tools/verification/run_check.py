@@ -192,12 +192,18 @@ def load_bounds(path: Path) -> dict:
                 errors.append(f"{name}.time_budget.total is above {MAX_TOTAL[name]} s (SC-004)")
         except ValueError as e:
             errors.append(f"{name}.time_budget: {e}")
-        # Weekly parts (one CI job each): each part budget is at most time_budget.total (SC-004, per job).
+        # Parts (one CI job each; pr: ci.yml job `verify`, T099; full: verify-weekly.yml): each part budget and
+        # each check budget is at most time_budget.total (SC-004, per job).
         try:
             limit = parse_duration(budget.get("total", "0s"))
+            if not isinstance(profile.get("part_budget"), dict) or not profile["part_budget"]:
+                errors.append(f"{name} needs part_budget (one budget per part, SC-004)")
             for part, value in (profile.get("part_budget") or {}).items():
                 if parse_duration(value) > limit:
                     errors.append(f"{name}.part_budget.{part} is above time_budget.total (SC-004)")
+            for check_id, value in budget.items():
+                if parse_duration(value) > limit:
+                    errors.append(f"{name}.time_budget.{check_id} is above time_budget.total (SC-004)")
         except ValueError as e:
             errors.append(f"{name}.part_budget: {e}")
         memory = profile.get("memory_budget") or {}

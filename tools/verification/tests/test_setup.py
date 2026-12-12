@@ -4,6 +4,7 @@ Offline: a fake `curl` serves a local archive, a fake `docker` keeps its images 
 """
 
 import hashlib
+import re
 import io
 import os
 import subprocess
@@ -173,3 +174,142 @@ def test_conformance_jobs_set_up_the_temporal_cli_and_postgres(workflow, parts):
         need = {"temporal"} if part.endswith("agent-runtime") else (
             {"postgres"} if part.endswith(("control-api", "credential-broker")) else {"temporal", "postgres"})
         assert need <= set(tools), (part, tools)
+
+
+# ---------- T100 (FR-016, research.md R8): `crates` fetches the Rust crates of each slice; the checks run offline.
+
+SLICES = ["services/control-api", "services/agent-runtime", "services/credential-broker", "apps/cli", "libs/telemetry"]
+
+FAKE_CARGO = """#!/usr/bin/env bash
+# fake cargo: records "<dir relative to the repo> <args> offline=<CARGO_NET_OFFLINE>"; FAKE_CARGO_FAIL fails an offline fetch.
+echo "${PWD#"$FAKE_ROOT"/} $* offline=${CARGO_NET_OFFLINE:-}" >> "$FAKE_LOG"
+case " $* " in *" --offline "*) [ -n "${FAKE_CARGO_FAIL:-}" ] && exit 101;; esac
+exit 0
+"""
+
+
+@pytest.fixture
+def crates_env(env, tmp_path):
+    cargo = tmp_path / "fakebin" / "cargo"
+    cargo.write_text(FAKE_CARGO)
+    cargo.chmod(0o755)
+    return {**env, "VERIFY_TOOLS": "crates", "FAKE_ROOT": str(TOOL_DIR.parent.parent)}
+
+
+def cargo_calls(env):
+    return [line for line in Path(env["FAKE_LOG"]).read_text().splitlines() if not line.startswith(("docker", "http"))]
+
+
+def test_install_crates_fetches_each_slice_locked_and_online(crates_env):
+    r = setup(crates_env, "install")
+    assert r.returncode == 0, r.stderr
+    calls = cargo_calls(crates_env)
+    for s in SLICES:
+        assert f"{s} fetch --locked offline=false" in calls, calls
+    # cached: a second install fetches nothing new.
+    Path(crates_env["FAKE_LOG"]).write_text("")
+    assert setup(crates_env, "install").returncode == 0
+    assert not [c for c in cargo_calls(crates_env) if "offline=false" in c]
+
+
+def test_check_crates_fetches_offline_and_fails_if_a_crate_is_missing(crates_env):
+    assert setup(crates_env, "install").returncode == 0
+    Path(crates_env["FAKE_LOG"]).write_text("")
+    assert setup(crates_env, "check").returncode == 0
+    calls = cargo_calls(crates_env)
+    for s in SLICES:
+        assert f"{s} fetch --locked --offline --quiet offline=true" in calls, calls
+    r = setup({**crates_env, "FAKE_CARGO_FAIL": "1"}, "check")
+    assert r.returncode == 3
+    assert "crates" in r.stderr and "task verify:setup" in r.stderr
+
+
+def test_check_crates_fails_after_a_lockfile_change(crates_env):
+    """The stamp holds the hash of the slice lockfiles: a changed Cargo.lock needs setup again (exit 3)."""
+    assert setup(crates_env, "install").returncode == 0
+    stamp = Path(crates_env["VERIFY_CACHE"]) / "versions"
+    stamp.write_text(stamp.read_text().replace("crates ", "crates 0000"))
+    r = setup(crates_env, "check")
+    assert r.returncode == 3
+    assert "crates" in r.stderr
+
+
+def taskfile():
+    return yaml.safe_load((TOOL_DIR / "Taskfile.yml").read_text(encoding="utf-8"))
+
+
+def test_checks_run_offline_and_setup_runs_online():
+    tf = taskfile()
+    assert tf["env"]["CARGO_NET_OFFLINE"] == "true"
+    assert tf["tasks"]["setup"]["env"]["CARGO_NET_OFFLINE"] == "false"
+
+
+def test_default_tools_include_crates():
+    text = SETUP.read_text(encoding="utf-8")
+    m = re.search(r'tools="\$\{VERIFY_TOOLS:-([^}]*)\}"', text)
+    assert m and "crates" in m[1].split()
+
+
+# ---------- T112 (FR-014; contracts/check-cli.md Reproducibility): each part checks its pinned tools first.
+
+# The pinned tools that each check task runs with (setup.sh check exits 3 if one differs from its pin).
+NEEDS = {
+    "model": {"jdk", "quint", "apalache"},
+    "model-mutants": {"jdk", "quint", "apalache"},
+    "history": {"quint"},
+    "kani": {"kani", "crates"},
+    "kani-mutants": {"kani", "crates"},
+    "exhaustive": {"crates"},
+    "exhaustive-mutants": {"crates"},
+    "conformance": {"quint", "crates"},  # and temporal or postgres, per slice
+    "code-defects": {"quint", "temporal", "postgres", "crates"},
+    "code-mutants": {"quint", "cargo-mutants", "crates"},  # and temporal or postgres, per slice
+    "release-clean": {"crates"},
+}
+
+
+def task_tools(name):
+    """The tools of each `VERIFY_TOOLS='...' ./setup.sh check` in a task command (one set per check call)."""
+    task = taskfile()["tasks"][name]
+    text = task.get("cmd") or "\n".join(c for c in task.get("cmds", []) if isinstance(c, str))
+    # A slice tool chosen at run time (`$need`, `{{.NEED}}`: temporal or postgres) is left out here;
+    # test_conformance_jobs_set_up_the_temporal_cli_and_postgres checks it.
+    return [
+        {t for t in m.split() if not t.startswith(("$", "{{"))}
+        for m in re.findall(r"VERIFY_TOOLS='([^']*)' \./setup\.sh check", text)
+    ]
+
+
+@pytest.mark.parametrize("name", sorted(NEEDS))
+def test_each_check_task_checks_its_pinned_tools_first(name):
+    found = task_tools(name)
+    assert found, f"{name}: no `VERIFY_TOOLS='...' ./setup.sh check` before the check"
+    for tools in found:
+        assert NEEDS[name] <= tools, (name, tools)
+
+
+def part_tasks(entry):
+    """The check tasks of a part task (ci-<part> or full-<part>): the TASKS of its part wrapper, else its tasks."""
+    tasks = taskfile()["tasks"]
+    out = []
+    for c in tasks[entry].get("cmds", []):
+        if not isinstance(c, dict) or "task" not in c:
+            continue
+        if c["task"] in ("part", "full-part", "ci-part"):
+            for t in c["vars"]["TASKS"].split():
+                out += part_tasks(t) if t.startswith("ci-") else [t]
+        else:
+            out += part_tasks(c["task"]) if c["task"].startswith("ci-") else [c["task"]]
+    return out
+
+
+@pytest.mark.parametrize("workflow", ["ci.yml", "verify-weekly.yml"])
+def test_each_job_sets_up_the_tools_that_its_checks_need(workflow):
+    wf = yaml.safe_load((CI_YML.parent / workflow).read_text(encoding="utf-8"))
+    job = wf["jobs"]["verify" if workflow == "ci.yml" else "part"]
+    prefix = "ci-" if workflow == "ci.yml" else "full-"
+    for entry in job["strategy"]["matrix"]["include"]:
+        have = set(entry["tools"].split())
+        for t in part_tasks(prefix + entry["part"]):
+            for need in task_tools(t) if t in NEEDS else []:
+                assert need <= have, (entry["part"], t, need - have)

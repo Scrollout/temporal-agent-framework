@@ -151,6 +151,23 @@ module run_tokens {
     keepTokens,
   }
 
+  // ---- proxy steps 1 and 2 as one step of the protocol model (run_lifecycle.qnt, T109): the sandbox sends request
+  // q with token n of run r. consume_run_token answers (as `consume`); the request goes on (ok) or ends with its
+  // final record (as `requestCheck`). The steps of this model keep them apart (the audit part has no tokens).
+  action checkRequest(r: str, n: int, q: int): bool = {
+    val t = tokens.get(r)[n - 1]
+    val ok = valid(t) and t.count < REQUEST_LIMIT
+    val outcome = if (ok) "ok" else if (valid(t)) "rejected_limit" else "rejected_token"
+    all {
+      1 <= n, n <= tokens.get(r).length(),
+      requests.get(q) == "idle",
+      tokens' = if (ok) tokens.set(r, tokens.get(r).replaceAt(n - 1, t.with("count", t.count + 1))) else tokens,
+      consumed' = outcome,
+      requests' = requests.set(q, if (ok) "checked" else "done"),
+      audit' = if (ok) audit else audit.set(q, outcome),
+    }
+  }
+
   // ---- proxy step 3: begin_use.sql writes the pending record before the upstream call.
   action beginUse(q: int): bool = all {
     requests.get(q) == "checked",
@@ -252,10 +269,12 @@ module run_tokens {
 
   // ---- properties (tools/verification/properties.yaml)
   // P-TOKEN-01: one run has at most one active token (revoked_at IS NULL).
+  // Source: specs/001-tracer-bullet/data-model.md#runtoken-owner-credential-broker
   val P_TOKEN_01 = RUNS.forall(r => activeIn(tokens.get(r)) <= 1)
 
   // P-TOKEN-02: a token never allows more requests than its limit; a revoked or expired token
   // allows none. Each `ok` counts the token once.
+  // Source: specs/001-tracer-bullet/data-model.md#runtoken-owner-credential-broker
   val P_TOKEN_02 = and {
     RUNS.forall(r => tokens.get(r).foldl(true, (acc, t) => acc and t.count <= REQUEST_LIMIT)),
     consumeProbe.rid != "" implies {
@@ -269,9 +288,11 @@ module run_tokens {
 
   // P-AUDIT-01: each forwarded request has an audit record, written before the forward.
   // (Checked in the state of the forward: a later record does not help.)
+  // Source: specs/001-tracer-bullet/data-model.md#credentialuserecord-owner-credential-broker--audit-fr-014
   val P_AUDIT_01 = 1.to(REQUESTS).forall(q => requests.get(q) == "forwarded" implies audit.get(q) != "")
 
   // P-AUDIT-02: a final audit outcome never changes.
+  // Source: specs/001-tracer-bullet/data-model.md#credentialuserecord-owner-credential-broker--audit-fr-014
   val P_AUDIT_02 = 1.to(REQUESTS).forall(q =>
     seenOutcome.get(q) != "" implies audit.get(q) == seenOutcome.get(q))
 

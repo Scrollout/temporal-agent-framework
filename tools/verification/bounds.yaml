@@ -5,10 +5,11 @@
 #   rules, the trace minimums (SC-003), and the totals (SC-004) when it loads the file.
 # FR-013: each check has a time budget. A check that exceeds it fails with exit 2.
 #   time_budget.<check-id>: the budget of one check. time_budget.default: each check without its own entry.
-#   time_budget.total: pr: the budget of all checks of the profile together (SC-004). full: the limit of each weekly
-#     part, one CI job each (SC-004: each weekly job 2 h or less); not of a local run of all parts in sequence.
-# part_budget.<part> (full only): the budget of one weekly part (task verify:full-<part>, one job of
-#   .github/workflows/verify-weekly.yml). Each is at most time_budget.total. Above it, the part exits 2.
+#   time_budget.total: the limit of each part, one CI job each (SC-004: pr 10 min, each weekly job 2 h); not of a
+#     local run of all parts in sequence. Each check budget and each part budget is at most this limit.
+# part_budget.<part>: the budget of one part. pr: task verify:ci-<part>, one job of the `verify` matrix in
+#   .github/workflows/ci.yml (T099). full: task verify:full-<part>, one job of .github/workflows/verify-weekly.yml.
+#   Each is at most time_budget.total. Above it, the part exits 2 (Taskfile.yml task `part`).
 #   The user stories add an entry for each new check. Durations: <n>s, <n>m, or <n>h.
 # Memory: each check has a memory budget. If the check processes together use more resident memory: the check
 #   fails with exit 2, limit "memory" (run_check.py). memory_budget.default: each check without its own entry.
@@ -80,9 +81,23 @@ profiles:
       mbt-run-store: 8m
       mbt-run-tokens: 8m
       mbt-run-workflow: 8m
-      code-defects: 15m
+      code-defects: 10m  # T099: at most the part limit of 10 min (SC-004); was 15m
       # T077 (FR-015a): four release builds (control-api, worker, credential-broker, cli), then a byte search.
-      release-clean: 15m
+      # T099: at most the part limit of 10 min (SC-004); was 15m.
+      release-clean: 10m
+    # T099 (SC-004, FR-013): each PR part runs as one CI job (ci.yml `verify`, matrix `part`) and must finish in
+    # 10 min. Sums of the check budgets above are larger: the part budget is the binding limit. Measured warm,
+    # 2026-12-11/12 (seconds): models 143 + history 20; kani 264; kani-mutants 242; conformance 192 + 194 + 107;
+    # code-defects 230. A cold build in CI adds minutes: above 10 min the part exits 2 (an environment result).
+    part_budget:
+      tools: 10m
+      models: 10m
+      kani: 10m
+      kani-mutants: 10m
+      exhaustive: 10m
+      conformance: 10m
+      code-defects: 10m
+      release-clean: 10m
     memory_budget:
       default: 4GiB
       # cargo builds with CARGO_BUILD_JOBS=4 plus the Temporal dev server.
@@ -113,7 +128,8 @@ profiles:
       default: 30m
       # Conformance at 10,000 traces: pr took 177 s for 1,000 (mbt-run-store), so about 30 min, plus a cold build.
       mbt-run-store: 45m
-      # cargo-mutants, one mutant at a time: control-api 83 mutants, agent-runtime 18 (mutants/code.yaml).
+      # cargo-mutants, one mutant at a time: control-api 83 mutants (+10 of T101: reconcile.rs and stale_running,
+      # 417 s), agent-runtime 18 (mutants/code.yaml).
       # Each mutant: an incremental build of the conformance test, then the test until its first failure.
       # One check per slice (task verify:code-mutants SLICE=<slice>). code-mutants: both slices in one check.
       code-mutants: 2h

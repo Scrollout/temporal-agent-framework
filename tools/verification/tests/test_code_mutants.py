@@ -223,3 +223,16 @@ def test_only_runs_one_slice(tmp_path, monkeypatch):
     report = json.loads((tmp_path / "code-mutants-report-agent-runtime.json").read_text(encoding="utf-8"))
     assert [s["slice"] for s in report["slices"]] == ["agent-runtime"]
     assert not (tmp_path / "code-mutants-report.json").exists()
+
+
+def test_reconciler_is_mutated_with_the_run_store_driver():
+    """T101 (SC-003): the run store driver runs reconcile_once (T079), so reconcile.rs is mutated, not excluded."""
+    cfg = code_mutants.load_config(code_mutants.CONFIG)
+    control = next(s for s in cfg["slices"] if s["slice"] == "control-api")
+    assert "internal/reconcile.rs" in control["files"]
+    assert "reconcile_once" in control["examine"] and "end_if_closed" in control["examine"]
+    # The report counters only feed logs and a metric: excluded with a reason (they cost 42 min as survivors).
+    import re
+    assert re.search(control["exclude"], "internal/reconcile.rs:80:34: replace += with *= in reconcile_once")
+    assert not re.search(control["exclude"], "internal/reconcile.rs:126:5: replace end_if_closed -> Result<bool, String> with Ok(true)")
+    assert all(e["file"] != "services/control-api/internal/reconcile.rs" for e in cfg.get("excluded") or [])

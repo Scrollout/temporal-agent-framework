@@ -1,6 +1,7 @@
 """model_check.py records the constants that each part of a check applies (T076, FR-012a)."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -49,3 +50,21 @@ def test_variants_are_parts(fake_quint):
     model_check.run_check("quint-safety-run-workflow-legacy", None, None, None, None)
     parts = json.loads(fake_quint.read_text(encoding="utf-8"))
     assert [p["part"] for p in parts] == ["no-delete-sandbox-pod", "no-worker-loss-budget", "no-execute-time-bound"]
+
+
+def test_protocol_model_has_the_proxy_request_contract_action():
+    """T109 (FR-001): the protocol model sends proxy requests (REQUESTS > 0) through the broker token check."""
+    import re as _re
+    root = Path(__file__).resolve().parents[3]
+    text = (root / "tools/verification/protocol/run_lifecycle.qnt").read_text(encoding="utf-8")
+    m = _re.search(r"import run_tokens\([^)]*REQUESTS = (\d+)\)", text)
+    assert m and int(m[1]) > 0
+    assert "T::checkRequest(" in text
+    assert _re.search(r"action step = any \{[^}]*sandboxRequestStep", text)
+    # The liveness check runs without proxy requests (stepNoProxy; the model header gives the reason).
+    assert model_check.CHECKS["quint-liveness-run-lifecycle"]["step"] == "stepNoProxy"
+    assert _re.search(r"action stepNoProxy = any \{[^}]*\}", text)
+    assert "sandboxRequestStep" not in _re.search(r"action stepNoProxy = any \{[^}]*\}", text)[0]
+    # Each lifecycle mutant keeps the environment of its check.
+    safety = (root / "tools/verification/mutants/P-REC-01/start-twice.qnt").read_text(encoding="utf-8")
+    assert "P::sandboxRequestStep" in safety

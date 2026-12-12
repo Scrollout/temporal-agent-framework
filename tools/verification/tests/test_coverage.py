@@ -94,7 +94,8 @@ def test_levels_table_is_parsed(repo):
 
 def test_bounded_status_with_a_bounded_test_passes(repo):
     """FR-007: a bounded exhaustive test where Kani does not fit; the status is `bounded`, not `proved`."""
-    data = with_property(status="bounded", checks=["exhaustive-redact"], levels=["pr", "weekly"])
+    data = with_property(status="bounded", checks=["exhaustive-redact"], levels=["pr", "weekly"],
+                         bounds={"exhaustive-redact": "5 symbols of 19; Kani does not fit"})
     data["checks"] = [{"id": "exhaustive-redact", "kind": "bounded_test", "task": "task verify:exhaustive",
                        "properties": ["P-RUN-01"]}]
     assert errors_of(data, repo) == []
@@ -157,10 +158,47 @@ def test_cred_property_not_covered_passes(repo):
             "code": [],
             "mutants": [],
             "levels": [],
+            "bounds": {},
             "status": "not_covered",
         }
     )
     assert errors_of(data, repo) == []
+
+
+# T113, FR-010: each property gives its bounds with their reason, one entry per bounded check of the property.
+def test_property_without_bounds_fails(repo):
+    data = copy.deepcopy(VALID)
+    del data["properties"][0]["bounds"]
+    errs = errors_of(data, repo)
+    assert any("P-RUN-01" in e and "no bounds" in e for e in errs), errs
+
+
+def test_property_with_empty_bounds_fails(repo):
+    errs = errors_of(with_property(bounds={}), repo)
+    assert any("P-RUN-01" in e and "no bounds" in e for e in errs), errs
+
+
+def test_bounds_of_a_check_that_the_property_does_not_name_fail(repo):
+    errs = errors_of(with_property(bounds={"quint-safety-run-store": "3 runs", "mbt-run-store": "1,000 traces"}), repo)
+    assert any("P-RUN-01" in e and "bounds" in e and "mbt-run-store" in e for e in errs), errs
+
+
+def test_empty_bound_text_fails(repo):
+    errs = errors_of(with_property(bounds={"quint-safety-run-store": " "}), repo)
+    assert any("P-RUN-01" in e and "quint-safety-run-store" in e and "reason" in e for e in errs), errs
+
+
+def test_cred_property_without_bounds_field_fails(repo):
+    """The P-CRED exemption allows empty bounds, not a missing field: the coverage list states each bound."""
+    data = copy.deepcopy(VALID)
+    data["properties"].append(
+        {
+            "id": "P-CRED-01", "statement": "x", "kind": "safety", "source": "s", "checks": [], "code": [],
+            "mutants": [], "levels": [], "status": "not_covered",
+        }
+    )
+    errs = errors_of(data, repo)
+    assert any("P-CRED-01" in e and "no bounds" in e for e in errs), errs
 
 
 def test_non_cred_property_not_covered_without_checks_fails(repo):
@@ -276,10 +314,14 @@ def test_readme_coverage_state_matches_properties():
     import re
     data = yaml.safe_load((TOOL_DIR / "properties.yaml").read_text(encoding="utf-8"))
     text = (TOOL_DIR / "README.md").read_text(encoding="utf-8")
-    m = re.search(r"Now: (\d+) proved, (\d+) bounded, (\d+) conformance_checked, (\d+) not_covered", text)
-    assert m, "README.md: no line `Now: <n> proved, <n> bounded, <n> conformance_checked, <n> not_covered`"
+    m = re.search(
+        r"Now: (?:(\d+) properties: )?(\d+) proved, (\d+) bounded, (\d+) conformance_checked, (\d+) not_covered", text
+    )
+    assert m, "README.md: no line `Now: [<n> properties: ]<n> proved, <n> bounded, <n> conformance_checked, <n> not_covered`"
     counts = [sum(1 for p in data["properties"] if p["status"] == s) for s in coverage.STATUSES]
-    assert [int(g) for g in m.groups()] == counts
+    assert [int(g) for g in m.groups()[1:]] == counts
+    if m[1] is not None:
+        assert int(m[1]) == len(data["properties"])
 
 
 # T078, FR-015: a mutant registry (mutants/kani.yaml, mutants/exhaustive.yaml) counts for a property only if one of
@@ -314,3 +356,59 @@ def test_registry_that_does_not_parse_fails(repo):
     (repo / "tools/verification/mutants/kani.yaml").write_text("mutants: [", encoding="utf-8")
     errs = errors_of(data, repo)
     assert any("P-RUN-01" in e and "kani.yaml" in e for e in errs), errs
+
+
+# T114, FR-002: each property in a model links its source requirement: a comment line `// Source: <source>` right
+# above its `val P_...` or `temporal P_..._LIVE` (the source of properties.yaml). A model check needs the statement.
+MODEL = """module m {
+  // P-RUN-01: a final state never changes.
+  // Source: specs/001-tracer-bullet/data-model.md#state-transitions
+  val P_RUN_01 = true
+%s
+}
+"""
+
+
+def model_repo(repo, text):
+    path = repo / "services/control-api/verification/run_store.qnt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_model_property_with_its_source_link_passes(repo):
+    model_repo(repo, MODEL % "")
+    assert errors_of(VALID, repo) == []
+
+
+def test_model_property_without_a_source_link_fails(repo):
+    model_repo(repo, MODEL.replace("  // Source: specs/001-tracer-bullet/data-model.md#state-transitions\n", "") % "")
+    errs = errors_of(VALID, repo)
+    assert any("run_store.qnt" in e and "P_RUN_01" in e and "Source" in e for e in errs), errs
+
+
+def test_model_property_with_another_source_fails(repo):
+    model_repo(repo, MODEL.replace("#state-transitions", "#other") % "")
+    errs = errors_of(VALID, repo)
+    assert any("P_RUN_01" in e and "specs/001-tracer-bullet/data-model.md#state-transitions" in e for e in errs), errs
+
+
+def test_liveness_form_links_the_source_of_its_property(repo):
+    model_repo(repo, MODEL % "  temporal P_RUN_01_LIVE = true")
+    errs = errors_of(VALID, repo)
+    assert any("P_RUN_01_LIVE" in e for e in errs), errs
+    model_repo(repo, MODEL % "  // Source: specs/001-tracer-bullet/data-model.md#state-transitions\n"
+                             "  temporal P_RUN_01_LIVE = true")
+    assert errors_of(VALID, repo) == []
+
+
+def test_model_property_of_an_unknown_property_fails(repo):
+    model_repo(repo, MODEL % "  // Source: x\n  val P_RUN_09 = true")
+    errs = errors_of(VALID, repo)
+    assert any("P_RUN_09" in e and "properties.yaml" in e for e in errs), errs
+
+
+def test_property_with_a_model_check_needs_a_model_statement(repo):
+    model_repo(repo, "module m {\n}\n")
+    errs = errors_of(VALID, repo)
+    assert any("P-RUN-01" in e and "stated in no model" in e for e in errs), errs

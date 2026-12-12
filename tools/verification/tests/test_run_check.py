@@ -21,6 +21,7 @@ BOUNDS = {
             "runs": 3, "run_limit": 2, "worker_restarts": 2, "retries_per_step": 2,
             "kani_input_bytes": {"redact": 12}, "exhaustive_length": {"redact": 5}, "conformance_traces": 1000,
             "time_budget": {"total": "10m", "default": "2m", "slow-check": "1s"},
+            "part_budget": {"models": "5m"},
             "memory_budget": {"default": "4GiB", "greedy-check": "200MiB"},
         },
         "full": {
@@ -255,6 +256,10 @@ def test_committed_bounds_file_is_valid():
         (("pr", "exhaustive_length", "redact"), 0),  # not a positive integer
         (("full", "part_budget", "models"), "121m"),  # a weekly part above time_budget.total (SC-004, per job)
         (("full", "part_budget", "models"), "1 hour"),  # not a duration
+        (("pr", "part_budget", "models"), "11m"),  # a PR part above 10 min (T099, SC-004: one CI job per part)
+        (("pr", "part_budget"), None),  # each profile needs its part budgets (T099)
+        (("full", "part_budget"), None),
+        (("pr", "time_budget", "slow-check"), "11m"),  # a check above the part limit (time_budget.total)
     ],
 )
 def test_bounds_rules(env, path, value):

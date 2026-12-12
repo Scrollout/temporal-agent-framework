@@ -45,6 +45,9 @@ env:
   # The pinned Temporal CLI of setup.sh (T082, FR-016): the agent-runtime conformance test makes no download.
   # The slice Taskfile reads it from the environment (its own default: download).
   AGENT_RUNTIME_TEST_TEMPORAL: '{{.BIN}}/temporal'
+  # FR-016, research.md R8 (T100): the checks make no network access. `task verify:setup` fetches the crates of each
+  # slice (setup.sh tool `crates`, `cargo fetch --locked`); cargo then builds offline. The task `setup` sets false.
+  CARGO_NET_OFFLINE: "true"
 
 tasks:
   default:
@@ -68,55 +71,61 @@ tasks:
       - task: ci-release-clean
       - task: secret-guard
 
+  # Each PR part runs through `part` with its budget bounds.yaml pr.part_budget.<part> (T099; SC-004: 10 min per
+  # CI job). Above it, the part exits 2.
   ci-tools:
     desc: "PR part: the Python tool tests and the coverage check"
     # Coverage is a gate: a property without a check, a mutant, or a level blocks the merge (FR-011).
     cmds:
-      - task: test
-      - '{{.PYTHON}} coverage.py'
+      - task: part
+        vars: {PART: tools, PROFILE: pr, TASKS: test coverage}
 
   ci-models:
     desc: "PR part: the Quint model checks, the model mutants, and the history trace validation"
     cmds:
-      - task: model
-      - task: history
-      - task: model-mutants
+      - task: part
+        vars: {PART: models, PROFILE: pr, TASKS: model history model-mutants}
 
   # Kani proofs and Kani mutants are two parts: together they took 506 s (264 + 242) on 8 cores (2026-12-11).
   ci-kani:
     desc: "PR part: the Kani proofs"
     cmds:
-      - task: kani
+      - task: part
+        vars: {PART: kani, PROFILE: pr, TASKS: kani}
 
   ci-kani-mutants:
     desc: "PR part: the Kani mutants"
     cmds:
-      - task: kani-mutants
+      - task: part
+        vars: {PART: kani-mutants, PROFILE: pr, TASKS: kani-mutants}
 
   ci-exhaustive:
     desc: "PR part: the bounded exhaustive tests and their mutants"
     cmds:
-      - task: exhaustive
-      - task: exhaustive-mutants
+      - task: part
+        vars: {PART: exhaustive, PROFILE: pr, TASKS: exhaustive exhaustive-mutants}
 
   # User Story 2. Rust, Docker (PostgreSQL), Quint, and the Temporal CLI (download). Two parts: each builds the
   # three slices (no shared target directory).
   ci-conformance:
     desc: "PR part: the model-based conformance tests of the three slices"
     cmds:
-      - task: conformance
+      - task: part
+        vars: {PART: conformance, PROFILE: pr, TASKS: conformance}
 
   ci-code-defects:
     desc: "PR part: the seeded code defects (each must fail its conformance test)"
     cmds:
-      - task: code-defects
+      - task: part
+        vars: {PART: code-defects, PROFILE: pr, TASKS: code-defects}
 
   # FR-015a, T077: no release build contains a seeded defect. Builds the release binaries of the Containerfiles
-  # from source; it does not read the binaries of the built images (the job `image` needs `verify`).
+  # from source. The CI job `image` also checks the binaries of each built image (T097).
   ci-release-clean:
     desc: "PR part: the release binaries contain no seeded defect (release-clean, FR-015a)"
     cmds:
-      - task: release-clean
+      - task: part
+        vars: {PART: release-clean, PROFILE: pr, TASKS: release-clean}
 
   # Weekly level (T062, SC-004). Each weekly CI job runs one part: .github/workflows/verify-weekly.yml, matrix
   # `part`; its final job `verify-weekly` passes only if each part passed (tools/promote.sh prod needs it).
@@ -134,86 +143,88 @@ tasks:
       echo "verify:full: exit $rc"
       exit $rc
 
-  full-part:
+  part:
     internal: true
-    # Runs TASKS at profile full, each one after a failure too. SLICE (optional) goes to each task.
-    # Exit: the worst result. If all passed, but the part took longer than full.part_budget.<PART>: exit 2.
+    # Runs TASKS at PROFILE (pr: verify:ci-<part>, T099; full: verify:full-<part>), each one after a failure too.
+    # SLICE (optional) goes to each task.
+    # Exit: the worst result. If all passed, but the part took longer than <PROFILE>.part_budget.<PART>: exit 2.
     vars:
       BUDGET:
         sh: >-
           {{.PYTHON}} -c "import yaml; from run_check import parse_duration;
-          print(parse_duration(yaml.safe_load(open('bounds.yaml'))['profiles']['full']['part_budget']['{{.PART}}']))"
+          print(parse_duration(yaml.safe_load(open('bounds.yaml'))['profiles']['{{.PROFILE}}']['part_budget']['{{.PART}}']))"
+      NAME: '{{if eq .PROFILE "full"}}full{{else}}ci{{end}}-{{.PART}}'
     cmd: |
       rc=0; start=$(date +%s)
       for t in {{.TASKS}}; do
-        echo "verify:full-{{.PART}}: $t"
-        task -x -t Taskfile.yml "$t" PROFILE=full{{if .SLICE}} SLICE={{.SLICE}}{{end}} \
+        echo "verify:{{.NAME}}: $t"
+        task -x -t Taskfile.yml "$t" PROFILE={{.PROFILE}}{{if .SLICE}} SLICE={{.SLICE}}{{end}} \
           || { c=$?; case "$rc$c" in 0*|21|31|32) rc=$c;; esac; }
       done
       took=$(( $(date +%s) - start ))
-      echo "verify:full-{{.PART}}: ${took} s of {{.BUDGET}} s (part_budget.{{.PART}}), exit $rc"
-      if [ "$rc" = 0 ] && [ "$took" -gt {{.BUDGET}} ]; then rc=2; fi
+      if [ "$rc" = 0 ] && [ "$took" -gt {{.BUDGET}} ]; then rc=2; echo "verify:{{.NAME}}: above the part budget (FR-013)"; fi
+      echo "verify:{{.NAME}}: ${took} s of {{.BUDGET}} s ({{.PROFILE}}.part_budget.{{.PART}}), exit $rc"
       exit $rc
 
   full-models:
     desc: "Weekly part: the tool tests, coverage, the Quint model checks, the history validation, the model mutants"
     cmds:
-      - task: full-part
-        vars: {PART: models, TASKS: ci-tools model history model-mutants}
+      - task: part
+        vars: {PROFILE: full, PART: models, TASKS: test coverage model history model-mutants}
 
   full-kani:
     desc: "Weekly part: the Kani proofs and the Kani mutants"
     cmds:
-      - task: full-part
-        vars: {PART: kani, TASKS: kani kani-mutants}
+      - task: part
+        vars: {PROFILE: full, PART: kani, TASKS: kani kani-mutants}
 
   full-exhaustive:
     desc: "Weekly part: the bounded exhaustive tests and their mutants"
     cmds:
-      - task: full-part
-        vars: {PART: exhaustive, TASKS: exhaustive exhaustive-mutants}
+      - task: part
+        vars: {PROFILE: full, PART: exhaustive, TASKS: exhaustive exhaustive-mutants}
 
   full-conformance-control-api:
     desc: "Weekly part: the conformance test of control-api (mbt-run-store) at full traces"
     cmds:
-      - task: full-part
-        vars: {PART: conformance-control-api, TASKS: conformance, SLICE: control-api}
+      - task: part
+        vars: {PROFILE: full, PART: conformance-control-api, TASKS: conformance, SLICE: control-api}
 
   full-conformance-credential-broker:
     desc: "Weekly part: the conformance test of credential-broker (mbt-run-tokens) at full traces"
     cmds:
-      - task: full-part
-        vars: {PART: conformance-credential-broker, TASKS: conformance, SLICE: credential-broker}
+      - task: part
+        vars: {PROFILE: full, PART: conformance-credential-broker, TASKS: conformance, SLICE: credential-broker}
 
   full-conformance-agent-runtime:
     desc: "Weekly part: the conformance test of agent-runtime (mbt-run-workflow) at full traces"
     cmds:
-      - task: full-part
-        vars: {PART: conformance-agent-runtime, TASKS: conformance, SLICE: agent-runtime}
+      - task: part
+        vars: {PROFILE: full, PART: conformance-agent-runtime, TASKS: conformance, SLICE: agent-runtime}
 
   full-code-defects:
     desc: "Weekly part: the seeded code defects at full traces"
     cmds:
-      - task: full-part
-        vars: {PART: code-defects, TASKS: code-defects}
+      - task: part
+        vars: {PROFILE: full, PART: code-defects, TASKS: code-defects}
 
   full-code-mutants-control-api:
     desc: "Weekly part: cargo-mutants on control-api (mutants/code.yaml slice control-api)"
     cmds:
-      - task: full-part
-        vars: {PART: code-mutants-control-api, TASKS: code-mutants, SLICE: control-api}
+      - task: part
+        vars: {PROFILE: full, PART: code-mutants-control-api, TASKS: code-mutants, SLICE: control-api}
 
   full-code-mutants-agent-runtime:
     desc: "Weekly part: cargo-mutants on agent-runtime (mutants/code.yaml slice agent-runtime)"
     cmds:
-      - task: full-part
-        vars: {PART: code-mutants-agent-runtime, TASKS: code-mutants, SLICE: agent-runtime}
+      - task: part
+        vars: {PROFILE: full, PART: code-mutants-agent-runtime, TASKS: code-mutants, SLICE: agent-runtime}
 
   full-code-mutants-credential-broker:
     desc: "Weekly part: cargo-mutants on credential-broker (mutants/code.yaml slice credential-broker, T081)"
     cmds:
-      - task: full-part
-        vars: {PART: code-mutants-credential-broker, TASKS: code-mutants, SLICE: credential-broker}
+      - task: part
+        vars: {PROFILE: full, PART: code-mutants-credential-broker, TASKS: code-mutants, SLICE: credential-broker}
 
   coverage:
     desc: Check properties.yaml against the levels table; each property needs a check, a mutant, a level, and code (FR-010, FR-021)
@@ -224,16 +235,19 @@ tasks:
     # One run_check.py check per model check. Each check runs on; the exit code is the worst result
     # (1 property failure, else 2 time budget, else 3 environment). A failure prints the counterexample table.
     # Engine: README.md "Model checks" (TLC, not Apalache: measured).
+    # T112 (FR-014): each check first runs `setup.sh check` on its pinned tools; a tool that differs exits 3 (not_run).
     cmd: |
       rc=0
       for id in {{.MODEL_SAFETY_CHECKS}}; do
         {{.PYTHON}} run_check.py --id "$id" --kind model_safety --task "task verify:model" --profile {{.PROFILE}} \
-          --counterexample "results/$id.itf.json" -- {{.PYTHON}} model_check.py check "$id" \
+          --counterexample "results/$id.itf.json" -- sh -c \
+          "VERIFY_TOOLS='jdk quint apalache' ./setup.sh check >&2 && exec {{.PYTHON}} model_check.py check $id" \
           || { c=$?; case "$rc$c" in 0*|21|31|32) rc=$c;; esac; }
       done
       for id in {{.MODEL_LIVENESS_CHECKS}}; do
         {{.PYTHON}} run_check.py --id "$id" --kind model_liveness --task "task verify:model" --profile {{.PROFILE}} \
-          --counterexample "results/$id.itf.json" -- {{.PYTHON}} model_check.py check "$id" \
+          --counterexample "results/$id.itf.json" -- sh -c \
+          "VERIFY_TOOLS='jdk quint apalache' ./setup.sh check >&2 && exec {{.PYTHON}} model_check.py check $id" \
           || { c=$?; case "$rc$c" in 0*|21|31|32) rc=$c;; esac; }
       done
       exit $rc
@@ -242,7 +256,7 @@ tasks:
     desc: Each model mutant (mutants/P-*/*.qnt) must fail its check (T018, FR-015)
     cmd: >-
       {{.PYTHON}} run_check.py --id quint-mutants --kind mutation --task "task verify:mutants" --profile {{.PROFILE}}
-      -- {{.PYTHON}} mutants.py
+      -- sh -c "VERIFY_TOOLS='jdk quint apalache' ./setup.sh check >&2 && exec {{.PYTHON}} mutants.py"
 
   mutants:
     desc: Each model mutant, each Kani mutant, and each mutant of the bounded exhaustive tests must fail its check (T018, T041)
@@ -261,7 +275,8 @@ tasks:
       rc=0
       for id in {{.KANI_CHECKS}}; do
         {{.PYTHON}} run_check.py --id "$id" --kind function_proof --task "task verify:kani" --profile {{.PROFILE}} \
-          --rlimit-as -- {{.PYTHON}} kani_check.py check "$id" || { c=$?; case "$rc$c" in 0*|21|31|32) rc=$c;; esac; }
+          --rlimit-as -- sh -c "VERIFY_TOOLS='kani crates' ./setup.sh check >&2 && exec {{.PYTHON}} kani_check.py check $id" \
+          || { c=$?; case "$rc$c" in 0*|21|31|32) rc=$c;; esac; }
       done
       exit $rc
 
@@ -269,7 +284,7 @@ tasks:
     desc: Each Kani mutant (mutants/kani.yaml) must fail its harness (T041, FR-015)
     cmd: >-
       {{.PYTHON}} run_check.py --id kani-mutants --kind mutation --task "task verify:mutants" --profile {{.PROFILE}}
-      --rlimit-as -- {{.PYTHON}} kani_check.py mutants
+      --rlimit-as -- sh -c "VERIFY_TOOLS='kani crates' ./setup.sh check >&2 && exec {{.PYTHON}} kani_check.py mutants"
 
   exhaustive:
     desc: "Bounded exhaustive tests (exhaustive.yaml) of the functions that Kani cannot check, at the bounds of PROFILE, e.g. task verify:exhaustive PROFILE=pr (spec FR-007)"
@@ -279,7 +294,8 @@ tasks:
       rc=0
       for id in {{.EXHAUSTIVE_CHECKS}}; do
         {{.PYTHON}} run_check.py --id "$id" --kind bounded_test --task "task verify:exhaustive" --profile {{.PROFILE}} \
-          -- {{.PYTHON}} exhaustive_check.py check "$id" || { c=$?; case "$rc$c" in 0*|21|31|32) rc=$c;; esac; }
+          -- sh -c "VERIFY_TOOLS='crates' ./setup.sh check >&2 && exec {{.PYTHON}} exhaustive_check.py check $id" \
+          || { c=$?; case "$rc$c" in 0*|21|31|32) rc=$c;; esac; }
       done
       exit $rc
 
@@ -287,14 +303,15 @@ tasks:
     desc: Each mutant of the bounded exhaustive tests (mutants/exhaustive.yaml) must fail its test (spec FR-015)
     cmd: >-
       {{.PYTHON}} run_check.py --id exhaustive-mutants --kind mutation --task "task verify:mutants" --profile {{.PROFILE}}
-      -- {{.PYTHON}} exhaustive_check.py mutants
+      -- sh -c "VERIFY_TOOLS='crates' ./setup.sh check >&2 && exec {{.PYTHON}} exhaustive_check.py mutants"
 
   conformance:
     desc: "Model-based conformance tests of control-api, credential-broker, agent-runtime, e.g. task verify:conformance PROFILE=pr SLICE=control-api (T031)"
     # One run_check.py check per slice: `task conformance` of the slice replays CONFORMANCE_TRACES Quint traces
     # (bounds.yaml conformance_traces of PROFILE) against its code. PostgreSQL: tools/with-postgres.sh (Docker),
     # with the image that setup.sh pulled by digest. Temporal: the CLI dev server of setup.sh
-    # (AGENT_RUNTIME_TEST_TEMPORAL). If a tool is missing: `setup.sh check` exits 3 (not_run). QUINT_SEED repeats a run.
+    # (AGENT_RUNTIME_TEST_TEMPORAL). Quint makes the traces; cargo builds offline (crates, T100). If a tool is missing
+    # or differs from its pin: `setup.sh check` exits 3 (not_run). QUINT_SEED repeats a run.
     # Each check runs on; the exit code is the worst result (1 conformance failure, else 2 time budget, else 3).
     # SLICE (optional): only the check of that slice (a weekly part, verify:full-conformance-<slice>).
     vars:
@@ -310,7 +327,7 @@ tasks:
         case "$slice" in agent-runtime) need=temporal;; *) need=postgres;; esac
         CONFORMANCE_TRACES={{.TRACES}} {{.PYTHON}} run_check.py --id "$id" --kind conformance \
           --task "task verify:conformance" --profile {{.PROFILE}} -- sh -c \
-          "VERIFY_TOOLS='$need' ./setup.sh check && exec task -d '../../services/$slice' conformance" \
+          "VERIFY_TOOLS='quint crates $need' ./setup.sh check && exec task -d '../../services/$slice' conformance" \
           || { c=$?; case "$rc$c" in 0*|21|31|32) rc=$c;; esac; }
       done
       if [ "$ran" = 0 ]; then echo "verify:conformance: no slice {{.SLICE}}" >&2; exit 3; fi
@@ -324,7 +341,7 @@ tasks:
       DIR: '{{.DIR | default "../../services/agent-runtime/tests/replay/histories"}}'
     cmd: >-
       {{.PYTHON}} run_check.py --id history-trace --kind history_trace --task "task verify:history" --profile {{.PROFILE}}
-      -- {{.PYTHON}} history_trace.py check "{{.DIR}}"
+      -- sh -c "VERIFY_TOOLS='quint' ./setup.sh check >&2 && exec {{.PYTHON}} history_trace.py check '{{.DIR}}'"
 
   code-mutants:
     desc: "Weekly. cargo-mutants on the Rust code files of properties.yaml, with the conformance tests; a survivor outside the allow list exits 1 (T061)"
@@ -338,7 +355,7 @@ tasks:
     cmd: >-
       {{.PYTHON}} run_check.py --id code-mutants{{if .SLICE}}-{{.SLICE}}{{end}} --kind mutation
       --task "task verify:code-mutants" --profile full
-      -- sh -c "VERIFY_TOOLS='{{.NEED}}' ./setup.sh check &&
+      -- sh -c "VERIFY_TOOLS='quint cargo-mutants crates {{.NEED}}' ./setup.sh check &&
       exec {{.PYTHON}} code_mutants.py{{if .SLICE}} --only {{.SLICE}}{{end}} {{.CLI_ARGS}}"
 
   code-defects:
@@ -348,7 +365,7 @@ tasks:
     # The pinned tools of the conformance tests (T082): `setup.sh check` exits 3 (not_run) if one is missing.
     cmd: >-
       {{.PYTHON}} run_check.py --id code-defects --kind mutation --task "task verify:code-defects" --profile {{.PROFILE}}
-      -- sh -c "VERIFY_TOOLS='temporal postgres' ./setup.sh check && exec {{.PYTHON}} code_defects.py"
+      -- sh -c "VERIFY_TOOLS='quint temporal postgres crates' ./setup.sh check && exec {{.PYTHON}} code_defects.py"
 
   release-clean:
     desc: "No release build contains a seeded defect: builds each release binary, then looks for kani_mutant, each mutant id, and each harness name (T042, FR-015a)"
@@ -356,7 +373,7 @@ tasks:
     # Given binaries (e.g. copied from an image): task verify:release-clean -- <binary>...
     cmd: >-
       {{.PYTHON}} run_check.py --id release-clean --kind mutation --task "task verify:release-clean"
-      --profile {{.PROFILE}} -- ./release_clean.sh {{.CLI_ARGS}}
+      --profile {{.PROFILE}} -- sh -c "VERIFY_TOOLS='crates' ./setup.sh check >&2 && exec ./release_clean.sh {{.CLI_ARGS}}"
 
   probe:
     desc: "Read the invariant and health endpoints, e.g. task verify:probe -- --context <ctx> --environment <env> (T056)"
@@ -379,6 +396,9 @@ tasks:
 
   setup:
     desc: Fetch each pinned tool once (pins in .github/workflows/ci.yml), check its SHA-256, install into the cache (FR-016)
+    # The only task with network access: it fetches the tools and the crates of each slice (T100).
+    env:
+      CARGO_NET_OFFLINE: "false"
     cmd: ./setup.sh install
 
   tools-check:

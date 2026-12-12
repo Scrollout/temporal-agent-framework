@@ -446,6 +446,7 @@ module run_workflow {
   // deleted (or never created) and the token revoked, unless the activity gave up after its
   // attempts (then the backstop ends them: see P_WF_01_LIVE in the protocol model). Without the
   // delete-sandbox-pod patch: no pod clause.
+  // Source: specs/001-tracer-bullet/spec.md (FR-010, FR-011, FR-012)
   val P_WF_01 = RUNS.forall(r => wf.get(r).pc == "done" implies and {
     not(DELETE_POD_PATCH) or wf.get(r).deleteGaveUp or world.get(r).pod != "running",
     wf.get(r).revokeGaveUp or world.get(r).tokens == 0,
@@ -453,6 +454,7 @@ module run_workflow {
 
   // P-WF-02: no chunk reaches control-api after reportState: no attempt runs once the workflow is
   // past executeInSandbox, and the stored chunks do not change after reportState started.
+  // Source: specs/001-tracer-bullet/spec.md (FR-005)
   val P_WF_02 = RUNS.forall(r => and {
     AFTER_EXECUTE.contains(wf.get(r).pc) implies not(wf.get(r).live),
     storedAtReport.get(r) >= 0 implies world.get(r).stored == storedAtReport.get(r),
@@ -461,6 +463,7 @@ module run_workflow {
   // P-WF-03: a replayed step changes nothing: a re-issue leaves one active token, a retry
   // reattaches to the one pod, a replayed chunk keeps last_seq, a replayed report keeps the
   // stored final state, a replayed delete or revoke is a no-op.
+  // Source: .specify/memory/constitution.md (Principle II); specs/001-tracer-bullet/spec.md (FR-010)
   val P_WF_03 = RUNS.forall(r => and {
     world.get(r).tokens <= 1,
     world.get(r).podCreates <= 1,

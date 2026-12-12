@@ -3,10 +3,13 @@
 # and install it into a cache outside the checkout. After setup, the checks run offline.
 # Pins: the `env` block of .github/workflows/ci.yml (single source; T001).
 # Cache: $VERIFY_CACHE, default ${XDG_CACHE_HOME:-$HOME/.cache}/temporal-verify.
-# Tools: VERIFY_TOOLS (space separated), default "python jdk quint apalache cargo-mutants kani temporal postgres".
+# Tools: VERIFY_TOOLS (space separated), default "python jdk quint apalache cargo-mutants kani temporal postgres crates".
 #   temporal  the Temporal CLI dev server of the agent-runtime conformance test (T082).
 #   postgres  the PostgreSQL image of tools/with-postgres.sh, pulled by its digest and tagged
 #             postgres:<tag of deploy/environments/base/kustomization.yaml> (T082). Needs docker.
+#   crates    the Rust crates of each slice (`cargo fetch --locked`, T100; research.md R8). The checks then run with
+#             CARGO_NET_OFFLINE=true (Taskfile.yml). Version: a hash of the slice lockfiles, so a changed Cargo.lock
+#             needs setup again. `check` runs `cargo fetch --locked --offline` per slice (no network).
 #
 # Usage: setup.sh [install|check|env]
 #   install  Download, check the SHA-256, install. Reuses a cached archive if its checksum matches.
@@ -21,7 +24,9 @@ ci_yml="${VERIFY_CI_YML:-$root/.github/workflows/ci.yml}"
 # The PostgreSQL version pin (ADR-0011), as tools/with-postgres.sh reads it.
 pg_pin_file="${VERIFY_POSTGRES_PIN_FILE:-$root/deploy/environments/base/kustomization.yaml}"
 cache="${VERIFY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/temporal-verify}"
-tools="${VERIFY_TOOLS:-python jdk quint apalache cargo-mutants kani temporal postgres}"
+tools="${VERIFY_TOOLS:-python jdk quint apalache cargo-mutants kani temporal postgres crates}"
+# The Rust slices that the checks build (kani.yaml, exhaustive.yaml, conformance, code mutants, release-clean).
+crate_slices=(services/control-api services/agent-runtime services/credential-broker apps/cli libs/telemetry)
 mode="${1:-install}"
 
 die() { echo "verify:setup: $*" >&2; exit 3; }
@@ -79,6 +84,7 @@ want_version() { # want_version <tool>: the pinned version of a tool
     kani) echo "$KANI_VERSION" ;;
     temporal) echo "$TEMPORAL_CLI_VERSION" ;;
     postgres) echo "$POSTGRES_TAG@$POSTGRES_DIGEST" ;;
+    crates) (cd "$root" && sha256sum "${crate_slices[@]/%//Cargo.lock}") | sha256sum | cut -c1-16 ;;
     *) die "unknown tool $1 (VERIFY_TOOLS)" ;;
   esac
 }
@@ -100,8 +106,18 @@ present() {
   case "$1" in
     temporal) [ -x "$bin/temporal" ] ;;
     postgres) pg_has_digest ;;
+    crates) crates_cached ;;
     *) return 0 ;;
   esac
+}
+
+# crates_cached: each crate of each slice lockfile is in the cargo cache (no network).
+crates_cached() {
+  local s
+  command -v cargo >/dev/null || return 1
+  for s in "${crate_slices[@]}"; do
+    (cd "$root/$s" && CARGO_NET_OFFLINE=true cargo fetch --locked --offline --quiet) >/dev/null 2>&1 || return 1
+  done
 }
 
 # pg_has_digest: the local image postgres:<tag> is the pinned digest.
@@ -122,6 +138,7 @@ check() {
     elif ! present "$t"; then
       case "$t" in
         postgres) echo "verify:setup: postgres: no image postgres:$POSTGRES_TAG with digest $POSTGRES_DIGEST. Run: task verify:setup" >&2 ;;
+        crates) echo "verify:setup: crates: a crate of a slice lockfile is not in the cargo cache (offline fetch failed). Run: task verify:setup" >&2 ;;
         *) echo "verify:setup: $t: missing from the cache. Run: task verify:setup" >&2 ;;
       esac
       fail=1
@@ -251,6 +268,16 @@ install_postgres() {
     *) die "postgres@$POSTGRES_DIGEST is PostgreSQL '$version', not PostgreSQL $POSTGRES_TAG ($pg_pin_file). Update POSTGRES_DIGEST in $ci_yml" ;;
   esac
   docker tag "postgres@$POSTGRES_DIGEST" "postgres:$POSTGRES_TAG"
+}
+
+# The Rust crates of each slice (T100, FR-016): fetched once, so the checks build offline.
+install_crates() {
+  local s
+  command -v cargo >/dev/null || die "cargo not found (export PATH=\$HOME/.cargo/bin:\$PATH)"
+  for s in "${crate_slices[@]}"; do
+    echo "verify:setup: cargo fetch --locked ($s)" >&2
+    (cd "$root/$s" && CARGO_NET_OFFLINE=false cargo fetch --locked) || die "cargo fetch --locked failed in $s"
+  done
 }
 
 case "$mode" in

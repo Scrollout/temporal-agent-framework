@@ -324,6 +324,12 @@ properties:
     mutants:
       - services/credential-broker/tests/integration/invariants.rs
     levels: [dev, test, prod]
+    bounds:
+      probe-credential-broker: >-
+        Runtime probe, no state bound: each probe counts the pending records older than the configured age
+        (INVARIANT_MAX_PENDING_AGE_SECONDS, default 900 s, allowed 60 s to 7 days; internal/config.rs) at the time
+        of the probe. It reads the current table once per probe, so a record that is pending too long between two
+        probes and then completes is not seen. Reason: no model has a clock (see notes); the probe is the only check.
     status: not_covered
     notes: >-
       No formal check (deviation from Constitution VII, T074). The code does not ensure the property: a record
@@ -362,6 +368,15 @@ properties:
       The model checks a bounded-response form under weak fairness (research.md R2). A history without the
       delete-sandbox-pod patch marker is checked without the pod-delete clause (data-model.md, "Legacy variants").
       Runtime form in dev and test: history trace validation.
+      Conformance gap (T102, FR-005, US2/AC1): mbt-run-workflow drives the real RunWorkflow, but with scripted fake
+      activities (tests/conformance/run_workflow.rs), not the real activities of internal/activities/{mod,sandbox,
+      token}.rs. Reasons: the model scales the attempts below the code (MAX_ATTEMPTS 3 for 5 attempts,
+      MAX_WORKER_LOSSES 2 for 20), and only a fake can end the scaled last attempt non-retryably without a change
+      to the service; and the real activities need a Kubernetes API, the broker, and control-api ingest per trace,
+      which the driver does not script (1,000 traces in the 8 min budget). Evidence for the activities instead:
+      the integration tests (tests/integration/{token,execute_in_sandbox,worker_restart,worker_shutdown}.rs) run them against
+      the fakes of tests/support/worker_fakes.rs; history-trace-runtime and token-revoked check their effect in the
+      dev histories. mutants/code.yaml excludes the activity files for the same reason.
 
   - id: P-WF-02
     statement: No chunk reaches control-api after reportState for the run.
@@ -399,6 +414,15 @@ properties:
       quint-safety-run-workflow: "1 run, MAX_ATTEMPTS = retries_per_step + 1, MAX_WORKER_LOSSES = worker_restarts, MAX_SEQ 2"
       quint-safety-run-workflow-legacy: "as quint-safety-run-workflow, per legacy patch variant"
     status: proved
+    notes: >-
+      Conformance gap (T102, FR-005, US2/AC1): mbt-run-workflow drives the real RunWorkflow, but with scripted fake
+      activities (tests/conformance/run_workflow.rs), not the real activities of internal/activities/{mod,sandbox,
+      token}.rs. Reasons: the model scales the attempts below the code (MAX_ATTEMPTS 3 for 5 attempts,
+      MAX_WORKER_LOSSES 2 for 20), and only a fake can end the scaled last attempt non-retryably without a change
+      to the service; and the real activities need a Kubernetes API, the broker, and control-api ingest per trace,
+      which the driver does not script (1,000 traces in the 8 min budget). Evidence for the activities instead:
+      the integration tests (tests/integration/{token,execute_in_sandbox,worker_restart,worker_shutdown}.rs) run them against
+      the fakes of tests/support/worker_fakes.rs; history-trace checks the replay histories of the real worker. mutants/code.yaml excludes the activity files for the same reason.
 
   - id: P-REC-01
     statement: Each stored run eventually has a workflow or a final state, and never two workflows.
@@ -554,6 +578,7 @@ properties:
     code: []
     mutants: []
     levels: []
+    bounds: {}  # no check, so no bound (User Story 4 deferred)
     status: not_covered
     notes: >-
       Deferred with User Story 4. Evidence until then: the constitution I tests of spec 001 (an agent cannot
@@ -569,5 +594,6 @@ properties:
     code: []
     mutants: []
     levels: []
+    bounds: {}  # no check, so no bound (User Story 4 deferred)
     status: not_covered
     notes: Deferred with User Story 4. No formal check.

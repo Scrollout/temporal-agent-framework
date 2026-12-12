@@ -10,14 +10,18 @@ The file has two lists:
               bounds, levels, status, notes
 
 The check fails (exit 1) if:
-  - a property has no check, no mutant, no level, or no code
-    (exception: a CRED property with status not_covered);
+  - a property has no check, no mutant, no level, no code, or no bounds
+    (exception: a CRED property with status not_covered; it still needs the field `bounds`, e.g. {});
+  - a bound names a check that the property does not name, or gives no text (bound and reason, T113);
   - a check names an unknown property, or a property names an unknown check;
   - a check and a property do not name each other;
   - a property names a level that the levels table does not give to one of its checks;
   - a mutant registry of a property (a .yaml file in `mutants`, e.g. mutants/kani.yaml) registers no
     mutant of the property, or a mutant of it names a check that the property does not name (FR-015);
-  - a field breaks its rule (id format, enum value, missing file).
+  - a field breaks its rule (id format, enum value, missing file);
+  - a property in a model (`val P_<AREA>_<NN>` or `temporal P_<AREA>_<NN>_LIVE` in MODEL_GLOBS) has no comment
+    line `// Source: <its source in properties.yaml>` right above it, or names no property of the list (T114,
+    FR-002); a property with a model check is stated in no model (only if the root has a model file).
 
 Exit codes: 0 pass, 1 coverage gaps, 3 usage error (missing file, no levels table, bad YAML).
 """
@@ -57,6 +61,10 @@ NOT_GIVEN_RE = re.compile(r"^(|[—–-]|no|inherited\b.*)$", re.IGNORECASE)
 
 TOOL_DIR = Path(__file__).resolve().parent
 ROOT = TOOL_DIR.parent.parent
+# The models (FR-002): the component models of the slices and the protocol model. Not the seeded defects (mutants/).
+MODEL_GLOBS = ("services/*/verification/*.qnt", "tools/verification/protocol/*.qnt")
+MODEL_KINDS = ("model_safety", "model_liveness")
+MODEL_PROPERTY_RE = re.compile(r"^\s*(?:val|temporal)\s+(P_([A-Z]+)_(\d{2})(?:_LIVE)?)\b")
 
 
 class CoverageError(Exception):
@@ -158,7 +166,10 @@ def _validate_property(prop: dict, checks: dict[str, dict], table, root: Path) -
     status = prop.get("status")
     if status not in STATUSES:
         errors.append(f"{pid}: status {status!r} is not one of {', '.join(STATUSES)}")
-    if "bounds" in prop and not isinstance(prop["bounds"], dict):
+    bounds = prop.get("bounds")
+    if "bounds" not in prop:
+        errors.append(f"{pid}: no bounds (Property.bounds is missing; FR-010)")
+    elif not isinstance(bounds, dict):
         errors.append(f"{pid}: bounds must be a map of check id -> bound and reason")
     if "notes" in prop and not isinstance(prop["notes"], str):
         errors.append(f"{pid}: notes must be a string")
@@ -174,6 +185,14 @@ def _validate_property(prop: dict, checks: dict[str, dict], table, root: Path) -
                             ("levels", "no level"), ("code", "no code")):
             if not _list(prop.get(field)):
                 errors.append(f"{pid}: {what} (Property.{field} is empty)")
+        if isinstance(bounds, dict) and not bounds:
+            errors.append(f"{pid}: no bounds (Property.bounds is empty; FR-010)")
+    if isinstance(bounds, dict):
+        for cid, text in bounds.items():
+            if cid not in _list(prop.get("checks")):
+                errors.append(f"{pid}: bounds of {cid}, but {pid} does not name check {cid}")
+            if not isinstance(text, str) or not text.strip():
+                errors.append(f"{pid}: bounds of {cid} give no bound and reason")
 
     for path in _list(prop.get("code")) + _list(prop.get("mutants")):
         if not (root / path).exists():
@@ -196,6 +215,40 @@ def _validate_property(prop: dict, checks: dict[str, dict], table, root: Path) -
                 f"{pid}: names level {level}, but the levels table gives none of its check kinds "
                 f"({', '.join(kinds)}) to {level}"
             )
+    return errors
+
+
+def _model_errors(by_id: dict[str, dict], checks: dict[str, dict], root: Path) -> list[str]:
+    """T114, FR-002: each property statement in a model links its source requirement."""
+    errors: list[str] = []
+    stated: set[str] = set()
+    files = sorted({f for g in MODEL_GLOBS for f in root.glob(g) if f.is_file()})
+    for path in files:
+        rel = path.relative_to(root).as_posix()
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for i, line in enumerate(lines):
+            m = MODEL_PROPERTY_RE.match(line)
+            if not m:
+                continue
+            name, pid = m[1], f"P-{m[2]}-{m[3]}"
+            prop = by_id.get(pid)
+            if prop is None:
+                errors.append(f"{rel}: {name} states {pid}, which properties.yaml does not list")
+                continue
+            stated.add(pid)
+            comments = []
+            for above in reversed(lines[:i]):
+                if not above.strip().startswith("//"):
+                    break
+                comments.append(above.strip())
+            source = str(prop.get("source", "")).strip()
+            if not any(c.startswith("// Source:") and c[len("// Source:"):].strip() == source for c in comments):
+                errors.append(f"{rel}: {name} has no source link right above it: `// Source: {source}` (FR-002)")
+    if files:
+        for pid, prop in by_id.items():
+            kinds = {checks[c].get("kind") for c in _list(prop.get("checks")) if c in checks}
+            if kinds & set(MODEL_KINDS) and pid not in stated:
+                errors.append(f"{pid}: has a model check but is stated in no model ({', '.join(MODEL_GLOBS)})")
     return errors
 
 
@@ -224,6 +277,7 @@ def validate(data, table: dict[str, set[str]], root: Path) -> list[str]:
                 errors.append(f"check {cid}: names {pid}, but {pid} does not name check {cid}")
     for p in by_id.values():
         errors += _validate_property(p, checks, table, root)
+    errors += _model_errors(by_id, checks, root)
     return errors
 
 

@@ -41,15 +41,15 @@ jobs:
       matrix:
         include:
           - { part: models, tools: python jdk quint apalache, rust: false, timeout: 75 }
-          - { part: kani, tools: python kani, rust: true, timeout: 105 }
-          - { part: exhaustive, tools: python, rust: true, timeout: 75 }
-          - { part: conformance-control-api, tools: python quint postgres, rust: true, timeout: 65 }
-          - { part: conformance-credential-broker, tools: python quint postgres, rust: true, timeout: 55 }
-          - { part: conformance-agent-runtime, tools: python quint temporal, rust: true, timeout: 55 }
-          - { part: code-defects, tools: python quint temporal postgres, rust: true, timeout: 60 }
-          - { part: code-mutants-control-api, tools: python quint postgres cargo-mutants, rust: true, timeout: 120 }
-          - { part: code-mutants-agent-runtime, tools: python quint temporal cargo-mutants, rust: true, timeout: 60 }
-          - { part: code-mutants-credential-broker, tools: python quint postgres cargo-mutants, rust: true, timeout: 60 }
+          - { part: kani, tools: python kani crates, rust: true, timeout: 105 }
+          - { part: exhaustive, tools: python crates, rust: true, timeout: 75 }
+          - { part: conformance-control-api, tools: python quint postgres crates, rust: true, timeout: 65 }
+          - { part: conformance-credential-broker, tools: python quint postgres crates, rust: true, timeout: 55 }
+          - { part: conformance-agent-runtime, tools: python quint temporal crates, rust: true, timeout: 55 }
+          - { part: code-defects, tools: python quint temporal postgres crates, rust: true, timeout: 60 }
+          - { part: code-mutants-control-api, tools: python quint postgres cargo-mutants crates, rust: true, timeout: 120 }
+          - { part: code-mutants-agent-runtime, tools: python quint temporal cargo-mutants crates, rust: true, timeout: 60 }
+          - { part: code-mutants-credential-broker, tools: python quint postgres cargo-mutants crates, rust: true, timeout: 60 }
     env:
       PART: ${{ matrix.part }}
     steps:

@@ -145,7 +145,8 @@ CHECKS: dict[str, dict] = {
         },
     },
     "quint-liveness-run-lifecycle": {
-        "kind": "model_liveness", "model": RUN_LIFECYCLE, "module": "run_lifecycle", "step": "step",
+        # stepNoProxy: `step` without the proxy requests (T109; the model gives the reason).
+        "kind": "model_liveness", "model": RUN_LIFECYCLE, "module": "run_lifecycle", "step": "stepNoProxy",
         "properties": ["P-WF-01", "P-REC-01"],
         "temporal": True,
         "consts": lambda b, p: lifecycle_consts(b, p, runs=1, max_seq=0),

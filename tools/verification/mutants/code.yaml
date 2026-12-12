@@ -25,11 +25,21 @@ slices:
   - slice: control-api
     test: conformance_run_store
     database: CONTROL_API_TEST_DATABASE_URL
-    files: [internal/store/mod.rs]
+    files: [internal/store/mod.rs, internal/reconcile.rs]
     # The driver calls start, append_chunks, set_final_state, get, chunks_after (tests/conformance/run_store.rs).
     # RunState::is_final: only the HTTP handlers call it (smoke run 2026-12-11: its mutant survived).
+    # T101: the steps reconcileScan and reconcileEnd run the real reconciler pass (reconcile_once, end_if_closed),
+    # which lists the runs with RunStore::stale_running. Not examined: `run` (the interval loop and its shutdown; the
+    # driver calls one pass at a time) and the metric. The integration tests of reconcile.rs cover them.
     examine: >-
-      \bRunStore::(start|begin|get|append_chunks|chunks_after|set_final_state)\b|\bget_in\b|\bparse_state\b|\bis_uuid\b|\bRunState::(as_str|parse)\b|\bFinalState::(state|reason)\b
+      \bRunStore::(start|begin|get|append_chunks|chunks_after|set_final_state|stale_running)\b|\bget_in\b|\bparse_state\b|\bis_uuid\b|\bRunState::(as_str|parse)\b|\bFinalState::(state|reason)\b|\b(reconcile_once|end_if_closed)\b
+    # T101: the counters of ReconcileReport (`+=` in reconcile_once) feed only the pass log and the metric
+    # control_api.runs.recovered; no run state and no answer depends on them, so no conformance step can see them.
+    # Measured 2026-12-12 (full, 1,000 traces): 19 mutants of reconcile.rs in 45 min; 12 counter mutants survived,
+    # each one ran all traces (about 3.5 min). Allowing them would add about 42 min to code-mutants-control-api
+    # (budget 100 min). So they are excluded, not allowed. With the exclusion, the added scope (3 mutants of
+    # reconcile.rs, 7 of RunStore::stale_running) took 417 s, peak 3.0 GiB: 3 caught, 7 unviable, 0 missed.
+    exclude: 'reconcile\.rs:\d+:\d+: replace \+= with (-=|\*=) in reconcile_once'
     allow: []
 
   - slice: agent-runtime
@@ -67,8 +77,6 @@ excluded:
     reason: The conformance driver calls the store, not the HTTP handlers. The contract tests (tests/contract/runs_api.rs) cover them.
   - file: services/control-api/internal/http/stop.rs
     reason: The conformance driver calls the store, not the HTTP handlers. The contract tests (tests/contract/stop_api.rs) cover them.
-  - file: services/control-api/internal/reconcile.rs
-    reason: No conformance driver covers the reconciler (P-REC-01 is a model and probe property). Its integration tests cover it.
   - file: services/control-api/internal/temporal.rs
     reason: No conformance driver covers the Temporal client. tests/integration/workflow_starter.rs covers it.
   - file: services/credential-broker/internal/tokens/mod.rs

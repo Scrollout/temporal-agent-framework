@@ -27,6 +27,7 @@ Commands: `task --list | grep verify:`. Contract: `specs/002-formal-verification
 | Temporal CLI | `TEMPORAL_CLI_VERSION`, `TEMPORAL_CLI_SHA256` | dev server of the agent-runtime conformance test (T082) |
 | PostgreSQL image | `POSTGRES_DIGEST` (index digest); tag from `deploy/environments/base/kustomization.yaml` | database of the control-api and credential-broker conformance tests (T082) |
 | PyYAML, pytest | `requirements.txt` | the Python tools and their tests |
+| Rust crates of each slice (tool `crates`) | each slice's `Cargo.lock` | `cargo fetch --locked` per slice; the checks build offline (T100) |
 
 Notes:
 
@@ -39,8 +40,12 @@ Notes:
   Then it tags the image `postgres:<tag>`, the name that `tools/with-postgres.sh` runs. Docker then pulls nothing.
   `setup.sh check` also checks that the local `postgres:<tag>` still has the pinned digest.
 - The Taskfile sets `AGENT_RUNTIME_TEST_TEMPORAL` to the cached Temporal CLI. The agent-runtime tests then download nothing.
-- `verify:conformance`, `verify:code-defects`, and `verify:code-mutants` run `setup.sh check` for the tools of each slice first.
-  If one is missing: exit 3 (`not_run`).
+- Each check runs `setup.sh check` on its pinned tools first (T112, FR-014), e.g. `verify:model` on `jdk quint apalache`.
+  `verify:kani` checks `kani crates`; `verify:conformance` checks `quint crates` and the tool of its slice.
+  If a tool is missing or differs from its pin: exit 3 (`not_run`).
+- `crates` (T100, FR-016): setup runs `cargo fetch --locked` in each Rust slice. Its version is a hash of the lockfiles.
+  `setup.sh check` runs `cargo fetch --locked --offline` per slice. A changed `Cargo.lock` needs `task verify:setup`.
+- The Taskfile sets `CARGO_NET_OFFLINE=true` for each check. Only `task verify:setup` sets it to `false`.
 
 ## Files
 
@@ -60,7 +65,7 @@ Notes:
 | `kani.yaml` | The Kani checks: slice, input bound key, harnesses, unwind limits (User Story 3). |
 | `kani_check.py` | Runs the harnesses of one Kani check, or the Kani mutants (`task verify:kani`, `task verify:mutants`). |
 | `mutants/kani.yaml` | The Kani mutants: `#[cfg(kani_mutant = "<id>")]` variants and the harness each must fail (FR-015). |
-| `release_clean.sh` | `task verify:release-clean`: no release binary holds a mutant name or a harness name (FR-015a). |
+| `release_clean.sh` | `task verify:release-clean`: no release binary holds a mutant name or a harness name (FR-015a). The CI job `image` also runs it on the binaries copied out of each built Rust image, before the digest artifact (T097). |
 | `tests/` | pytest tests of the Python tools: `task verify:test`. |
 | `exhaustive.yaml` | The bounded exhaustive tests: slice, test, bound key, alphabet (spec FR-007). |
 | `exhaustive_check.py` | Runs one bounded exhaustive test, or their mutants (`task verify:exhaustive`, `task verify:mutants`). |
@@ -255,6 +260,10 @@ A plain Rust unit test in each slice checks the property of the Kani harness ins
     A failed pending insert must give `503` and no upstream call.
 - agent-runtime: the real `RunWorkflow` on the Temporal CLI dev server of setup, with scripted fake activities,
   `stop` signals, and one worker restart per batch. No cluster and no model call.
+  - Real time, no time-skipping server (T103): the pinned SDK has none, and no compared value depends on time.
+    Reasons and evidence (3 seeds, 3,000 traces, no difference): header of `tests/conformance/run_workflow.rs`.
+  - Gap (T102): the real activities (`internal/activities/`) do not run in the driver. Reasons: notes of P-WF-01 and
+    P-WF-03 in `properties.yaml`. The integration tests run them against fakes.
 - Names (T080, US2 scenario 3): each driver maps each code state and event to a model name (`CODE_TO_MODEL`).
   Examples: run states, store outcomes, audit outcomes, proxy statuses, scheduled activities, signals.
   A name without a model name fails the step and names it, e.g. `` unknown code state or event `activity::notifyOwner` ``.
@@ -272,7 +281,7 @@ So the 2 h limit applies to each part (one CI job), not to a local run of all pa
 
 | Part (`task verify:full-<part>`) | Tasks | `part_budget` | Job timeout |
 | --- | --- | --- | --- |
-| `models` | `ci-tools`, `model`, `history`, `model-mutants` | 60 min | 75 min |
+| `models` | `test`, `coverage`, `model`, `history`, `model-mutants` | 60 min | 75 min |
 | `kani` | `kani`, `kani-mutants` | 90 min | 105 min |
 | `exhaustive` | `exhaustive`, `exhaustive-mutants` | 60 min | 75 min |
 | `conformance-control-api` | `conformance SLICE=control-api` | 50 min | 65 min |
@@ -290,6 +299,7 @@ So the 2 h limit applies to each part (one CI job), not to a local run of all pa
 - `tests/test_weekly_parts.py` checks that the Taskfile parts, the part budgets, and the workflow matrix match.
 - Each task of a part runs on after a failure. The exit code is the worst result (1, else 2, else 3).
 - If all checks of a part pass, but the part is above its `part_budget`: exit 2.
+- The PR parts (`task verify:ci-<part>`, one CI job each) run the same way with `pr.part_budget`: 10 min each (T099, SC-004).
 - `verify:full` runs the parts in sequence with the worst exit code. It has no total limit.
 - Each job uploads only `results/*.json` (artifact `verification-weekly-<part>`), after the secret guard.
 

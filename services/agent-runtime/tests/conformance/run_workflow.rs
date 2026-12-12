@@ -44,6 +44,21 @@
 //! is reported. No retries. Report: the seed, the trace, the step sequence and its length, the
 //! expected and the observed attempts, and both outcomes.
 //!
+//! Time (T103; spec edge case "Flaky conformance step"): the test runs in real time, not on a
+//! time-skipping server. Reasons:
+//! - The pinned `temporalio-sdk` 1.4.0 has no time-skipping environment: `testing` offers only
+//!   `WorkflowEnvironment::start_local` (the Temporal CLI dev server). The time-skipping server is
+//!   only in the internal crate `temporalio-sdk-core` (`ephemeral_server::TestServerConfig`): a
+//!   separate `temporal-test-server` download with no pin, and the Rust client does not lock and
+//!   unlock time skipping around its calls, as the other SDKs do.
+//! - Time decides no compared value. `RunWorkflow` starts no timer. The waits are the activity
+//!   retry intervals (200 ms and 500 ms, doubled per retry), the heartbeats, and the worker
+//!   restart. The test compares the order of the attempts, the reported state, and the result,
+//!   never a time. Each fake attempt ends on its script, not on a timeout; the test limits
+//!   (`RESULT_TIMEOUT` 180 s, `CANCEL_WAIT` 60 s) only stop a hung run.
+//! - Evidence (2026-12-12): three runs with three seeds, 3,000 traces, no difference (any
+//!   difference fails the test): seed 1039895234 111 s, 1242903141 101 s, 1211187190 129 s.
+//!
 //! Names (T080; spec US2 scenario 3): each code state and event of a run maps to a model name in
 //! [`CODE_TO_MODEL`]: each activity that the workflow schedules and each signal in its history
 //! (read after each batch), and the run states that `reportState` carries and the workflow
